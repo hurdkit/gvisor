@@ -601,6 +601,9 @@ func (c *Config) PlatformDeviceFor(platform string) string {
 // Config.Override and Config.ApplyBundles do not validate, so callers must call
 // Validate once they are done overriding.
 func (c *Config) Validate() error {
+	if c.DirectFS && directFSUnsupported != "" {
+		return fmt.Errorf("%s", directFSUnsupported)
+	}
 	paths, err := parsePlatformDevicePaths(c.PlatformDevicePath)
 	if err != nil {
 		return err

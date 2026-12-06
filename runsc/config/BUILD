@@ -12,6 +12,8 @@ go_library(
         "cgo_enabled.go",
         "config.go",
         "config_bundles.go",
+        "defaults_hurd.go",
+        "defaults_other.go",
         "flags.go",
         "flags_graveyard.go",
     ],
