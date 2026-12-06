@@ -25,6 +25,8 @@ go_library(
         "hostunix.go",
         "hostunix_hurd.go",
         "hostunix_hurd_cgo.go",
+        "hostunix_hurd_mach.go",
+        "hostunix_hurd_mach_cgo.go",
         "hostunix_hurd_virtualfd.go",
         "hostunix_linux.go",
     ],
