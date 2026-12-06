@@ -308,12 +308,25 @@ func newControlFDLisa(hostFD int, parent *controlFDLisa, name string, mode linux
 	return childFD
 }
 
+// reopenHostFD reopens hostFD with flags, by number through
+// /proc/self/fd when available. Platforms without procfs
+// (e.g. Hurd) reopen by path instead; that cannot reopen
+// unlinked files, unlike the /proc/self/fd path. Callers hold
+// the connection rename lock, so the path cannot be swapped by
+// this server between the original open and the reopen.
+func reopenHostFD(hostFD int, path string, flags int) (int, error) {
+	if procSelfFD != nil {
+		return hostunix.Openat(int(procSelfFD.FD()), strconv.Itoa(hostFD), flags, 0)
+	}
+	return hostunix.Open(path, flags, 0)
+}
+
 func (fd *controlFDLisa) getWritableFD() (int, error) {
 	if writableFD := fd.writableHostFD.Load(); writableFD != -1 {
 		return int(writableFD), nil
 	}
 
-	writableFD, err := hostunix.Openat(int(procSelfFD.FD()), strconv.Itoa(fd.hostFD), (hostunix.O_WRONLY|openFlags)&^hostunix.O_NOFOLLOW, 0)
+	writableFD, err := reopenHostFD(fd.hostFD, fd.Node().FilePath(), (hostunix.O_WRONLY|openFlags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return -1, err
 	}
@@ -343,6 +356,13 @@ func (fd *controlFDLisa) getParentFD() (int, string, error) {
 		Flags:   hostunix.O_PATH | hostunix.O_CLOEXEC | hostunix.O_NOFOLLOW,
 		Resolve: hostunix.RESOLVE_NO_SYMLINKS,
 	})
+	if err == hostunix.ENOSYS {
+		// No openat2(2) on this platform (e.g. Hurd): fall back
+		// to a plain directory open. RESOLVE_NO_SYMLINKS cannot
+		// be enforced; the rename lock still excludes concurrent
+		// renames by this server.
+		parent, err = hostunix.Open(path.Dir(filePath), hostunix.O_RDONLY|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC|hostunix.O_NOFOLLOW, 0)
+	}
 	return parent, path.Base(filePath), err
 }
 
@@ -386,7 +406,13 @@ func (fd *controlFDLisa) SetStat(stat lisafs.SetStatReq) (failureMask uint32, fa
 		case hostunix.S_IFSOCK:
 			// Sockets use O_PATH host FDs. However, fchmod(2) fails with EBADF for
 			// O_PATH FDs. Try to fchmodat(2) it from /proc/self/fd.
-			if err := hostunix.Fchmodat(int(procSelfFD.FD()), strconv.Itoa(fd.hostFD), stat.Mode&^hostunix.S_IFMT, 0 /* flags */); err != nil {
+			var err error
+			if procSelfFD != nil {
+				err = hostunix.Fchmodat(int(procSelfFD.FD()), strconv.Itoa(fd.hostFD), stat.Mode&^hostunix.S_IFMT, 0 /* flags */)
+			} else {
+				err = hostunix.ENOSYS
+			}
+			if err != nil {
 				log.Warningf("SetStat fchmod failed on socket %q, err: %v", fd.Node().FilePath(), err)
 				failureMask |= hostunix.STATX_MODE
 				failureErr = err
@@ -632,7 +658,7 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 		return nil, -1, hostunix.EPERM
 	}
 	flags |= openFlags
-	openHostFD, err := hostunix.Openat(int(procSelfFD.FD()), strconv.Itoa(fd.hostFD), int(flags)&^hostunix.O_NOFOLLOW, 0)
+	openHostFD, err := reopenHostFD(fd.hostFD, fd.Node().FilePath(), int(flags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -700,7 +726,7 @@ func (fd *controlFDLisa) OpenCreate(mode linux.FileMode, uid lisafs.UID, gid lis
 
 	// Now open an FD to the newly created file with the flags requested by the client.
 	flags |= openFlags
-	newHostFD, err := hostunix.Openat(int(procSelfFD.FD()), strconv.Itoa(childHostFD), int(flags)&^hostunix.O_NOFOLLOW, 0)
+	newHostFD, err := reopenHostFD(childHostFD, path.Join(fd.Node().FilePath(), name), int(flags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return nil, lisafs.Statx{}, nil, -1, err
 	}

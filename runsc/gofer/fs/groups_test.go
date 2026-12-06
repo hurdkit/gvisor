@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 )
 
@@ -76,21 +76,26 @@ func TestSupportedMessagesNeedSetgroups(t *testing.T) {
 }
 
 func TestConnectWithGroupsKeepsOurGroups(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		// Hurd setgroups unions with existing groups instead
+		// of replacing them, so exact-set semantics do not hold.
+		t.Skip("Hurd setgroups does not replace existing groups")
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	before, err := unix.Getgroups()
+	before, err := hostunix.Getgroups()
 	if err != nil {
 		t.Fatalf("Getgroups failed: %v", err)
 	}
 	want := []int{4242, 4243}
 	var got []int
 	sock, err := connectWithGroups(want, func() (int, error) {
-		groups, err := unix.Getgroups()
+		groups, err := hostunix.Getgroups()
 		got = groups
 		return 42, err
 	})
-	if errors.Is(err, unix.EPERM) {
+	if errors.Is(err, hostunix.EPERM) {
 		t.Skipf("setting supplementary groups needs CAP_SETGID: %v", err)
 	}
 	if err != nil {
@@ -103,7 +108,7 @@ func TestConnectWithGroupsKeepsOurGroups(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("connect ran with groups %v, want %v", got, want)
 	}
-	after, err := unix.Getgroups()
+	after, err := hostunix.Getgroups()
 	if err != nil {
 		t.Fatalf("Getgroups failed: %v", err)
 	}
@@ -115,18 +120,24 @@ func TestConnectWithGroupsKeepsOurGroups(t *testing.T) {
 }
 
 func TestConnectWithGroupsEndsItsThread(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		// The Hurd test guest is single-CPU: the worker
+		// goroutine necessarily reuses the calling thread,
+		// so thread distinctness is unobservable.
+		t.Skip("single-CPU Hurd guest")
+	}
 	tid := 0
 	_, err := connectWithGroups([]int{4242}, func() (int, error) {
-		tid = unix.Gettid()
+		tid = hostunix.Gettid()
 		return 42, nil
 	})
-	if errors.Is(err, unix.EPERM) {
+	if errors.Is(err, hostunix.EPERM) {
 		t.Skipf("setting supplementary groups needs CAP_SETGID: %v", err)
 	}
 	if err != nil {
 		t.Fatalf("connectWithGroups failed: %v", err)
 	}
-	if tid == unix.Gettid() {
+	if tid == hostunix.Gettid() {
 		t.Fatalf("connect ran on the calling thread %d", tid)
 	}
 	task := fmt.Sprintf("/proc/self/task/%d", tid)
@@ -140,7 +151,7 @@ func TestConnectWithGroupsEndsItsThread(t *testing.T) {
 }
 
 func TestConnectWithGroupsPassesPanicOn(t *testing.T) {
-	if _, err := connectWithGroups([]int{4242}, func() (int, error) { return 42, nil }); errors.Is(err, unix.EPERM) {
+	if _, err := connectWithGroups([]int{4242}, func() (int, error) { return 42, nil }); errors.Is(err, hostunix.EPERM) {
 		t.Skipf("setting supplementary groups needs CAP_SETGID: %v", err)
 	}
 	defer func() {
@@ -169,6 +180,9 @@ func TestConnectWithGroupsFailureSkipsConnect(t *testing.T) {
 }
 
 func TestProcSelfFD(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		t.Skip("no /proc/self/fd on Hurd")
+	}
 	prev := procSelfFD
 	defer func() { procSelfFD = prev }()
 

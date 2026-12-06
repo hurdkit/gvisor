@@ -17,8 +17,11 @@
 package hostunix
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -375,11 +378,11 @@ const (
 
 const (
 	AT_FDCWD            = syscall.AT_FDCWD
-	AT_SYMLINK_NOFOLLOW = 0 // Hurd: absent (stub)
-	AT_SYMLINK_FOLLOW   = 0 // Hurd: absent (stub)
-	AT_REMOVEDIR        = 0 // Hurd: absent (stub)
-	AT_EACCESS          = 0 // Hurd: absent (stub)
-	AT_EMPTY_PATH       = 0 // Hurd: absent (stub)
+	AT_SYMLINK_NOFOLLOW = 0x100 // libc value; honored by Fstatat/Lstat emulation
+	AT_SYMLINK_FOLLOW   = 0x400 // xor bit for Fstatat; unused on Hurd
+	AT_REMOVEDIR        = 0x200
+	AT_EACCESS          = 0x200
+	AT_EMPTY_PATH       = 0x1000
 	F_GETFD             = syscall.F_GETFD
 	F_SETFD             = syscall.F_SETFD
 	F_GETFL             = syscall.F_GETFL
@@ -642,7 +645,10 @@ func RawSyscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr
 
 // --- Named wrappers over std syscall (Hurd) ---
 
-func Close(fd int) error { return syscall.Close(fd) }
+func Close(fd int) error {
+	unregisterVirtualFD(fd)
+	return syscall.Close(fd)
+}
 
 func Read(fd int, p []byte) (int, error) { return syscall.Read(fd, p) }
 
@@ -682,11 +688,40 @@ func Writev(fd int, iovs []Iovec) (int, error) {
 
 func Seek(fd int, offset int64, whence int) (int64, error) { return syscall.Seek(fd, offset, whence) }
 
-func Dup(oldfd int) (int, error) { return syscall.Dup(oldfd) }
+func Dup(oldfd int) (int, error) {
+	st, isVirtual := lookupVirtualFD(oldfd)
+	fd, err := syscall.Dup(oldfd)
+	if err == nil && isVirtual {
+		registerVirtualFD(fd, st)
+	}
+	return fd, err
+}
 
-func Dup2(oldfd, newfd int) error { return syscall.Dup2(oldfd, newfd) }
+func Dup2(oldfd, newfd int) error {
+	st, isVirtual := lookupVirtualFD(oldfd)
+	if err := syscall.Dup2(oldfd, newfd); err != nil {
+		return err
+	}
+	if isVirtual {
+		registerVirtualFD(newfd, st)
+	} else {
+		unregisterVirtualFD(newfd)
+	}
+	return nil
+}
 
-func Dup3(oldfd, newfd int, flags int) error { return syscall.Dup3(oldfd, newfd, flags) }
+func Dup3(oldfd, newfd int, flags int) error {
+	st, isVirtual := lookupVirtualFD(oldfd)
+	if err := syscall.Dup3(oldfd, newfd, flags); err != nil {
+		return err
+	}
+	if isVirtual {
+		registerVirtualFD(newfd, st)
+	} else {
+		unregisterVirtualFD(newfd)
+	}
+	return nil
+}
 
 func Fcntl(fd int, cmd int, arg int) (int, error) { return syscall.Fcntl(fd, cmd, arg) }
 
@@ -706,9 +741,109 @@ func MmapN(fd int, offset int64, length int, prot int, flags int) ([]byte, error
 
 func Munmap(b []byte) error { return syscall.Munmap(b) }
 
+// virtualFDStats holds lstat snapshots for virtual O_PATH fds
+// (see openVirtualSymlinkFD). Fstat/Statx consult it so the
+// symlink's own stat is reported for the placeholder fd, and
+// Readlinkat so the target can be reported for the "" form.
+type virtualFDInfo struct {
+	stat   Stat_t
+	target string
+}
+
+var virtualFDStats = struct {
+	sync.Mutex
+	m map[int]virtualFDInfo
+}{m: make(map[int]virtualFDInfo)}
+
+func lookupVirtualFD(fd int) (virtualFDInfo, bool) {
+	virtualFDStats.Lock()
+	defer virtualFDStats.Unlock()
+	info, ok := virtualFDStats.m[fd]
+	return info, ok
+}
+
+func registerVirtualFD(fd int, info virtualFDInfo) {
+	virtualFDStats.Lock()
+	defer virtualFDStats.Unlock()
+	virtualFDStats.m[fd] = info
+}
+
+func unregisterVirtualFD(fd int) {
+	virtualFDStats.Lock()
+	defer virtualFDStats.Unlock()
+	delete(virtualFDStats.m, fd)
+}
+
+// openVirtualSymlinkFD returns a placeholder fd (/dev/null) that
+// stats as the symlink at path, for O_PATH opens of symlinks:
+// Hurd has no way to open a symlink itself (O_NOFOLLOW fails
+// with ELOOP). The snapshot is taken now and never refreshed;
+// callers must not read/write through it (reads return /dev/null
+// EOF). Limitation: an fd received via SCM_RIGHTS is a fresh
+// /dev/null fd in the receiver without a snapshot.
+func openVirtualSymlinkFD(lstatErr error, lstat func(*Stat_t) error, readlink func() (string, error)) (int, error) {
+	var st Stat_t
+	if err := lstat(&st); err != nil {
+		return -1, err
+	}
+	target, err := readlink()
+	if err != nil {
+		return -1, err
+	}
+	fd, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
+	if err != nil {
+		return -1, err
+	}
+	registerVirtualFD(fd, virtualFDInfo{stat: st, target: target})
+	return fd, nil
+}
+
 func Open(path string, mode int, perm uint32) (int, error) {
-	mode = stripOPathSentinel(mode)
-	return syscall.Open(path, mode, perm)
+	wantPath := mode&O_PATH != 0
+	flags := stripOPathSentinel(mode)
+	fd, err := syscall.Open(path, flags, perm)
+	if err != nil && wantPath {
+		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
+			return openVirtualSymlinkFD(err, func(st *Stat_t) error {
+				return syscall.Lstat(path, st)
+			}, func() (string, error) {
+				buf := make([]byte, 4096)
+				n, err := syscall.Readlinkat(syscall.AT_FDCWD, path, buf)
+				if err != nil {
+					return "", err
+				}
+				return string(buf[:n]), nil
+			})
+		}
+		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
+			// Hurd rejects O_NOFOLLOW opens of FIFOs with
+			// EACCES; an O_PATH handle does not need it.
+			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
+				return syscall.Open(path, f, perm)
+			}, flags); err2 == nil {
+				return fd2, nil
+			}
+		}
+	}
+	return fd, err
+}
+
+// openWithoutNoFollow retries open without O_NOFOLLOW (dropping
+// the symlink protection an O_PATH handle does not need).
+// O_NONBLOCK is added for the attempt so opening a FIFO cannot
+// block, then cleared so the fd's flags match the request.
+func openWithoutNoFollow(open func(int) (int, error), flags int) (int, error) {
+	fd, err := open((flags &^ syscall.O_NOFOLLOW) | syscall.O_NONBLOCK)
+	if err != nil {
+		return -1, err
+	}
+	if fl, ferr := syscall.Fcntl(fd, syscall.F_GETFL, 0); ferr == nil {
+		if _, ferr := syscall.Fcntl(fd, syscall.F_SETFL, fl&^syscall.O_NONBLOCK); ferr != nil {
+			syscall.Close(fd)
+			return -1, ferr
+		}
+	}
+	return fd, nil
 }
 
 func stripOPathSentinel(flags int) int {
@@ -727,8 +862,31 @@ func stripOPathSentinel(flags int) int {
 }
 
 func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
-	mode = stripOPathSentinel(mode)
-	return syscall.Openat(dirfd, path, mode, perm)
+	wantPath := mode&O_PATH != 0
+	flags := stripOPathSentinel(mode)
+	fd, err := syscall.Openat(dirfd, path, mode, perm)
+	if err != nil && wantPath {
+		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
+			return openVirtualSymlinkFD(err, func(st *Stat_t) error {
+				return syscall.Fstatat(dirfd, path, st, AT_SYMLINK_NOFOLLOW)
+			}, func() (string, error) {
+				buf := make([]byte, 4096)
+				n, err := syscall.Readlinkat(dirfd, path, buf)
+				if err != nil {
+					return "", err
+				}
+				return string(buf[:n]), nil
+			})
+		}
+		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
+			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
+				return syscall.Openat(dirfd, path, f, perm)
+			}, flags); err2 == nil {
+				return fd2, nil
+			}
+		}
+	}
+	return fd, err
 }
 
 func Socket(domain int, typ int, proto int) (int, error) {
@@ -815,11 +973,14 @@ func Getegid() int { return syscall.Getegid() }
 
 func Getppid() int { return syscall.Getppid() }
 
+// Gettid returns a per-thread unique identifier. Hurd has no
+// Linux TID; the Mach thread port name serves as a stable
+// per-thread identity for callers that only compare equality.
+// (Never equal to a pid, so isThreadGroupLeader-style checks
+// are always false — Hurd credentials are per-task, not
+// per-thread, making leader avoidance moot.)
 func Gettid() int {
-	// Std hurd syscall exports no Gettid and Hurd has no Linux TID
-	// concept at this layer. Return -1 (callers must handle); sighandling
-	// hurd stub does not use it.
-	return -1
+	return machThreadSelfName()
 }
 
 func Kill(pid int, sig Signal) error { return syscall.Kill(pid, sig) }
@@ -832,13 +993,25 @@ type Rusage = syscall.Rusage
 
 func Getrusage(who int, rusage *Rusage) error { return syscall.Getrusage(who, rusage) }
 
-func Fstat(fd int, stat *Stat_t) error { return syscall.Fstat(fd, stat) }
+func Fstat(fd int, stat *Stat_t) error {
+	if info, ok := lookupVirtualFD(fd); ok {
+		*stat = info.stat
+		return nil
+	}
+	return syscall.Fstat(fd, stat)
+}
 
 func Stat(path string, stat *Stat_t) error { return syscall.Stat(path, stat) }
 
 func Lstat(path string, stat *Stat_t) error { return syscall.Lstat(path, stat) }
 
 func Fstatat(dirfd int, path string, stat *Stat_t, flags int) error {
+	if path == "" && flags&AT_EMPTY_PATH != 0 {
+		if info, ok := lookupVirtualFD(dirfd); ok {
+			*stat = info.stat
+			return nil
+		}
+	}
 	return syscall.Fstatat(dirfd, path, stat, flags)
 }
 
@@ -927,11 +1100,59 @@ func Getcwd(buf []byte) (int, error) {
 	return len(s) + 1, nil
 }
 
+// Getdents returns raw Hurd dirent records (see
+// bits/dirent.h: ino@0, reclen@8, type@10, namlen@11, name@12)
+// via the port's readdir-based emulation. Callers parsing the
+// result must use the Hurd layout (fsutil.ParseDirents does);
+// the records never leave the gofer process.
+//
+// Hurd filesystems report d_type=DT_UNKNOWN for all entries
+// (verified in-guest), so entries with type 0 have their type
+// filled in from an lstat of the name.
 func Getdents(fd int, buf []byte) (int, error) {
-	// Hurd getdirentries is a failing stub (GOHURD E18); stdlib
-	// works around it via readdir. Raw Getdents callers must not
-	// use this on Hurd — return ENOSYS loudly.
-	return 0, ENOSYS
+	n, err := syscall.ReadDirent(fd, buf)
+	if err != nil || n <= 0 {
+		return n, err
+	}
+	for off := 0; off+12 <= n; {
+		reclen := int(binary.LittleEndian.Uint16(buf[off+8 : off+10]))
+		if reclen <= 12 || off+reclen > n {
+			break
+		}
+		if buf[off+10] == DT_UNKNOWN {
+			name := buf[off+12 : off+reclen]
+			if z := bytes.IndexByte(name, 0); z >= 0 {
+				name = name[:z]
+			}
+			var st Stat_t
+			if ferr := syscall.Fstatat(fd, string(name), &st, AT_SYMLINK_NOFOLLOW); ferr == nil {
+				buf[off+10] = dtFromMode(st.Mode)
+			}
+		}
+		off += reclen
+	}
+	return n, nil
+}
+
+// dtFromMode maps a stat mode to a DT_* dirent type.
+func dtFromMode(mode uint32) byte {
+	switch mode & S_IFMT {
+	case S_IFREG:
+		return DT_REG
+	case S_IFDIR:
+		return DT_DIR
+	case S_IFLNK:
+		return DT_LNK
+	case S_IFIFO:
+		return DT_FIFO
+	case S_IFSOCK:
+		return DT_SOCK
+	case S_IFCHR:
+		return DT_CHR
+	case S_IFBLK:
+		return DT_BLK
+	}
+	return DT_UNKNOWN
 }
 
 func Ioctl(fd int, req uint, arg uintptr) error { return syscall.Ioctl(fd, req, arg) }
@@ -1045,7 +1266,7 @@ func Utimes(path string, atime int64, mtime int64) error {
 
 func UtimesNano(path string, times []Timespec) error { return syscall.UtimesNano(path, times) }
 
-func Futimens(fd int, times []Timespec) error { return ENOSYS }
+// Futimens is implemented in hostunix_hurd_cgo.go via libc futimens.
 
 func Gettimeofday(tv *Timeval) error { return syscall.Gettimeofday(tv) }
 
@@ -1177,12 +1398,25 @@ const (
 	SO_PASSCRED         = 0x7f02 // Hurd shim sentinel: no SO_PASSCRED sockopt
 	MSG_TRUNC           = syscall.MSG_TRUNC
 	POLLRDHUP           = 0x10 // Hurd has no POLLRDHUP; peer-close surfaces as POLLHUP
-	STATX_MODE          = 0x00000008
-	STATX_UID           = 0x00000020
-	STATX_GID           = 0x00000040
+	STATX_TYPE          = 0x00000001
+	STATX_MODE          = 0x00000002
+	STATX_NLINK         = 0x00000004
+	STATX_UID           = 0x00000008
+	STATX_GID           = 0x00000010
+	STATX_ATIME         = 0x00000020
+	STATX_MTIME         = 0x00000040
+	STATX_CTIME         = 0x00000080
+	STATX_INO           = 0x00000100
 	STATX_SIZE          = 0x00000200
-	STATX_ATIME         = 0x00000800
-	STATX_MTIME         = 0x00001000
+	STATX_BLOCKS        = 0x00000400
+	DT_UNKNOWN          = 0
+	DT_FIFO             = 1
+	DT_CHR              = 2
+	DT_DIR              = 4
+	DT_BLK              = 6
+	DT_REG              = 8
+	DT_LNK              = 10
+	DT_SOCK             = 12
 	MAP_FIXED_NOREPLACE = 0x100000
 )
 
@@ -1412,7 +1646,7 @@ func Getgroups() ([]int, error) { return syscall.Getgroups() }
 func IoctlRetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
 
 func Linkat(olddirfd int, oldname string, newdirfd int, newname string, flags int) error {
-	return ENOSYS
+	return syscall.Linkat(olddirfd, oldname, newdirfd, newname, flags)
 }
 
 func MountSetattr(dirfd int, pathname string, flags uint, attr *MountAttr) error { return ENOSYS }
@@ -1427,19 +1661,35 @@ func PidfdOpen(pid int, flags uint) (int, error) { return 0, ENOSYS }
 
 func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error { return ENOSYS }
 
-func Readlinkat(dirfd int, path string, buf []byte) (int, error) { return 0, ENOSYS }
+func Readlinkat(dirfd int, path string, buf []byte) (int, error) {
+	if path == "" {
+		if info, ok := lookupVirtualFD(dirfd); ok {
+			n := copy(buf, info.target)
+			return n, nil
+		}
+	}
+	return syscall.Readlinkat(dirfd, path, buf)
+}
 
-func Renameat(olddirfd int, oldname string, newdirfd int, newname string) error { return ENOSYS }
+func Renameat(olddirfd int, oldname string, newdirfd int, newname string) error {
+	return syscall.Renameat(olddirfd, oldname, newdirfd, newname)
+}
 
 func Renameat2(olddirfd int, oldname string, newdirfd int, newname string, flags uint) error {
-	return ENOSYS
+	if flags != 0 {
+		// RENAME_NOREPLACE/EXCHANGE have no Hurd substrate.
+		return ENOSYS
+	}
+	return syscall.Renameat(olddirfd, oldname, newdirfd, newname)
 }
 
 func SetsockoptTimeval(fd int, level int, optname int, tv *Timeval) error { return ENOSYS }
 
 func Umask(newmask int) int { return syscall.Umask(newmask) }
 
-func Unlinkat(dirfd int, path string, flags int) error { return ENOSYS }
+func Unlinkat(dirfd int, path string, flags int) error {
+	return syscall.Unlinkat(dirfd, path, flags)
+}
 
 func Waitid(idtype int, id int, infop *Siginfo, options int, rusage *Rusage) error { return ENOSYS }
 
@@ -1533,11 +1783,17 @@ const (
 
 const UTIME_OMIT = 0x3fffffff
 
-func Fchmodat(dirfd int, path string, mode uint32, flags int) error { return ENOSYS }
+func Fchmodat(dirfd int, path string, mode uint32, flags int) error {
+	return syscall.Fchmodat(dirfd, path, mode, flags)
+}
 
-func Mkdirat(dirfd int, path string, perm uint32) error { return ENOSYS }
+func Mkdirat(dirfd int, path string, perm uint32) error {
+	return syscall.Mkdirat(dirfd, path, perm)
+}
 
-func Mknodat(dirfd int, path string, mode uint32, dev uint64) error { return ENOSYS }
+func Mknodat(dirfd int, path string, mode uint32, dev uint64) error {
+	return mknodat(dirfd, path, mode, dev)
+}
 
 func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, ENOSYS }
 
@@ -1547,9 +1803,19 @@ func Lremovexattr(path string, attr string) error { return ENOSYS }
 
 func Fremovexattr(fd int, attr string) error { return ENOSYS }
 
-func Symlinkat(target string, newdirfd int, linkpath string) error { return ENOSYS }
+func Symlinkat(target string, newdirfd int, linkpath string) error {
+	return syscall.Symlinkat(target, newdirfd, linkpath)
+}
 
-func Setgroups(gids []int) error { return ENOSYS }
+func Setgroups(gids []int) error {
+	// glibc-hurd setgroups segfaults on oversized lists (Mach
+	// message overflow, verified in-guest); Linux NGROUPS_MAX
+	// semantics reject them with EINVAL first.
+	if len(gids) > 65536 {
+		return EINVAL
+	}
+	return syscall.Setgroups(gids)
+}
 
 func Llistxattr(path string, list []byte) (int, error) { return 0, ENOSYS }
 
@@ -1560,7 +1826,9 @@ func Accept4(fd int, flags int) (int, Sockaddr, error) {
 	return nfd, nil, err
 }
 
-func Fchownat(dirfd int, path string, uid int, gid int, flags int) error { return ENOSYS }
+func Fchownat(dirfd int, path string, uid int, gid int, flags int) error {
+	return syscall.Fchownat(dirfd, path, uid, gid, flags)
+}
 
 // Statx_t mirrors Linux struct statx (Hurd has no statx; Statx fails).
 type Statx_t struct {
@@ -1596,7 +1864,67 @@ type StatxTimestamp struct {
 	_    int32
 }
 
-func Statx(dirfd int, path string, flags int, mask int, statx *Statx_t) error { return ENOSYS }
+// Statx emulates statx(2) via syscall.Fstatat. Hurd has no
+// statx; fields without a Hurd equivalent (Btime, Attributes,
+// mount ID, DIO alignment) are left zero and excluded from
+// Mask. Dev/Rdev major/minor use the Linux decoding in
+// Major/Minor, which is injective for the dev_t values Hurd
+// filesystems produce in practice, but is not the Hurd
+// encoding; same-file comparisons within this stack remain
+// consistent (StatDev uses Fsid separately).
+func Statx(dirfd int, path string, flags int, mask int, statx *Statx_t) error {
+	_ = mask // all basic fields are always filled
+	var st Stat_t
+	var err error
+	switch {
+	case path == "":
+		// AT_EMPTY_PATH semantics (also the plain fstat case).
+		// Route through Fstat for virtual O_PATH fds.
+		err = Fstat(dirfd, &st)
+	case flags&AT_SYMLINK_NOFOLLOW != 0:
+		if dirfd == AT_FDCWD {
+			err = syscall.Lstat(path, &st)
+		} else {
+			err = syscall.Fstatat(dirfd, path, &st, AT_SYMLINK_NOFOLLOW)
+		}
+	default:
+		if dirfd == AT_FDCWD {
+			err = syscall.Stat(path, &st)
+		} else {
+			err = syscall.Fstatat(dirfd, path, &st, 0)
+		}
+	}
+	if err != nil {
+		if e, ok := err.(syscall.Errno); ok {
+			return Errno(e)
+		}
+		return err
+	}
+	*statx = Statx_t{
+		Mask: STATX_TYPE | STATX_MODE | STATX_NLINK | STATX_UID | STATX_GID |
+			STATX_ATIME | STATX_MTIME | STATX_CTIME | STATX_INO |
+			STATX_SIZE | STATX_BLOCKS,
+		Blksize:     uint32(st.Blksize),
+		Nlink:       uint32(st.Nlink),
+		Uid:         st.Uid,
+		Gid:         st.Gid,
+		Mode:        uint16(st.Mode),
+		Ino:         st.Ino,
+		Size:        uint64(st.Size),
+		Blocks:      uint64(st.Blocks),
+		Atime:       StatxTimestamp{Sec: st.Atim.Sec, Nsec: uint32(st.Atim.Nsec)},
+		Ctime:       StatxTimestamp{Sec: st.Ctim.Sec, Nsec: uint32(st.Ctim.Nsec)},
+		Mtime:       StatxTimestamp{Sec: st.Mtim.Sec, Nsec: uint32(st.Mtim.Nsec)},
+		Rdev_major:  uint32(Major(st.Rdev)),
+		Rdev_minor:  uint32(Minor(st.Rdev)),
+		// Hurd Stat_t has no st_dev; expose the filesystem ID
+		// split across the major/minor fields so distinct
+		// filesystems remain distinguishable.
+		Dev_major:   uint32(st.Fsid >> 32),
+		Dev_minor:   uint32(st.Fsid),
+	}
+	return nil
+}
 
 const (
 	STATX_BASIC_STATS = 0x000007ff

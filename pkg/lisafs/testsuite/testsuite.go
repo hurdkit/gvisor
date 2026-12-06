@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/lisafs"
@@ -87,7 +87,7 @@ func RunTest(t *testing.T, tester Tester, testName string, testFn TestFunc, moun
 	refs.SetLeakMode(refs.LeaksPanic)
 	// server should run with a umask of 0, because we want to preserve file
 	// modes exactly for testing purposes.
-	unix.Umask(0)
+	hostunix.Umask(0)
 
 	serverSocket, clientSocket, err := unet.SocketPair(false)
 	if err != nil {
@@ -142,7 +142,7 @@ func statTo(ctx context.Context, t *testing.T, fdLisa lisafs.ClientFD, stat *lis
 }
 
 func openCreateFile(ctx context.Context, t *testing.T, fdLisa lisafs.ClientFD, name string) (lisafs.ClientFD, lisafs.Statx, lisafs.ClientFD, int) {
-	child, childFD, childHostFD, err := fdLisa.OpenCreateAt(ctx, name, unix.O_RDWR, 0777, lisafs.UID(unix.Getuid()), lisafs.GID(unix.Getgid()))
+	child, childFD, childHostFD, err := fdLisa.OpenCreateAt(ctx, name, hostunix.O_RDWR, 0777, lisafs.UID(hostunix.Getuid()), lisafs.GID(hostunix.Getgid()))
 	if err != nil {
 		t.Fatalf("OpenCreateAt failed: %v", err)
 	}
@@ -167,7 +167,7 @@ func openFile(ctx context.Context, t *testing.T, fdLisa lisafs.ClientFD, flags u
 func unlinkFile(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string, isDir bool) {
 	var flags uint32
 	if isDir {
-		flags = unix.AT_REMOVEDIR
+		flags = hostunix.AT_REMOVEDIR
 	}
 	if err := dir.UnlinkAt(ctx, name, flags); err != nil {
 		t.Errorf("unlinking file %s failed: %v", name, err)
@@ -175,7 +175,7 @@ func unlinkFile(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name str
 }
 
 func symlink(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name, target string) (lisafs.ClientFD, lisafs.Statx) {
-	linkIno, err := dir.SymlinkAt(ctx, name, target, lisafs.UID(unix.Getuid()), lisafs.GID(unix.Getgid()))
+	linkIno, err := dir.SymlinkAt(ctx, name, target, lisafs.UID(hostunix.Getuid()), lisafs.GID(hostunix.Getgid()))
 	if err != nil {
 		t.Fatalf("symlink failed: %v", err)
 	}
@@ -191,7 +191,7 @@ func link(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string, t
 }
 
 func mkdir(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string) (lisafs.ClientFD, lisafs.Statx) {
-	childIno, err := dir.MkdirAt(ctx, name, 0777, lisafs.UID(unix.Getuid()), lisafs.GID(unix.Getgid()))
+	childIno, err := dir.MkdirAt(ctx, name, 0777, lisafs.UID(hostunix.Getuid()), lisafs.GID(hostunix.Getgid()))
 	if err != nil {
 		t.Fatalf("mkdir failed: %v", err)
 	}
@@ -199,7 +199,7 @@ func mkdir(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string) 
 }
 
 func mknod(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string) (lisafs.ClientFD, lisafs.Statx) {
-	nodeIno, err := dir.MknodAt(ctx, name, unix.S_IFREG|0777, lisafs.UID(unix.Getuid()), lisafs.GID(unix.Getgid()), 0, 0)
+	nodeIno, err := dir.MknodAt(ctx, name, hostunix.S_IFREG|0777, lisafs.UID(hostunix.Getuid()), lisafs.GID(hostunix.Getgid()), 0, 0)
 	if err != nil {
 		t.Fatalf("mknod failed: %v", err)
 	}
@@ -207,7 +207,7 @@ func mknod(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string) 
 }
 
 func bind(ctx context.Context, t *testing.T, dir lisafs.ClientFD, name string, sockType linux.SockType) (lisafs.ClientFD, *lisafs.ClientBoundSocketFD, lisafs.Statx) {
-	nodeIno, socket, err := dir.BindAt(ctx, sockType, name, 0777, lisafs.UID(unix.Getuid()), lisafs.GID(unix.Getgid()))
+	nodeIno, socket, err := dir.BindAt(ctx, sockType, name, 0777, lisafs.UID(hostunix.Getuid()), lisafs.GID(hostunix.Getgid()))
 	if err != nil {
 		t.Fatalf("bind failed: %v", err)
 	}
@@ -270,52 +270,52 @@ func allocateAndVerify(ctx context.Context, t *testing.T, fdLisa lisafs.ClientFD
 }
 
 func cmpStatx(t *testing.T, want, got lisafs.Statx) {
-	if got.Mask&unix.STATX_MODE != 0 && want.Mask&unix.STATX_MODE != 0 {
+	if got.Mask&hostunix.STATX_MODE != 0 && want.Mask&hostunix.STATX_MODE != 0 {
 		if got.Mode != want.Mode {
 			t.Errorf("mode differs: want %d, got %d", want.Mode, got.Mode)
 		}
 	}
-	if got.Mask&unix.STATX_INO != 0 && want.Mask&unix.STATX_INO != 0 {
+	if got.Mask&hostunix.STATX_INO != 0 && want.Mask&hostunix.STATX_INO != 0 {
 		if got.Ino != want.Ino {
 			t.Errorf("inode number differs: want %d, got %d", want.Ino, got.Ino)
 		}
 	}
-	if got.Mask&unix.STATX_NLINK != 0 && want.Mask&unix.STATX_NLINK != 0 {
+	if got.Mask&hostunix.STATX_NLINK != 0 && want.Mask&hostunix.STATX_NLINK != 0 {
 		if got.Nlink != want.Nlink {
 			t.Errorf("nlink differs: want %d, got %d", want.Nlink, got.Nlink)
 		}
 	}
-	if got.Mask&unix.STATX_UID != 0 && want.Mask&unix.STATX_UID != 0 {
+	if got.Mask&hostunix.STATX_UID != 0 && want.Mask&hostunix.STATX_UID != 0 {
 		if got.UID != want.UID {
 			t.Errorf("UID differs: want %d, got %d", want.UID, got.UID)
 		}
 	}
-	if got.Mask&unix.STATX_GID != 0 && want.Mask&unix.STATX_GID != 0 {
+	if got.Mask&hostunix.STATX_GID != 0 && want.Mask&hostunix.STATX_GID != 0 {
 		if got.GID != want.GID {
 			t.Errorf("GID differs: want %d, got %d", want.GID, got.GID)
 		}
 	}
-	if got.Mask&unix.STATX_SIZE != 0 && want.Mask&unix.STATX_SIZE != 0 {
+	if got.Mask&hostunix.STATX_SIZE != 0 && want.Mask&hostunix.STATX_SIZE != 0 {
 		if got.Size != want.Size {
 			t.Errorf("size differs: want %d, got %d", want.Size, got.Size)
 		}
 	}
-	if got.Mask&unix.STATX_BLOCKS != 0 && want.Mask&unix.STATX_BLOCKS != 0 {
+	if got.Mask&hostunix.STATX_BLOCKS != 0 && want.Mask&hostunix.STATX_BLOCKS != 0 {
 		if got.Blocks != want.Blocks {
 			t.Errorf("blocks differs: want %d, got %d", want.Blocks, got.Blocks)
 		}
 	}
-	if got.Mask&unix.STATX_ATIME != 0 && want.Mask&unix.STATX_ATIME != 0 {
+	if got.Mask&hostunix.STATX_ATIME != 0 && want.Mask&hostunix.STATX_ATIME != 0 {
 		if got.Atime.ToNsec() != want.Atime.ToNsec() {
 			t.Errorf("atime differs: want %v, got %v", want.Atime, got.Atime)
 		}
 	}
-	if got.Mask&unix.STATX_MTIME != 0 && want.Mask&unix.STATX_MTIME != 0 {
+	if got.Mask&hostunix.STATX_MTIME != 0 && want.Mask&hostunix.STATX_MTIME != 0 {
 		if got.Mtime.ToNsec() != want.Mtime.ToNsec() {
 			t.Errorf("mtime differs: want %v, got %v", want.Mtime, got.Mtime)
 		}
 	}
-	if got.Mask&unix.STATX_CTIME != 0 && want.Mask&unix.STATX_CTIME != 0 {
+	if got.Mask&hostunix.STATX_CTIME != 0 && want.Mask&hostunix.STATX_CTIME != 0 {
 		if got.Ctime.ToNsec() != want.Ctime.ToNsec() {
 			t.Errorf("ctime differs: want %v, got %v", want.Ctime, got.Ctime)
 		}
@@ -326,7 +326,7 @@ func testStat(ctx context.Context, t *testing.T, tester Tester, root lisafs.Clie
 	var rootStat lisafs.Statx
 	statTo(ctx, t, root, &rootStat)
 
-	if ftype := rootStat.Mode & unix.S_IFMT; ftype != unix.S_IFDIR {
+	if ftype := rootStat.Mode & hostunix.S_IFMT; ftype != hostunix.S_IFDIR {
 		t.Errorf("root inode is not a directory, file type = %d", ftype)
 	}
 }
@@ -336,7 +336,7 @@ func testRegularFileIO(ctx context.Context, t *testing.T, tester Tester, root li
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	// Test Read/Write RPCs with 2MB of data to test IO in chunks.
 	data := make([]byte, 1<<21)
@@ -349,7 +349,7 @@ func testRegularFileIO(ctx context.Context, t *testing.T, tester Tester, root li
 
 	// Make sure the host FD is configured properly.
 	hostReadData := make([]byte, len(data))
-	if n, err := unix.Pread(hostFD, hostReadData, 0); err != nil {
+	if n, err := hostunix.Pread(hostFD, hostReadData, 0); err != nil {
 		t.Errorf("host read failed: %v", err)
 	} else if n != len(hostReadData) {
 		t.Errorf("partial read: buf size = %d, read = %d", len(hostReadData), n)
@@ -369,7 +369,7 @@ func testFlushCloses(ctx context.Context, t *testing.T, tester Tester, root lisa
 		t.Fatalf("flushing an empty queue: %v", err)
 	}
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, "tempFile")
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 	// Keep the ID to check whether the server has processed the queued close.
 	closedFile := controlFile
 	fd.Close(ctx, false /* flush */)
@@ -381,7 +381,7 @@ func testFlushCloses(ctx context.Context, t *testing.T, tester Tester, root lisa
 	if err := client.FlushCloses(ctx); err != nil {
 		t.Fatalf("flushing queued closes: %v", err)
 	}
-	if err := closedFile.StatTo(ctx, &stat); err != unix.EBADF {
+	if err := closedFile.StatTo(ctx, &stat); err != hostunix.EBADF {
 		t.Fatalf("stat after flushing closes: got %v, want EBADF", err)
 	}
 	if err := client.FlushCloses(ctx); err != nil {
@@ -394,13 +394,13 @@ func testRegularFileOpen(ctx context.Context, t *testing.T, tester Tester, root 
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	// Open a readonly FD and try writing to it to get an EBADF.
-	roFile, roHostFD := openFile(ctx, t, controlFile, unix.O_RDONLY, true /* isReg */)
+	roFile, roHostFD := openFile(ctx, t, controlFile, hostunix.O_RDONLY, true /* isReg */)
 	defer closeFD(ctx, t, roFile)
-	defer unix.Close(roHostFD)
-	if err := writeFD(ctx, t, roFile, 0, []byte{1, 2, 3}); err != unix.EBADF {
+	defer hostunix.Close(roHostFD)
+	if err := writeFD(ctx, t, roFile, 0, []byte{1, 2, 3}); err != hostunix.EBADF {
 		t.Errorf("writing to read only FD should generate EBADF, but got %v", err)
 	}
 }
@@ -410,7 +410,7 @@ func testSetStat(ctx context.Context, t *testing.T, tester Tester, root lisafs.C
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	// Note: We add a 1s surplus to the atime to prevent the host kernel (which is likely to
 	// have relatime enabled) from updating the atime after our setstat call. Without this, the
@@ -419,16 +419,16 @@ func testSetStat(ctx context.Context, t *testing.T, tester Tester, root lisafs.C
 
 	now := time.Now()
 	wantStat := lisafs.Statx{
-		Mask:  unix.STATX_MODE | unix.STATX_ATIME | unix.STATX_MTIME | unix.STATX_SIZE,
+		Mask:  hostunix.STATX_MODE | hostunix.STATX_ATIME | hostunix.STATX_MTIME | hostunix.STATX_SIZE,
 		Mode:  0760,
-		UID:   uint32(unix.Getuid()),
-		GID:   uint32(unix.Getgid()),
+		UID:   uint32(hostunix.Getuid()),
+		GID:   uint32(hostunix.Getgid()),
 		Size:  50,
 		Atime: lisafs.NsecToStatxTimestamp(now.Add(time.Second).UnixNano()),
 		Mtime: lisafs.NsecToStatxTimestamp(now.UnixNano()),
 	}
 	if tester.SetUserGroupIDSupported() {
-		wantStat.Mask |= unix.STATX_UID | unix.STATX_GID
+		wantStat.Mask |= hostunix.STATX_UID | hostunix.STATX_GID
 	}
 	lwantStat := wantStat.ToLinuxStatx()
 	failureMask, failureErr, err := controlFile.SetStat(ctx, &lwantStat)
@@ -456,7 +456,7 @@ func testAllocate(ctx context.Context, t *testing.T, tester Tester, root lisafs.
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	allocateAndVerify(ctx, t, fd, 0, 40)
 	allocateAndVerify(ctx, t, fd, 20, 100)
@@ -474,7 +474,7 @@ func testUnlink(ctx context.Context, t *testing.T, tester Tester, root lisafs.Cl
 	controlFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	unlinkFile(ctx, t, root, name, false /* isDir */)
 	if inodes := walk(ctx, t, root, []string{name}); len(inodes) > 0 {
@@ -488,7 +488,7 @@ func testSymlink(ctx context.Context, t *testing.T, tester Tester, root lisafs.C
 	link, linkStat := symlink(ctx, t, root, name, target)
 	defer closeFD(ctx, t, link)
 
-	if linkStat.Mode&unix.S_IFMT != unix.S_IFLNK {
+	if linkStat.Mode&hostunix.S_IFMT != hostunix.S_IFLNK {
 		t.Errorf("stat return from symlink RPC indicates that the inode is not a symlink: mode = %d", linkStat.Mode)
 	}
 
@@ -507,7 +507,7 @@ func testHardLink(ctx context.Context, t *testing.T, tester Tester, root lisafs.
 	controlFile, fileIno, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, controlFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	linkName := "linkFile"
 	link, linkStat := link(ctx, t, root, linkName, controlFile)
@@ -541,7 +541,7 @@ func testWalk(ctx context.Context, t *testing.T, tester Tester, root lisafs.Clie
 	}
 
 	// A hard error after a successful step must release the intermediate FD.
-	if _, inodes, err := root.WalkMultiple(ctx, []string{dirNames[0], ""}); err != unix.EINVAL || len(inodes) != 0 {
+	if _, inodes, err := root.WalkMultiple(ctx, []string{dirNames[0], ""}); err != hostunix.EINVAL || len(inodes) != 0 {
 		t.Errorf("walk with invalid second component returned %d inodes and %v, want 0 and EINVAL", len(inodes), err)
 	}
 
@@ -582,7 +582,7 @@ func testRename(ctx context.Context, t *testing.T, tester Tester, root lisafs.Cl
 	tempFile, _, fd, hostFD := openCreateFile(ctx, t, root, name)
 	defer closeFD(ctx, t, tempFile)
 	defer closeFD(ctx, t, fd)
-	defer unix.Close(hostFD)
+	defer hostunix.Close(hostFD)
 
 	tempDir, _ := mkdir(ctx, t, root, "tempDir")
 	defer closeFD(ctx, t, tempDir)
@@ -603,14 +603,14 @@ func testMknod(ctx context.Context, t *testing.T, tester Tester, root lisafs.Cli
 	pipeFile, pipeStat := mknod(ctx, t, root, name)
 	defer closeFD(ctx, t, pipeFile)
 
-	if got := pipeStat.Mode & unix.S_IFMT; got != unix.S_IFREG {
-		t.Errorf("socket file mode is incorrect: want %#x, got %#x", unix.S_IFSOCK, got)
+	if got := pipeStat.Mode & hostunix.S_IFMT; got != hostunix.S_IFREG {
+		t.Errorf("socket file mode is incorrect: want %#x, got %#x", hostunix.S_IFSOCK, got)
 	}
 	if tester.SetUserGroupIDSupported() {
-		if want := unix.Getuid(); int(pipeStat.UID) != want {
+		if want := hostunix.Getuid(); int(pipeStat.UID) != want {
 			t.Errorf("socket file uid is incorrect: want %d, got %d", want, pipeStat.UID)
 		}
-		if want := unix.Getgid(); int(pipeStat.GID) != want {
+		if want := hostunix.Getgid(); int(pipeStat.GID) != want {
 			t.Errorf("socket file gid is incorrect: want %d, got %d", want, pipeStat.GID)
 		}
 	}
@@ -634,18 +634,18 @@ func testUDS(ctx context.Context, t *testing.T, tester Tester, root lisafs.Clien
 		t.Skipf("server does not support BindAt RPC")
 	}
 	const name = "sock"
-	file, socket, stat := bind(ctx, t, root, name, unix.SOCK_STREAM)
+	file, socket, stat := bind(ctx, t, root, name, hostunix.SOCK_STREAM)
 	defer closeFD(ctx, t, file)
 	defer socket.Close(ctx)
 
-	if got := stat.Mode & unix.S_IFMT; got != unix.S_IFSOCK {
-		t.Errorf("socket file mode is incorrect: want %#x, got %#x", unix.S_IFSOCK, got)
+	if got := stat.Mode & hostunix.S_IFMT; got != hostunix.S_IFSOCK {
+		t.Errorf("socket file mode is incorrect: want %#x, got %#x", hostunix.S_IFSOCK, got)
 	}
 	if tester.SetUserGroupIDSupported() {
-		if want := unix.Getuid(); int(stat.UID) != want {
+		if want := hostunix.Getuid(); int(stat.UID) != want {
 			t.Errorf("socket file uid is incorrect: want %d, got %d", want, stat.UID)
 		}
-		if want := unix.Getgid(); int(stat.GID) != want {
+		if want := hostunix.Getgid(); int(stat.GID) != want {
 			t.Errorf("socket file gid is incorrect: want %d, got %d", want, stat.GID)
 		}
 	}
@@ -684,8 +684,8 @@ func testGetdents(ctx context.Context, t *testing.T, tester Tester, root lisafs.
 	}
 
 	// Use opened directory FD for getdents.
-	openDirFile, dirHostFD := openFile(ctx, t, tempDir, unix.O_RDONLY, false /* isReg */)
-	unix.Close(dirHostFD)
+	openDirFile, dirHostFD := openFile(ctx, t, tempDir, hostunix.O_RDONLY, false /* isReg */)
+	hostunix.Close(dirHostFD)
 	defer closeFD(ctx, t, openDirFile)
 
 	dirents := make([]lisafs.Dirent64, 0, n)
@@ -714,7 +714,7 @@ func testGetdents(ctx context.Context, t *testing.T, tester Tester, root lisafs.
 			continue
 		}
 
-		if dirent.Type != unix.DT_REG {
+		if dirent.Type != hostunix.DT_REG {
 			t.Errorf("dirent type of %s is incorrect: %d", dirent.Name, dirent.Type)
 		}
 		if uint64(dirent.Ino) != stat.Ino {

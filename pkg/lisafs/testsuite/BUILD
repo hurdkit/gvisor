@@ -14,10 +14,10 @@ go_library(
     deps = [
         "//pkg/abi/linux",
         "//pkg/context",
+        "//pkg/hostunix:hostunix",
         "//pkg/lisafs",
         "//pkg/rand",
         "//pkg/refs",
         "//pkg/unet",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

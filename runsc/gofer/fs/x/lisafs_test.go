@@ -20,7 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/lisafs/testsuite"
 	"gvisor.dev/gvisor/pkg/log"
@@ -35,7 +35,9 @@ import (
 func init() {
 	log.SetLevel(log.Debug)
 	if err := fs.OpenProcSelfFD("/proc/self/fd"); err != nil {
-		panic(err)
+		// Platforms without procfs (e.g. Hurd) run with a nil
+		// procSelfFD; fsgofer falls back to reopening by path.
+		log.Warningf("OpenProcSelfFD failed, continuing without /proc/self/fd: %v", err)
 	}
 }
 
@@ -89,8 +91,8 @@ func TestMountRejectDirOrSymlinkRoot(t *testing.T) {
 		t.Fatalf("os.Symlink(missing, %q) failed: %v", dangling, err)
 	}
 	fifo := filepath.Join(dir, "fifo")
-	if err := unix.Mkfifo(fifo, 0644); err != nil {
-		t.Fatalf("unix.Mkfifo(%q) failed: %v", fifo, err)
+	if err := hostunix.Mkfifo(fifo, 0644); err != nil {
+		t.Fatalf("hostunix.Mkfifo(%q) failed: %v", fifo, err)
 	}
 
 	for _, tc := range []struct {
@@ -100,9 +102,9 @@ func TestMountRejectDirOrSymlinkRoot(t *testing.T) {
 		donate  bool
 		wantErr error
 	}{
-		{name: "reject dir", path: dir, reject: true, donate: true, wantErr: unix.EPERM},
-		{name: "reject symlink", path: link, reject: true, donate: true, wantErr: unix.EPERM},
-		{name: "reject dangling symlink", path: dangling, reject: true, donate: true, wantErr: unix.EPERM},
+		{name: "reject dir", path: dir, reject: true, donate: true, wantErr: hostunix.EPERM},
+		{name: "reject symlink", path: link, reject: true, donate: true, wantErr: hostunix.EPERM},
+		{name: "reject dangling symlink", path: dangling, reject: true, donate: true, wantErr: hostunix.EPERM},
 		{name: "allow regular file", path: file, reject: true, donate: true},
 		{name: "allow fifo", path: fifo, reject: true},
 		{name: "dir when not rejecting", path: dir, reject: false},
@@ -128,7 +130,7 @@ func TestMountRejectDirOrSymlinkRoot(t *testing.T) {
 
 			client, _, hostFD, err := lisafs.NewClient(clientSock)
 			if hostFD >= 0 {
-				_ = unix.Close(hostFD)
+				_ = hostunix.Close(hostFD)
 			}
 			if client != nil {
 				client.Close()

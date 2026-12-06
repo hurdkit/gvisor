@@ -19,11 +19,15 @@ package hostunix
 /*
 #define _GNU_SOURCE 1
 #include <stdlib.h>
+#include <stdint.h>
+#include <mach.h>
+#include <mach/mach_traps.h>
 #include <unistd.h>
 #include <time.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/resource.h>
 #include <errno.h>
@@ -109,6 +113,28 @@ static int hu_fionread(int fd, int *avail) {
 }
 static int hu_posix_fallocate(int fd, off_t off, off_t len) {
 	return posix_fallocate(fd, off, len);
+}
+static int hu_mknodat(int dirfd, const char *path, mode_t mode, dev_t dev) {
+	if (mknodat(dirfd, path, mode, dev) != 0) return errno;
+	return 0;
+}
+static int hu_futimens(int fd, const struct timespec *times) {
+	if (futimens(fd, times) != 0) return errno;
+	return 0;
+}
+static int hu_utimensat(int dirfd, const char *path, const struct timespec *times, int flags) {
+	if (utimensat(dirfd, path, times, flags) != 0) return errno;
+	return 0;
+}
+// Returns the calling thread's Mach port name (unique among
+// live threads), deallocating the send right mach_thread_self
+// grants. Go threads are not HTL pthreads, so pthread_self is
+// not a per-thread identity from Go code.
+static unsigned int hu_mach_thread_self_name(void) {
+	mach_port_t port = mach_thread_self();
+	unsigned int name = (unsigned int)port;
+	mach_port_deallocate(mach_task_self(), port);
+	return name;
 }
 */
 import "C"
@@ -242,6 +268,40 @@ func nowMillis() int64 {
 	var ts C.struct_timespec
 	C.hu_clock_gettime(C.CLOCK_MONOTONIC, &ts)
 	return int64(ts.tv_sec)*1000 + int64(ts.tv_nsec)/1e6
+}
+
+// machThreadSelfName returns the calling thread's Mach port
+// name; used as a per-thread unique identifier for Gettid.
+func machThreadSelfName() int {
+	return int(C.hu_mach_thread_self_name())
+}
+
+// mknodat wraps libc mknodat (no stdlib export on Hurd).
+func mknodat(dirfd int, path string, mode uint32, dev uint64) error {
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	if e := C.hu_mknodat(C.int(dirfd), cpath, C.mode_t(mode), C.dev_t(dev)); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Futimens wraps libc futimens (no stdlib export on Hurd).
+func Futimens(fd int, times []Timespec) error {
+	if e := C.hu_futimens(C.int(fd), (*C.struct_timespec)(unsafe.Pointer(&times[0]))); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Utimensat wraps libc utimensat (no stdlib export on Hurd).
+func Utimensat(dirfd int, path string, times []Timespec, flags int) error {
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	if e := C.hu_utimensat(C.int(dirfd), cpath, (*C.struct_timespec)(unsafe.Pointer(&times[0])), C.int(flags)); e != 0 {
+		return Errno(e)
+	}
+	return nil
 }
 
 // Ppoll wraps libc ppoll via poll with timeout conversion

@@ -1097,11 +1097,23 @@ const (
 	MSG_TRUNC           = unix.MSG_TRUNC
 	POLLRDHUP           = unix.POLLRDHUP
 	STATX_MODE          = unix.STATX_MODE
+	STATX_NLINK         = unix.STATX_NLINK
 	STATX_UID           = unix.STATX_UID
 	STATX_GID           = unix.STATX_GID
+	STATX_CTIME         = unix.STATX_CTIME
+	STATX_INO           = unix.STATX_INO
 	STATX_SIZE          = unix.STATX_SIZE
+	STATX_BLOCKS        = unix.STATX_BLOCKS
 	STATX_ATIME         = unix.STATX_ATIME
 	STATX_MTIME         = unix.STATX_MTIME
+	DT_UNKNOWN          = unix.DT_UNKNOWN
+	DT_FIFO             = unix.DT_FIFO
+	DT_CHR              = unix.DT_CHR
+	DT_DIR              = unix.DT_DIR
+	DT_BLK              = unix.DT_BLK
+	DT_REG              = unix.DT_REG
+	DT_LNK              = unix.DT_LNK
+	DT_SOCK             = unix.DT_SOCK
 	MAP_FIXED_NOREPLACE = unix.MAP_FIXED_NOREPLACE
 )
 

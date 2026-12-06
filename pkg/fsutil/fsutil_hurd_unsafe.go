@@ -17,32 +17,28 @@
 package fsutil
 
 import (
-	"errors"
-	"path/filepath"
+	"bytes"
+	"encoding/binary"
+	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/syserr"
 )
 
-// UnixDirentMaxSize mirrors the Linux value; Hurd dirent parsing
-// is not implemented (see ParseDirents).
+// UnixDirentMaxSize mirrors the Linux value. Hurd records are
+// smaller (12-byte header vs 19), so the Linux bound is safe.
 var UnixDirentMaxSize = 280
 
-// Utimensat on Hurd: stdlib UtimesNano is path-relative only
-// (AT_FDCWD). dirFd-relative + empty-name (fd itself) forms fail
-// loudly rather than silently applying to the wrong file.
-// Callers passing AT_FDCWD-relative paths work.
+// Utimensat on Hurd forwards to libc utimensat/futimens via
+// hostunix. The (dirFd, "") form operates on dirFd itself.
 func Utimensat(dirFd int, name string, times [2]hostunix.Timespec, flags int) error {
-	if dirFd != hostunix.AT_FDCWD {
-		// fd-relative utimensat has no stdlib export on Hurd.
-		// Common gofer pattern is (hostFD, "", ...) = futimens(fd);
-		// that form is also unsupported here in Phase 1.
-		return syserr.ErrInvalidSyscall.ToError()
+	var err error
+	if name == "" && flags&hostunix.AT_SYMLINK_NOFOLLOW == 0 {
+		err = hostunix.Futimens(dirFd, times[:])
+	} else {
+		err = hostunix.Utimensat(dirFd, name, times[:], flags)
 	}
-	if name == "" {
-		return syserr.ErrInvalidSyscall.ToError()
-	}
-	if err := hostunix.UtimesNano(filepath.Join(name), times[:]); err != nil {
+	if err != nil {
 		return syserr.FromHost(hostunix.Errno(errnoOf(err))).ToError()
 	}
 	return nil
@@ -55,29 +51,58 @@ func errnoOf(err error) hostunix.Errno {
 	return hostunix.EIO
 }
 
-// RenameAt2 on Hurd: renameat2 flags (RENAME_NOREPLACE etc.) have
-// no Hurd substrate. flags==0 maps to hostunix.Renameat-equivalent
-// via renameat (stdlib has no exported Renameat; use Rename with
-// /proc/self/fd joining only when dirs are AT_FDCWD).
+// RenameAt2 on Hurd: renameat2 flags (RENAME_NOREPLACE etc.)
+// have no Hurd substrate; flags==0 maps to renameat(2).
 func RenameAt2(oldDirFD int, oldName string, newDirFD int, newName string, flags uint32) error {
 	if flags != 0 {
 		return syserr.ErrInvalidSyscall.ToError()
 	}
-	if oldDirFD != hostunix.AT_FDCWD || newDirFD != hostunix.AT_FDCWD {
-		return syserr.ErrInvalidSyscall.ToError()
-	}
-	if err := hostunix.Rename(oldName, newName); err != nil {
+	if err := hostunix.Renameat(oldDirFD, oldName, newDirFD, newName); err != nil {
 		return syserr.FromHost(hostunix.Errno(errnoOf(err))).ToError()
 	}
 	return nil
 }
 
-// ParseDirents is unsupported on Hurd in Phase 1: Hurd
-// getdirentries records differ from Linux getdents64 records,
-// and stdlib exposes no raw dirent struct. ForEachDirent fails
-// first via Getdents ENOSYS, so this is unreachable in practice.
-func ParseDirents(buf []byte, handleDirent DirentHandler) {
-	panic("fsutil.ParseDirents not implemented on Hurd")
+// hurdDirent mirrors Hurd struct dirent (bits/dirent.h) as
+// written by the getdirentries emulation: ino (8 bytes),
+// reclen (u16 @8), type (u8 @10), namlen (u8 @11), name @12.
+type hurdDirent struct {
+	Ino    uint64
+	Reclen uint16
+	Type   uint8
+	Namlen uint8
+	Name   [1]byte
 }
 
-var _ = errors.New
+// ParseDirents parses raw Hurd dirent records (see
+// hostunix.Getdents). The off value delivered to the handler
+// is the record's byte offset accumulated within this buffer;
+// Hurd records carry no file offset, and gofer clients treat
+// off as an opaque cookie (only rewind-to-zero is acted on).
+func ParseDirents(buf []byte, handleDirent DirentHandler) {
+	var off int64
+	for len(buf) > 0 {
+		dirent := *(*hurdDirent)(unsafe.Pointer(&buf[0]))
+		reclen := int(dirent.Reclen)
+		if reclen <= 0 || reclen > len(buf) {
+			break
+		}
+		// Name begins right after the 12-byte fixed header;
+		// unsafe.Sizeof(hurdDirent{}) includes alignment padding
+		// after Name[1]byte and must not be used here.
+		nameBuf := buf[12:reclen]
+		if n := bytes.IndexByte(nameBuf, 0); n >= 0 {
+			nameBuf = nameBuf[:n]
+		}
+		name := string(nameBuf)
+		currentOff := off
+		off += int64(reclen)
+		buf = buf[reclen:]
+		// Skip `.` and `..` entries, as on Linux.
+		if name == "." || name == ".." {
+			continue
+		}
+		handleDirent(dirent.Ino, currentOff, dirent.Type, name, dirent.Reclen)
+	}
+	_ = binary.LittleEndian // endian-neutral: native layout on amd64
+}

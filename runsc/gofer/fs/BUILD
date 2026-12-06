@@ -22,22 +22,6 @@ go_library(
         "//pkg/log",
         "//pkg/marshal/primitive",
         "//runsc/config",
-        "@org_golang_x_sys//unix:go_default_library",
-    ],
-)
-
-go_test(
-    name = "lisafs_test",
-    size = "small",
-    srcs = ["lisafs_test.go"],
-    deps = [
-        ":fs",
-        "//pkg/lisafs",
-        "//pkg/lisafs/testsuite",
-        "//pkg/log",
-        "//pkg/unet",
-        "//runsc/config",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -47,7 +31,7 @@ go_test(
     srcs = ["groups_test.go"],
     embed = [":fs"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/lisafs",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
