@@ -24,3 +24,10 @@ const defaultIgnoreCgroups = false
 
 // directFSUnsupported described why directfs is unavailable, if it is.
 const directFSUnsupported = ""
+
+// defaultNetwork is the default value of the --network flag.
+func defaultNetwork() NetworkType { return NetworkSandbox }
+
+// networkHostUnsupported describes why host networking is unavailable,
+// if it is.
+const networkHostUnsupported = ""

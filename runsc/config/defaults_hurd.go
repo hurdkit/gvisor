@@ -27,3 +27,13 @@ const defaultIgnoreCgroups = true
 
 // directFSUnsupported described why directfs is unavailable, if it is.
 const directFSUnsupported = "directfs requires /proc/self/fd host FD reopening, which is not available on GNU/Hurd; use --directfs=false"
+
+// defaultNetworkType is the default value of the --network flag. Sandbox
+// networking requires netlink host setup, which GNU/Hurd lacks; the
+// default is loopback-only networking inside the sandbox.
+func defaultNetwork() NetworkType { return NetworkNone }
+
+// networkHostUnsupported describes why host networking is unavailable,
+// if it is. Host networking needs Linux capabilities and network
+// namespace plumbing that GNU/Hurd does not provide.
+const networkHostUnsupported = "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"

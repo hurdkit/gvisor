@@ -604,6 +604,9 @@ func (c *Config) Validate() error {
 	if c.DirectFS && directFSUnsupported != "" {
 		return fmt.Errorf("%s", directFSUnsupported)
 	}
+	if c.Network == NetworkHost && networkHostUnsupported != "" {
+		return fmt.Errorf("%s", networkHostUnsupported)
+	}
 	paths, err := parsePlatformDevicePaths(c.PlatformDevicePath)
 	if err != nil {
 		return err
