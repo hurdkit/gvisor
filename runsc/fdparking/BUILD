@@ -6,15 +6,21 @@ package(
 )
 
 exports_files(
-    ["fdparking.c"],
+    [
+        "fdparking.c",
+        "fdparking_hurd.c",
+    ],
     visibility = ["//:__pkg__"],
 )
 
 # Tell build_cleaner not to create an unnecessary cc_library for
-# fdparking.c.
+# fdparking.c and fdparking_hurd.c.
 filegroup(
     name = "ignore_srcs",
-    srcs = ["fdparking.c"],
+    srcs = [
+        "fdparking.c",
+        "fdparking_hurd.c",
+    ],
     tags = ["ignore_srcs"],
 )
 
