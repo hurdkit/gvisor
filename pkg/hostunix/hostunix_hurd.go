@@ -723,7 +723,16 @@ func Dup3(oldfd, newfd int, flags int) error {
 	return nil
 }
 
-func Fcntl(fd int, cmd int, arg int) (int, error) { return syscall.Fcntl(fd, cmd, arg) }
+func Fcntl(fd int, cmd int, arg int) (int, error) {
+	v, err := syscall.Fcntl(fd, cmd, arg)
+	if err == nil && (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
+		// Carry virtual-fd identity to the duplicated fd.
+		if info, ok := lookupVirtualFD(fd); ok {
+			registerVirtualFD(v, info)
+		}
+	}
+	return v, err
+}
 
 func FcntlFlock(fd int, cmd int, flock *Flock_t) error {
 	return syscall.FcntlFlock(uintptr(fd), cmd, flock)
@@ -781,7 +790,7 @@ func unregisterVirtualFD(fd int) {
 // callers must not read/write through it (reads return /dev/null
 // EOF). Limitation: an fd received via SCM_RIGHTS is a fresh
 // /dev/null fd in the receiver without a snapshot.
-func openVirtualSymlinkFD(lstatErr error, lstat func(*Stat_t) error, readlink func() (string, error)) (int, error) {
+func openVirtualSymlinkFD(lstat func(*Stat_t) error, readlink func() (string, error)) (int, error) {
 	var st Stat_t
 	if err := lstat(&st); err != nil {
 		return -1, err
@@ -804,7 +813,7 @@ func Open(path string, mode int, perm uint32) (int, error) {
 	fd, err := syscall.Open(path, flags, perm)
 	if err != nil && wantPath {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
-			return openVirtualSymlinkFD(err, func(st *Stat_t) error {
+			return openVirtualSymlinkFD(func(st *Stat_t) error {
 				return syscall.Lstat(path, st)
 			}, func() (string, error) {
 				buf := make([]byte, 4096)
@@ -867,7 +876,7 @@ func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 	fd, err := syscall.Openat(dirfd, path, mode, perm)
 	if err != nil && wantPath {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
-			return openVirtualSymlinkFD(err, func(st *Stat_t) error {
+			return openVirtualSymlinkFD(func(st *Stat_t) error {
 				return syscall.Fstatat(dirfd, path, st, AT_SYMLINK_NOFOLLOW)
 			}, func() (string, error) {
 				buf := make([]byte, 4096)
@@ -1904,24 +1913,24 @@ func Statx(dirfd int, path string, flags int, mask int, statx *Statx_t) error {
 		Mask: STATX_TYPE | STATX_MODE | STATX_NLINK | STATX_UID | STATX_GID |
 			STATX_ATIME | STATX_MTIME | STATX_CTIME | STATX_INO |
 			STATX_SIZE | STATX_BLOCKS,
-		Blksize:     uint32(st.Blksize),
-		Nlink:       uint32(st.Nlink),
-		Uid:         st.Uid,
-		Gid:         st.Gid,
-		Mode:        uint16(st.Mode),
-		Ino:         st.Ino,
-		Size:        uint64(st.Size),
-		Blocks:      uint64(st.Blocks),
-		Atime:       StatxTimestamp{Sec: st.Atim.Sec, Nsec: uint32(st.Atim.Nsec)},
-		Ctime:       StatxTimestamp{Sec: st.Ctim.Sec, Nsec: uint32(st.Ctim.Nsec)},
-		Mtime:       StatxTimestamp{Sec: st.Mtim.Sec, Nsec: uint32(st.Mtim.Nsec)},
-		Rdev_major:  uint32(Major(st.Rdev)),
-		Rdev_minor:  uint32(Minor(st.Rdev)),
+		Blksize:    uint32(st.Blksize),
+		Nlink:      uint32(st.Nlink),
+		Uid:        st.Uid,
+		Gid:        st.Gid,
+		Mode:       uint16(st.Mode),
+		Ino:        st.Ino,
+		Size:       uint64(st.Size),
+		Blocks:     uint64(st.Blocks),
+		Atime:      StatxTimestamp{Sec: st.Atim.Sec, Nsec: uint32(st.Atim.Nsec)},
+		Ctime:      StatxTimestamp{Sec: st.Ctim.Sec, Nsec: uint32(st.Ctim.Nsec)},
+		Mtime:      StatxTimestamp{Sec: st.Mtim.Sec, Nsec: uint32(st.Mtim.Nsec)},
+		Rdev_major: uint32(Major(st.Rdev)),
+		Rdev_minor: uint32(Minor(st.Rdev)),
 		// Hurd Stat_t has no st_dev; expose the filesystem ID
 		// split across the major/minor fields so distinct
 		// filesystems remain distinguishable.
-		Dev_major:   uint32(st.Fsid >> 32),
-		Dev_minor:   uint32(st.Fsid),
+		Dev_major: uint32(st.Fsid >> 32),
+		Dev_minor: uint32(st.Fsid),
 	}
 	return nil
 }

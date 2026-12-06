@@ -18,7 +18,6 @@ package fsutil
 
 import (
 	"bytes"
-	"encoding/binary"
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/hostunix"
@@ -104,5 +103,4 @@ func ParseDirents(buf []byte, handleDirent DirentHandler) {
 		}
 		handleDirent(dirent.Ino, currentOff, dirent.Type, name, dirent.Reclen)
 	}
-	_ = binary.LittleEndian // endian-neutral: native layout on amd64
 }
