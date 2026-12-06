@@ -24,8 +24,8 @@ package kvm
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
 
@@ -92,19 +92,19 @@ func printHex(title []byte, val uint64) {
 	}
 	str[0] = ' '
 	str[17] = '\n'
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&str)), 18)
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&str)), 18)
 }
 
 //go:nosplit
 func printExitReason(exitReason int) {
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&printHexTitles[exitReason])), uintptr(len(printHexTitles[exitReason])))
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&printHexTitles[exitReason])), uintptr(len(printHexTitles[exitReason])))
 }
 
 //go:nosplit
 func bluepillDieCleanly(exitReason int) {
 	printExitReason(exitReason)
-	hostsyscall.RawSyscall(unix.SYS_EXIT_GROUP, 99, 0, 0)
+	hostsyscall.RawSyscall(hostunix.SYS_EXIT_GROUP, 99, 0, 0)
 }
 
 //go:nosplit
@@ -171,24 +171,24 @@ func bluepillHandler(context unsafe.Pointer) {
 
 	for {
 		hostExitCounter.Increment()
-		errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), KVM_RUN, 0) // escapes: no.
+		errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, uintptr(c.fd), KVM_RUN, 0) // escapes: no.
 		switch errno {
 		case 0: // Expected case.
-		case unix.EINTR:
+		case hostunix.EINTR:
 			interruptCounter.Increment()
 			// First, we process whatever pending signal
 			// interrupted KVM. Since we're in a signal handler
 			// currently, all signals are masked and the signal
 			// must have been delivered directly to this thread.
-			timeout := unix.Timespec{}
+			timeout := hostunix.Timespec{}
 			sig, errno := hostsyscall.RawSyscall6( // escapes: no.
-				unix.SYS_RT_SIGTIMEDWAIT,
+				hostunix.SYS_RT_SIGTIMEDWAIT,
 				uintptr(unsafe.Pointer(&bounceSignalMask)),
 				0,                                 // siginfo.
 				uintptr(unsafe.Pointer(&timeout)), // timeout.
 				8,                                 // sigset size.
 				0, 0)
-			if errno == unix.EAGAIN {
+			if errno == hostunix.EAGAIN {
 				continue
 			}
 			if errno != 0 {
@@ -210,7 +210,7 @@ func bluepillHandler(context unsafe.Pointer) {
 				c.runData.requestInterruptWindow = 1
 				continue // Rerun vCPU.
 			}
-		case unix.EFAULT:
+		case hostunix.EFAULT:
 			// If a fault is not serviceable due to the host
 			// backing pages having page permissions, instead of an
 			// MMIO exit we receive EFAULT from the run ioctl. We
@@ -218,12 +218,12 @@ func bluepillHandler(context unsafe.Pointer) {
 			// mode and have interrupts disabled.
 			bluepillSigBus(c)
 			continue // Rerun vCPU.
-		case unix.ENOSYS:
+		case hostunix.ENOSYS:
 			bluepillHandleEnosys(c)
 			continue
-		case unix.ENOMEM:
+		case hostunix.ENOMEM:
 			bluepillDieCleanly(kvmExitNoMemory)
-		case unix.ENOSPC:
+		case hostunix.ENOSPC:
 			bluepillDieCleanly(kvmExitNoSpace)
 		default:
 			printHex(printHexTitles[kvmExitRunFailedStr], uint64(errno))

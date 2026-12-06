@@ -8,12 +8,14 @@ package(
 go_library(
     name = "aio",
     srcs = [
+        "aio_hurd.go",
         "aio.go",
         "aio_linux_unsafe.go",
         "aio_unsafe.go",
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/gomaxprocs",
         "//pkg/sync",

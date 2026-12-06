@@ -18,6 +18,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/tpu",
         "//pkg/coretag",
         "//pkg/cpuid",

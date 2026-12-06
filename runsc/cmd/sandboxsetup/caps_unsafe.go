@@ -17,12 +17,11 @@ package sandboxsetup
 import (
 	"fmt"
 	"structs"
-	"syscall"
 	"unsafe"
 
 	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/timing"
 )
@@ -58,7 +57,7 @@ var (
 // process via `syscall.AllThreadsSyscall6`.
 func allThreadsPrctl(option, arg2, arg3 uintptr) error {
 	// EINVAL is ignored to mirror `capability.Apply`'s handling of unsupported caps.
-	if _, _, errno := syscall.AllThreadsSyscall6(unix.SYS_PRCTL, option, arg2, arg3, 0, 0, 0); errno != 0 && errno != unix.EINVAL {
+	if _, _, errno := hostunix.AllThreadsSyscall6(hostunix.SYS_PRCTL, option, arg2, arg3, 0, 0, 0); errno != 0 && errno != hostunix.EINVAL {
 		return errno
 	}
 	return nil
@@ -120,7 +119,7 @@ func (r *ResolvedThreadCaps) Apply(timer *timing.Timer) error {
 			if r.bounding&(uint64(1)<<uint(c)) != 0 {
 				continue
 			}
-			if err := allThreadsPrctl(unix.PR_CAPBSET_DROP, uintptr(c), 0); err != nil {
+			if err := allThreadsPrctl(hostunix.PR_CAPBSET_DROP, uintptr(c), 0); err != nil {
 				return fmt.Errorf("dropping bounding capability %v on all threads: %w", c, err)
 			}
 		}
@@ -141,20 +140,20 @@ func (r *ResolvedThreadCaps) Apply(timer *timing.Timer) error {
 	capsetData[1].permitted = uint32(r.permitted >> 32)
 	capsetData[0].inheritable = uint32(r.inheritable)
 	capsetData[1].inheritable = uint32(r.inheritable >> 32)
-	if _, _, errno := syscall.AllThreadsSyscall6(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&capsetHdr)), uintptr(unsafe.Pointer(&capsetData[0])), 0, 0, 0, 0); errno != 0 {
+	if _, _, errno := hostunix.AllThreadsSyscall6(hostunix.SYS_CAPSET, uintptr(unsafe.Pointer(&capsetHdr)), uintptr(unsafe.Pointer(&capsetData[0])), 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("capset on all threads: %w", errno)
 	}
 	timer.Reached("capset applied on all threads")
 
 	// 3. Ambient set: clear everything, then raise the requested caps.
-	if err := allThreadsPrctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0); err != nil {
+	if err := allThreadsPrctl(hostunix.PR_CAP_AMBIENT, hostunix.PR_CAP_AMBIENT_CLEAR_ALL, 0); err != nil {
 		return fmt.Errorf("clearing ambient capabilities on all threads: %w", err)
 	}
 	for c := capability.Cap(0); c <= r.lastCap; c++ {
 		if r.ambient&(uint64(1)<<uint(c)) == 0 {
 			continue
 		}
-		if err := allThreadsPrctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_RAISE, uintptr(c)); err != nil {
+		if err := allThreadsPrctl(hostunix.PR_CAP_AMBIENT, hostunix.PR_CAP_AMBIENT_RAISE, uintptr(c)); err != nil {
 			return fmt.Errorf("raising ambient capability %v on all threads: %w", c, err)
 		}
 	}

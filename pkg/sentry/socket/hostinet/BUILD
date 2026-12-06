@@ -11,6 +11,7 @@ go_test(
     srcs = ["stack_test.go"],
     embed = [":hostinet"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/sentry/inet",
         "@org_golang_x_sys//unix:go_default_library",

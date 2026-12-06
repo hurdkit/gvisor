@@ -20,10 +20,10 @@ package kvm
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -75,7 +75,7 @@ func updateGlobalOnce(fd int) error {
 	hostAddressAuth = cpuid.HostFeatureSet().HasPointerAuth()
 	err := updateSystemValues(int(fd))
 
-	maxIPA, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_VM_IPA_SIZE)
+	maxIPA, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_VM_IPA_SIZE)
 	if errno == 0 && maxIPA > 0 {
 		if maxIPA < 40 {
 			ring0.PhysicalAddressBits = uintptr(maxIPA)

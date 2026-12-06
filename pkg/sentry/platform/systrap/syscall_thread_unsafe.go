@@ -20,9 +20,9 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func (t *syscallThread) initRequestReplyAddresses(sentryStackAddr uintptr) {
@@ -40,7 +40,7 @@ func (t *syscallThread) maskAllSignalsAttached() {
 	p := t.thread
 
 	mask := ^uint64(0)
-	if errno := hostsyscall.RawSyscallErrno6(unix.SYS_PTRACE, linux.PTRACE_SETSIGMASK, uintptr(p.tid), 8, uintptr(unsafe.Pointer(&mask)), 0, 0); errno != 0 {
+	if errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_PTRACE, linux.PTRACE_SETSIGMASK, uintptr(p.tid), 8, uintptr(unsafe.Pointer(&mask)), 0, 0); errno != 0 {
 		panic(fmt.Sprintf("unable to setmask: %v", errno))
 	}
 }
@@ -49,14 +49,14 @@ func (t *syscallThread) maskAllSignalsAttached() {
 func (t *syscallThread) unmaskAllSignalsAttached() error {
 	p := t.thread
 	mask := uint64(0)
-	if errno := hostsyscall.RawSyscallErrno6(unix.SYS_PTRACE, linux.PTRACE_SETSIGMASK, uintptr(p.tid), 8, uintptr(unsafe.Pointer(&mask)), 0, 0); errno != 0 {
+	if errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_PTRACE, linux.PTRACE_SETSIGMASK, uintptr(p.tid), 8, uintptr(unsafe.Pointer(&mask)), 0, 0); errno != 0 {
 		return fmt.Errorf("unable to setmask: %w", errno)
 	}
 	return nil
 }
 
 func futexWakeUint32(addr *uint32) error {
-	if e := hostsyscall.RawSyscallErrno(unix.SYS_FUTEX, uintptr(unsafe.Pointer(addr)), linux.FUTEX_WAKE, 1); e != 0 {
+	if e := hostsyscall.RawSyscallErrno(hostunix.SYS_FUTEX, uintptr(unsafe.Pointer(addr)), linux.FUTEX_WAKE, 1); e != 0 {
 		return fmt.Errorf("failed to FUTEX_WAKE: %v", e)
 	}
 	return nil
@@ -69,8 +69,8 @@ func futexWaitForUint32(addr *uint32, targetValue uint32) error {
 			break
 		}
 
-		_, _, e := unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(addr)), linux.FUTEX_WAIT, uintptr(val), 0, 0, 0)
-		if e != 0 && e != unix.EAGAIN && e != unix.EINTR {
+		_, _, e := hostunix.Syscall6(hostunix.SYS_FUTEX, uintptr(unsafe.Pointer(addr)), linux.FUTEX_WAIT, uintptr(val), 0, 0, 0)
+		if e != 0 && e != hostunix.EAGAIN && e != hostunix.EINTR {
 			return fmt.Errorf("failed to FUTEX_WAIT: %v", e)
 		}
 	}
@@ -81,11 +81,11 @@ func futexWaitForUint32(addr *uint32, targetValue uint32) error {
 // futex word has to be equal to futexValue and it must not be changed.
 func futexWaitWake(futexAddr *uint32, futexValue uint32) error {
 	for {
-		_, _, e := unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(futexAddr)), linux.FUTEX_WAIT, uintptr(futexValue), 0, 0, 0)
+		_, _, e := hostunix.Syscall6(hostunix.SYS_FUTEX, uintptr(unsafe.Pointer(futexAddr)), linux.FUTEX_WAIT, uintptr(futexValue), 0, 0, 0)
 		if e == 0 {
 			break
 		}
-		if e != unix.EAGAIN && e != unix.EINTR {
+		if e != hostunix.EAGAIN && e != hostunix.EINTR {
 			return fmt.Errorf("failed to FUTEX_WAIT: %v", e)
 		}
 	}
@@ -93,8 +93,8 @@ func futexWaitWake(futexAddr *uint32, futexValue uint32) error {
 	return nil
 }
 
-func (t *syscallThread) kickSeccompNotify() unix.Errno {
-	errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(t.seccompNotify.Load()),
+func (t *syscallThread) kickSeccompNotify() hostunix.Errno {
+	errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, uintptr(t.seccompNotify.Load()),
 		uintptr(linux.SECCOMP_IOCTL_NOTIF_SEND),
 		uintptr(unsafe.Pointer(&t.seccompNotifyResp)))
 	return errno
@@ -109,10 +109,10 @@ func verifySeccompNotifyFD(fd uintptr) error {
 		return fmt.Errorf("invalid seccomp listener FD %d", fd)
 	}
 	var resp linux.SeccompNotifResp
-	errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, fd,
+	errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, fd,
 		uintptr(linux.SECCOMP_IOCTL_NOTIF_SEND),
 		uintptr(unsafe.Pointer(&resp)))
-	if errno != unix.ENOENT {
+	if errno != hostunix.ENOENT {
 		return fmt.Errorf("FD %d is not a seccomp listener: SECCOMP_IOCTL_NOTIF_SEND returned %v instead of ENOENT", fd, errno)
 	}
 	return nil
@@ -121,7 +121,7 @@ func verifySeccompNotifyFD(fd uintptr) error {
 func (t *syscallThread) waitForSeccompNotify() error {
 	for {
 		req := linux.SeccompNotif{}
-		errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(t.seccompNotify.Load()),
+		errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, uintptr(t.seccompNotify.Load()),
 			uintptr(linux.SECCOMP_IOCTL_NOTIF_RECV),
 			uintptr(unsafe.Pointer(&req)))
 		if errno == 0 {
@@ -133,7 +133,7 @@ func (t *syscallThread) waitForSeccompNotify() error {
 		// every task out of its waits). The syscall restarts and the kernel
 		// issues a new notification for it, as notifySeccompThread already
 		// expects for SEND: wait for that one.
-		if (errno == unix.EINTR || errno == unix.ENOENT) && t.subproc.alive() {
+		if (errno == hostunix.EINTR || errno == hostunix.ENOENT) && t.subproc.alive() {
 			continue
 		}
 		t.kill()

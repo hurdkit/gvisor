@@ -18,7 +18,7 @@ import (
 	"fmt"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -84,9 +84,9 @@ func (d *defs) initDefaults() error {
 
 	// Read host limits that directly affect the sandbox and adjust the defaults
 	// based on them.
-	for _, res := range []int{unix.RLIMIT_FSIZE, unix.RLIMIT_NOFILE} {
-		var hl unix.Rlimit
-		if err := unix.Getrlimit(res, &hl); err != nil {
+	for _, res := range []int{hostunix.RLIMIT_FSIZE, hostunix.RLIMIT_NOFILE} {
+		var hl hostunix.Rlimit
+		if err := hostunix.Getrlimit(res, &hl); err != nil {
 			return err
 		}
 

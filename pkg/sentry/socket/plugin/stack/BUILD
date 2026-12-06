@@ -18,6 +18,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/socket/plugin/stack",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/linux/errno",
         "//pkg/atomicbitops",

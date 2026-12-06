@@ -18,13 +18,13 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func archInstrumentationFilters(f seccomp.SyscallRules) seccomp.SyscallRules {
-	f.Set(unix.SYS_OPEN, seccomp.MatchAll{})
+	f.Set(hostunix.SYS_OPEN, seccomp.MatchAll{})
 	// Used within glibc's malloc.
-	f.Set(unix.SYS_TIME, seccomp.MatchAll{})
+	f.Set(hostunix.SYS_TIME, seccomp.MatchAll{})
 	return f
 }

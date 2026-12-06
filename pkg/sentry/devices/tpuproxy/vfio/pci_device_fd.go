@@ -17,12 +17,12 @@ package vfio
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/util"
@@ -362,7 +362,7 @@ func (fd *pciDeviceFD) PRead(ctx context.Context, dst usermem.IOSequence, offset
 		return int64(dst.NumBytes()), nil
 	}
 	buf := make([]byte, dst.NumBytes())
-	_, err := unix.Pread(int(fd.hostFD), buf, offset)
+	_, err := hostunix.Pread(int(fd.hostFD), buf, offset)
 	if err != nil {
 		return 0, err
 	}
@@ -383,6 +383,6 @@ func (fd *pciDeviceFD) PWrite(ctx context.Context, src usermem.IOSequence, offse
 	if err != nil {
 		return 0, err
 	}
-	n, err := unix.Pwrite(int(fd.hostFD), buf, offset)
+	n, err := hostunix.Pwrite(int(fd.hostFD), buf, offset)
 	return int64(n), err
 }

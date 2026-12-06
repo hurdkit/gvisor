@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"sort"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 )
@@ -76,11 +76,11 @@ func fillAddressSpace() (excludedRegions []region) {
 	current := required // Attempted mmap size.
 	for filled := uintptr(0); filled < required && current > 0; {
 		addr, errno := hostsyscall.RawSyscall6(
-			unix.SYS_MMAP,
+			hostunix.SYS_MMAP,
 			0, // Suggested address.
 			current,
-			unix.PROT_NONE,
-			unix.MAP_ANONYMOUS|unix.MAP_PRIVATE|unix.MAP_NORESERVE,
+			hostunix.PROT_NONE,
+			hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE|hostunix.MAP_NORESERVE,
 			0, 0)
 		if errno != 0 {
 			// One page is the smallest mapping that can be allocated.

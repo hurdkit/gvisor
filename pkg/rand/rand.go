@@ -26,3 +26,6 @@ var Reader = rand.Reader
 func Read(b []byte) (int, error) {
 	return rand.Read(b)
 }
+
+// Init is a no-op for the crypto/rand-backed reader.
+func Init() error { return nil }

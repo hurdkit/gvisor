@@ -28,11 +28,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -765,7 +764,7 @@ func (c *Container) startLocked(conf *config.Config, action string, startRoot fu
 }
 
 // Run is a helper that calls Create + Start + Wait.
-func Run(conf *config.Config, args Args) (unix.WaitStatus, error) {
+func Run(conf *config.Config, args Args) (hostunix.WaitStatus, error) {
 	log.Debugf("Run container, cid: %s, rootDir: %q", args.ID, conf.RootDir)
 	c, err := New(conf, args)
 	if err != nil {
@@ -882,7 +881,7 @@ func (c *Container) SandboxPid() int {
 // Wait waits for the container to exit, and returns its WaitStatus.
 // Call to wait on a stopped container is needed to retrieve the exit status
 // and wait returns immediately.
-func (c *Container) Wait() (unix.WaitStatus, error) {
+func (c *Container) Wait() (hostunix.WaitStatus, error) {
 	log.Debugf("Wait on container, cid: %s", c.ID)
 	if c.goferIsChild {
 		// The gofer process is a child of the current process, so we need to wait
@@ -899,10 +898,10 @@ func (c *Container) Wait() (unix.WaitStatus, error) {
 			}
 			// The gofer process could be racily reaped by c.waitForStopped() so
 			// ignore ECHILD errors.
-			var status unix.WaitStatus
-			if _, err := unix.Wait4(goferPid, &status, 0, nil); err == nil {
+			var status hostunix.WaitStatus
+			if _, err := hostunix.Wait4(goferPid, &status, 0, nil); err == nil {
 				log.Infof("Gofer process (PID=%d) reaped: exit code = %v", goferPid, status.ExitStatus())
-			} else if !errors.Is(err, unix.ECHILD) {
+			} else if !errors.Is(err, hostunix.ECHILD) {
 				log.Warningf("error reaping the gofer process (PID=%d) from background goroutine: %v", goferPid, err)
 			}
 			c.GoferPid.Store(0)
@@ -918,7 +917,7 @@ func (c *Container) Wait() (unix.WaitStatus, error) {
 
 // WaitRootPID waits for process 'pid' in the sandbox's PID namespace and
 // returns its WaitStatus.
-func (c *Container) WaitRootPID(pid int32) (unix.WaitStatus, error) {
+func (c *Container) WaitRootPID(pid int32) (hostunix.WaitStatus, error) {
 	log.Debugf("Wait on process %d in sandbox, cid: %s", pid, c.Sandbox.ID)
 	if err := c.CheckSandboxRunning(); err != nil {
 		return 0, err
@@ -928,7 +927,7 @@ func (c *Container) WaitRootPID(pid int32) (unix.WaitStatus, error) {
 
 // WaitPID waits for process 'pid' in the container's PID namespace and returns
 // its WaitStatus.
-func (c *Container) WaitPID(pid int32) (unix.WaitStatus, error) {
+func (c *Container) WaitPID(pid int32) (hostunix.WaitStatus, error) {
 	log.Debugf("Wait on process %d in container, cid: %s", pid, c.ID)
 	if err := c.CheckSandboxRunning(); err != nil {
 		return 0, err
@@ -989,7 +988,7 @@ func (c *Container) TarRootfsUpperLayer(outFD *os.File) error {
 // is SIGKILL, then waits for all processes to exit before returning.
 // SignalContainer returns an error if the container is already stopped.
 // TODO(b/113680494): Distinguish different error types.
-func (c *Container) SignalContainer(sig unix.Signal, all bool) error {
+func (c *Container) SignalContainer(sig hostunix.Signal, all bool) error {
 	log.Debugf("Signal container, cid: %s, signal: %v (%d)", c.ID, sig, sig)
 	if c.Status == Created {
 		return c.signalCreated(sig, all)
@@ -999,7 +998,7 @@ func (c *Container) SignalContainer(sig unix.Signal, all bool) error {
 
 // signalRunning delivers a signal to the processes of a Running (or Stopped)
 // container via the sandbox.
-func (c *Container) signalRunning(sig unix.Signal, all bool) error {
+func (c *Container) signalRunning(sig hostunix.Signal, all bool) error {
 	// Signaling container in Stopped state is allowed. When all=false,
 	// an error will be returned anyway; when all=true, this allows
 	// sending signal to other processes inside the container even
@@ -1021,7 +1020,7 @@ func (c *Container) signalRunning(sig unix.Signal, all bool) error {
 // Created state (start was never called). Such a container has no process to
 // receive the signal, so a terminating signal (SIGKILL/SIGTERM) is honored by
 // stopping the container.
-func (c *Container) signalCreated(sig unix.Signal, all bool) error {
+func (c *Container) signalCreated(sig hostunix.Signal, all bool) error {
 	// modify reloads the status, which a concurrent start could have moved
 	// to Running (or a kill/delete to Stopped).
 	return c.modify(func() error {
@@ -1032,7 +1031,7 @@ func (c *Container) signalCreated(sig unix.Signal, all bool) error {
 		}
 		// Still Created: only a terminating signal is actionable; there is
 		// nothing to deliver other signals to, so drop them.
-		if sig != unix.SIGKILL && sig != unix.SIGTERM {
+		if sig != hostunix.SIGKILL && sig != hostunix.SIGTERM {
 			return nil
 		}
 		// Tear down the container. For the root container this SIGKILLs the
@@ -1049,7 +1048,7 @@ func (c *Container) signalCreated(sig unix.Signal, all bool) error {
 }
 
 // SignalProcess sends sig to a specific process in the container.
-func (c *Container) SignalProcess(sig unix.Signal, pid int32) error {
+func (c *Container) SignalProcess(sig hostunix.Signal, pid int32) error {
 	log.Debugf("Signal process %d in container, cid: %s, signal: %v (%d)", pid, c.ID, sig, sig)
 	if err := c.requireStatus("signal a process inside", Running); err != nil {
 		return err
@@ -1062,7 +1061,7 @@ func (c *Container) SignalProcess(sig unix.Signal, pid int32) error {
 
 // SignalProcessGroup sends sig to all processes in the given process group
 // inside the container.
-func (c *Container) SignalProcessGroup(sig unix.Signal, pgid int32) error {
+func (c *Container) SignalProcessGroup(sig hostunix.Signal, pgid int32) error {
 	log.Debugf("Signal process group %d in container, cid: %s, signal: %v (%d)", pgid, c.ID, sig, sig)
 	if err := c.requireStatus("signal a process group inside", Running); err != nil {
 		return err
@@ -1080,7 +1079,7 @@ func (c *Container) ForwardSignals(pid int32, fgProcess bool) func() {
 	log.Debugf("Forwarding all signals to container, cid: %s, PIDPID: %d, fgProcess: %t", c.ID, pid, fgProcess)
 	stop := sighandling.StartSignalForwarding(func(sig linux.Signal) {
 		log.Debugf("Forwarding signal %d to container, cid: %s, PID: %d, fgProcess: %t", sig, c.ID, pid, fgProcess)
-		if err := c.Sandbox.SignalProcess(c.ID, pid, unix.Signal(sig), fgProcess); err != nil {
+		if err := c.Sandbox.SignalProcess(c.ID, pid, hostunix.Signal(sig), fgProcess); err != nil {
 			log.Warningf("error forwarding signal %d to container %q: %v", sig, c.ID, err)
 		}
 	})
@@ -1484,28 +1483,28 @@ func (c *Container) createGoferFilestore(goferRootfs string, ovlConf config.Over
 
 func (c *Container) createGoferFilestoreInSelf(goferRootfs string, mountSrc string, mountHints *sentryapi.PodMountHints) (*os.File, error) {
 	// Create the self filestore file.
-	createFlags := unix.O_RDWR | unix.O_CREAT | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	createFlags := hostunix.O_RDWR | hostunix.O_CREAT | hostunix.O_CLOEXEC | hostunix.O_NOFOLLOW | hostunix.O_NONBLOCK
 	if hint := mountHints.FindMount(mountSrc); hint == nil || !hint.ShouldShareMount() {
 		// Allow shared mounts to reuse existing filestore. A previous shared user
 		// may have already set up the filestore.
-		createFlags |= unix.O_EXCL
+		createFlags |= hostunix.O_EXCL
 	}
 	dirPath := path.Join(goferRootfs, mountSrc)
 	fileName := sentryapi.SelfFilestoreName(c.sandboxID())
 
-	dirFD, err := unix.Open(dirPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	dirFD, err := hostunix.Open(dirPath, hostunix.O_RDONLY|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open directory %q: %v", dirPath, err)
 	}
-	defer unix.Close(dirFD)
+	defer hostunix.Close(dirFD)
 
-	filestoreFD, err := unix.Openat2(dirFD, fileName, &unix.OpenHow{
+	filestoreFD, err := hostunix.Openat2(dirFD, fileName, &hostunix.OpenHow{
 		Flags:   uint64(createFlags),
 		Mode:    0666,
-		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
+		Resolve: hostunix.RESOLVE_BENEATH | hostunix.RESOLVE_NO_SYMLINKS | hostunix.RESOLVE_NO_MAGICLINKS | hostunix.RESOLVE_NO_XDEV,
 	})
 	if err != nil {
-		if err == unix.EEXIST {
+		if err == hostunix.EEXIST {
 			// Note that if the same submount is mounted multiple times within the
 			// same sandbox, and is not shared, then the overlay option doesn't work
 			// correctly. Because each overlay mount is independent and changes to
@@ -1514,17 +1513,17 @@ func (c *Container) createGoferFilestoreInSelf(goferRootfs string, mountSrc stri
 		}
 		return nil, fmt.Errorf("failed to create filestore file %q inside %q: %v", fileName, mountSrc, err)
 	}
-	var stat unix.Stat_t
-	if err := unix.Fstat(filestoreFD, &stat); err != nil {
-		_ = unix.Close(filestoreFD)
+	var stat hostunix.Stat_t
+	if err := hostunix.Fstat(filestoreFD, &stat); err != nil {
+		_ = hostunix.Close(filestoreFD)
 		return nil, fmt.Errorf("failed to stat filestore file %q inside %q: %v", fileName, mountSrc, err)
 	}
-	if (stat.Mode & unix.S_IFMT) != unix.S_IFREG {
-		_ = unix.Close(filestoreFD)
+	if (stat.Mode & hostunix.S_IFMT) != hostunix.S_IFREG {
+		_ = hostunix.Close(filestoreFD)
 		return nil, fmt.Errorf("filestore file %q inside %q is not a regular file (mode: %o)", fileName, mountSrc, stat.Mode)
 	}
 	if stat.Nlink != 1 {
-		_ = unix.Close(filestoreFD)
+		_ = hostunix.Close(filestoreFD)
 		return nil, fmt.Errorf("filestore file %q inside %q has unexpected link count: %d", fileName, mountSrc, stat.Nlink)
 	}
 	log.Debugf("Created filestore file %q for mount source %q", fileName, mountSrc)
@@ -1553,7 +1552,7 @@ func (c *Container) createGoferFilestoreInDir(goferRootfs string, filestoreDir s
 	if err != nil {
 		return nil, fmt.Errorf("failed to create a temporary file inside %q: %v", filestoreDir, err)
 	}
-	if err := unix.Unlink(filestoreFile.Name()); err != nil {
+	if err := hostunix.Unlink(filestoreFile.Name()); err != nil {
 		return nil, fmt.Errorf("failed to unlink temporary file %q: %v", filestoreFile.Name(), err)
 	}
 	log.Debugf("Created an unnamed filestore file at %q", filestoreDir)
@@ -1696,7 +1695,7 @@ func (c *Container) waitForStopped() error {
 		return fmt.Errorf("checking if sandbox is running: %w", err)
 	}
 	if running {
-		if err := c.SignalContainer(unix.Signal(0), false); err == nil {
+		if err := c.SignalContainer(hostunix.Signal(0), false); err == nil {
 			return fmt.Errorf("container is still running")
 		}
 	}
@@ -1705,7 +1704,7 @@ func (c *Container) waitForStopped() error {
 		// The gofer process is a child of the current process, so we can wait it
 		// and collect its zombie. The gofer process could be racily reaped by the
 		// goroutine from c.Wait() so ignore ECHILD errors.
-		if _, err := unix.Wait4(int(goferPid), nil, 0, nil); err != nil && !errors.Is(err, unix.ECHILD) {
+		if _, err := hostunix.Wait4(int(goferPid), nil, 0, nil); err != nil && !errors.Is(err, hostunix.ECHILD) {
 			return fmt.Errorf("error waiting the gofer process: %v", err)
 		}
 	} else {
@@ -1738,13 +1737,13 @@ func shouldSpawnGofer(spec *specs.Spec, conf *config.Config, goferConfs []specut
 // createLisafsSocketPair creates a socket pair for Lisafs communication and
 // appends the sandbox end to sandEnds while donating the gofer end.
 func createLisafsSocketPair(sandEnds *[]*os.File, donations *donation.Agency) error {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fa, fb, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	*sandEnds = append(*sandEnds, os.NewFile(uintptr(fds[0]), "sandbox IO FD"))
+	*sandEnds = append(*sandEnds, os.NewFile(uintptr(fa), "sandbox IO FD"))
 
-	goferEnd := os.NewFile(uintptr(fds[1]), "gofer IO FD")
+	goferEnd := os.NewFile(uintptr(fb), "gofer IO FD")
 	donations.DonateAndClose("io-fds", goferEnd)
 	return nil
 }
@@ -1917,14 +1916,13 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 	// Start with the general config flags.
 	cmd := exec.Command(specutils.ExePath, conf.ToFlags()...)
 	cmd.Env = goferEnv(conf, os.Environ(), goferGOMAXPROCS(cg, cpuLimits))
-	cmd.SysProcAttr = &unix.SysProcAttr{
+	cmd.SysProcAttr = &hostunix.SysProcAttr{
 		// Detach from session. Otherwise, signals sent to the foreground process
 		// will also be forwarded by this process, resulting in duplicate signals.
 		Setsid: true,
 	}
 	if cloneIntoCgroupFD != nil {
-		cmd.SysProcAttr.UseCgroupFD = true
-		cmd.SysProcAttr.CgroupFD = int(cloneIntoCgroupFD.Fd())
+		setCmdGoferCgroupFD(cmd, int(cloneIntoCgroupFD.Fd()))
 	}
 
 	// Set Args[0] to make easier to spot the gofer process. Otherwise it's
@@ -2042,18 +2040,18 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 		cfgIdx++
 	}
 	if shouldCreateDeviceGofer(c.Spec, conf) {
-		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		fa, fb, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		devSandEnd = os.NewFile(uintptr(fds[0]), "sandbox dev IO FD")
-		donations.DonateAndClose("dev-io-fd", os.NewFile(uintptr(fds[1]), "gofer dev IO FD"))
+		devSandEnd = os.NewFile(uintptr(fa), "sandbox dev IO FD")
+		donations.DonateAndClose("dev-io-fd", os.NewFile(uintptr(fb), "gofer dev IO FD"))
 	}
 
 	if attached {
 		// The gofer is attached to the lifetime of this process, so it
 		// should synchronously die when this process dies.
-		cmd.SysProcAttr.Pdeathsig = unix.SIGKILL
+		setCmdGoferPdeathsig(cmd, hostunix.SIGKILL)
 	}
 
 	nss := []specs.LinuxNamespace{
@@ -2072,7 +2070,7 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 		nss = append(nss, *goferNetNS)
 	}
 
-	rootlessEUID := unix.Geteuid() != 0
+	rootlessEUID := hostunix.Geteuid() != 0
 	var usernsSync *os.File
 	setUserMappings := false
 	// Setup any uid/gid mappings, and create or join the configured user
@@ -2083,13 +2081,13 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 			nss = append(nss, userNS)
 			specutils.SetUIDGIDMappings(cmd, c.Spec)
 			// We need to set UID and GID to have capabilities in a new user namespace.
-			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: 0, Gid: 0}
-			if conf.GetHostUDS().AllowOpen() && len(cmd.SysProcAttr.GidMappings) > 0 && specutils.SetgroupsAllowed() {
+			setCmdGoferUserCreds(cmd, 0, 0)
+			if conf.GetHostUDS().AllowOpen() && cmdHasGIDMappings(cmd) && specutils.SetgroupsAllowed() {
 				// Connecting to a host socket applies the application's supplementary
 				// groups, which setgroups(2) refuses in a user namespace that denies
 				// it. Allowing it also makes os/exec start the gofer with no
 				// supplementary groups.
-				cmd.SysProcAttr.GidMappingsEnableSetgroups = true
+				setCmdGoferSetgroups(cmd, true)
 			}
 		}
 	} else {
@@ -2100,7 +2098,7 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 		nss = append(nss, userNS)
 		if sandbox.CanUseUnprivilegedMapping(c.Spec) {
 			specutils.SetUIDGIDMappings(cmd, c.Spec)
-			cmd.SysProcAttr.GidMappingsEnableSetgroups = false
+			setCmdGoferSetgroups(cmd, false)
 		} else {
 			setUserMappings = true
 		}
@@ -2126,13 +2124,13 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 	//   - runsc opens overlay filestores through /proc/<gofer-pid>/root while
 	//     the mount sources are reachable and writable. It then releases the
 	//     gofer to install the OCI mounts and call pivot_root(2).
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fa, fb, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	chrootSync := os.NewFile(uintptr(fds[0]), "chroot sync runsc FD")
+	chrootSync := os.NewFile(uintptr(fa), "chroot sync runsc FD")
 	defer chrootSync.Close()
-	donations.DonateAndClose("sync-chroot-fd", os.NewFile(uintptr(fds[1]), "chroot sync gofer FD"))
+	donations.DonateAndClose("sync-chroot-fd", os.NewFile(uintptr(fb), "chroot sync gofer FD"))
 
 	donations.Transfer(cmd, nextFD)
 
@@ -2440,7 +2438,7 @@ func setOOMScoreAdj(pid int, scoreAdj int) error {
 		// An exited process without an mm has root-owned proc files. For a
 		// nonroot caller, opening oom_score_adj can fail before reaching the
 		// write that would otherwise report ESRCH.
-		if errors.Is(err, unix.EACCES) {
+		if errors.Is(err, hostunix.EACCES) {
 			if running, err := specutils.IsProcessRunning(pid, 0); err == nil && !running {
 				log.Warningf("Process (%d) exited while setting oom_score_adj", pid)
 				return nil
@@ -2450,7 +2448,7 @@ func setOOMScoreAdj(pid int, scoreAdj int) error {
 	}
 	defer f.Close()
 	if _, err := f.WriteString(strconv.Itoa(scoreAdj)); err != nil {
-		if errors.Is(err, unix.ESRCH) {
+		if errors.Is(err, hostunix.ESRCH) {
 			log.Warningf("Process (%d) exited while setting oom_score_adj", pid)
 			return nil
 		}
@@ -2675,7 +2673,7 @@ func (c *Container) setupCgroupForSubcontainer(conf *config.Config, spec *specs.
 // configure cgroups, which is non-fatal: it logs and returns nil so the caller
 // proceeds without a cgroup. All other errors are wrapped with what.
 func handleCgroupInstallErr(conf *config.Config, what string, err error) error {
-	if (errors.Is(err, os.ErrPermission) || errors.Is(err, unix.EROFS)) && conf.Rootless {
+	if (errors.Is(err, os.ErrPermission) || errors.Is(err, hostunix.EROFS)) && conf.Rootless {
 		log.Warningf("Skipping %s configuration in rootless mode: %v", what, err)
 		return nil
 	}

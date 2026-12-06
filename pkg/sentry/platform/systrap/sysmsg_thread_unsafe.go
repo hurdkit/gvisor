@@ -18,15 +18,15 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/sysmsg"
 )
 
 func (p *sysmsgThread) unmapStackFromSentry() {
-	errno := hostsyscall.RawSyscallErrno(unix.SYS_MUNMAP, sysmsg.MsgToStackAddr(uintptr(unsafe.Pointer(p.msg))), sysmsg.PerThreadSharedStackSize, 0)
+	errno := hostsyscall.RawSyscallErrno(hostunix.SYS_MUNMAP, sysmsg.MsgToStackAddr(uintptr(unsafe.Pointer(p.msg))), sysmsg.PerThreadSharedStackSize, 0)
 	if errno != 0 {
 		panic("failed to unmap: " + errno.Error())
 	}
@@ -48,7 +48,7 @@ func (p *sysmsgThread) init(sentryAddr, guestAddr uintptr) error {
 	*alt = linux.SignalStack{}
 	alt.Addr = uint64(guestAddr)
 	alt.Size = uint64(sysmsg.MsgOffsetFromSharedStack)
-	_, err := t.syscallIgnoreInterrupt(&t.initRegs, unix.SYS_SIGALTSTACK,
+	_, err := t.syscallIgnoreInterrupt(&t.initRegs, hostunix.SYS_SIGALTSTACK,
 		arch.SyscallArgument{Value: guestAddr},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0},
@@ -70,7 +70,7 @@ func (p *sysmsgThread) init(sentryAddr, guestAddr uintptr) error {
 //
 //go:nosplit
 //go:norace
-func sysmsgSigactions(stubSysmsgStart uintptr) unix.Errno {
+func sysmsgSigactions(stubSysmsgStart uintptr) hostunix.Errno {
 	act := linux.SigAction{
 		Handler:  uint64(stubSysmsgStart) + uint64(sysmsg.Sighandler_blob_offset____export_sighandler),
 		Flags:    linux.SA_ONSTACK | linux.SA_RESTORER | linux.SA_SIGINFO,
@@ -78,16 +78,16 @@ func sysmsgSigactions(stubSysmsgStart uintptr) unix.Errno {
 		Mask:     1<<(linux.SIGCHLD-1) | 1<<(linux.SIGSYS-1),
 	}
 
-	for _, s := range []unix.Signal{
-		unix.SIGSYS,
-		unix.SIGBUS,
-		unix.SIGFPE,
-		unix.SIGILL,
-		unix.SIGCHLD,
-		unix.SIGTRAP,
-		unix.SIGSEGV,
+	for _, s := range []hostunix.Signal{
+		hostunix.SIGSYS,
+		hostunix.SIGBUS,
+		hostunix.SIGFPE,
+		hostunix.SIGILL,
+		hostunix.SIGCHLD,
+		hostunix.SIGTRAP,
+		hostunix.SIGSEGV,
 	} {
-		errno := hostsyscall.RawSyscallErrno6(unix.SYS_RT_SIGACTION, uintptr(s), uintptr(unsafe.Pointer(&act)), 0, 8, 0, 0)
+		errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_RT_SIGACTION, uintptr(s), uintptr(unsafe.Pointer(&act)), 0, 8, 0, 0)
 		if errno != 0 {
 			return errno
 		}

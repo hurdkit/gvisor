@@ -20,12 +20,12 @@ import (
 	"math"
 	"sync"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -139,7 +139,7 @@ func (efd *EventFileDescription) HostFD() (int, error) {
 	// eventfd2 accepts a 32-bit initial value, but writes can raise the
 	// counter above that before a device asks for a host fd.
 	initVal := uint32(efd.val)
-	fd, err := unix.Eventfd(uint(initVal), flags)
+	fd, err := hostunix.Eventfd(uint(initVal), flags)
 	if err != nil {
 		return -1, err
 	}
@@ -150,7 +150,7 @@ func (efd *EventFileDescription) HostFD() (int, error) {
 		err = fdnotifier.AddFD(int32(fd), &efd.queue)
 	}
 	if err != nil {
-		if closeErr := unix.Close(fd); closeErr != nil {
+		if closeErr := hostunix.Close(fd); closeErr != nil {
 			log.Warningf("close(%d) eventfd failed: %v", fd, closeErr)
 		}
 		return -1, err
@@ -170,7 +170,7 @@ func (efd *EventFileDescription) Release(context.Context) {
 	defer efd.mu.Unlock()
 	if efd.hostfd >= 0 {
 		fdnotifier.RemoveFD(int32(efd.hostfd))
-		if closeErr := unix.Close(int(efd.hostfd)); closeErr != nil {
+		if closeErr := hostunix.Close(int(efd.hostfd)); closeErr != nil {
 			log.Warningf("close(%d) eventfd failed: %v", efd.hostfd, closeErr)
 		}
 		efd.hostfd = -1
@@ -184,7 +184,7 @@ func (efd *EventFileDescription) Release(context.Context) {
 // +checklocksexclude:efd.queue.mu
 func (efd *EventFileDescription) Read(ctx context.Context, dst usermem.IOSequence, _ vfs.ReadOptions) (int64, error) {
 	if dst.NumBytes() < 8 {
-		return 0, unix.EINVAL
+		return 0, hostunix.EINVAL
 	}
 	if err := efd.read(ctx, dst); err != nil {
 		return 0, err
@@ -198,7 +198,7 @@ func (efd *EventFileDescription) Read(ctx context.Context, dst usermem.IOSequenc
 // +checklocksexclude:efd.queue.mu
 func (efd *EventFileDescription) Write(ctx context.Context, src usermem.IOSequence, _ vfs.WriteOptions) (int64, error) {
 	if src.NumBytes() != 8 {
-		return 0, unix.EINVAL
+		return 0, hostunix.EINVAL
 	}
 	if err := efd.write(ctx, src); err != nil {
 		return 0, err
@@ -209,8 +209,8 @@ func (efd *EventFileDescription) Write(ctx context.Context, src usermem.IOSequen
 // +checklocks:efd.mu
 func (efd *EventFileDescription) hostReadLocked(ctx context.Context, dst usermem.IOSequence) error {
 	var buf [8]byte
-	if _, err := unix.Read(efd.hostfd, buf[:]); err != nil {
-		if err == unix.EWOULDBLOCK {
+	if _, err := hostunix.Read(efd.hostfd, buf[:]); err != nil {
+		if err == hostunix.EWOULDBLOCK {
 			return linuxerr.ErrWouldBlock
 		}
 		return err
@@ -261,8 +261,8 @@ func (efd *EventFileDescription) read(ctx context.Context, dst usermem.IOSequenc
 func hostWrite(fd int, val uint64) error {
 	var buf [8]byte
 	hostarch.ByteOrder.PutUint64(buf[:], val)
-	_, err := unix.Write(fd, buf[:])
-	if err == unix.EWOULDBLOCK {
+	_, err := hostunix.Write(fd, buf[:])
+	if err == hostunix.EWOULDBLOCK {
 		return linuxerr.ErrWouldBlock
 	}
 	return err
@@ -286,7 +286,7 @@ func (efd *EventFileDescription) write(ctx context.Context, src usermem.IOSequen
 // +checklocksexclude:efd.queue.mu
 func (efd *EventFileDescription) Signal(val uint64) error {
 	if val == math.MaxUint64 {
-		return unix.EINVAL
+		return hostunix.EINVAL
 	}
 
 	efd.mu.Lock()

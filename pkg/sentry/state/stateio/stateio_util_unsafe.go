@@ -17,11 +17,11 @@ package stateio
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // SliceFromIovec returns a byte slice representing the memory described by
 // iov.
-func SliceFromIovec(iov unix.Iovec) []byte {
+func SliceFromIovec(iov hostunix.Iovec) []byte {
 	return unsafe.Slice(iov.Base, iov.Len)
 }

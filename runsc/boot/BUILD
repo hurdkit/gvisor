@@ -38,6 +38,7 @@ go_library(
         "//test:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi",
         "//pkg/abi/ib",
         "//pkg/abi/linux",

@@ -19,7 +19,7 @@ package mmapfilter
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
@@ -34,12 +34,12 @@ func Program(precompiledseccomp.Values) *seccomp.Program {
 	return &seccomp.Program{
 		RuleSets: []seccomp.RuleSet{{
 			Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-				unix.SYS_MMAP: seccomp.PerArg{
+				hostunix.SYS_MMAP: seccomp.PerArg{
 					seccomp.AnyValue{},
 					seccomp.AnyValue{},
-					seccomp.MaskedEqual(unix.PROT_EXEC, 0),
+					seccomp.MaskedEqual(hostunix.PROT_EXEC, 0),
 					/* MAP_DENYWRITE is ignored and used only for filtering. */
-					seccomp.MaskedEqual(unix.MAP_DENYWRITE, 0),
+					seccomp.MaskedEqual(hostunix.MAP_DENYWRITE, 0),
 				},
 			}),
 			Action: seccomp.Trap,

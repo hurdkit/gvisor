@@ -30,11 +30,11 @@ import (
 	"github.com/google/subcommands"
 	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/coretag"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/fd"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/metric"
 	"gvisor.dev/gvisor/pkg/prometheus"
@@ -423,7 +423,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 		// Ensure this process is killed after parent process terminates when
 		// attached mode is enabled. In the unfortunate event that the parent
 		// terminates before this point, this process leaks.
-		if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+		if err := hostunix.Prctl(hostunix.PR_SET_PDEATHSIG, uintptr(hostunix.SIGKILL), 0, 0, 0); err != nil {
 			util.Fatalf("error setting parent death signal: %v", err)
 		}
 	}
@@ -511,7 +511,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 
 			// Clear FD_CLOEXEC in case this process re-executes itself.
 			// procMountSyncFD should remain open.
-			if _, _, errno := unix.RawSyscall(unix.SYS_FCNTL, w.Fd(), unix.F_SETFD, 0); errno != 0 {
+			if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, w.Fd(), hostunix.F_SETFD, 0); errno != 0 {
 				util.Fatalf("error clearing CLOEXEC: %v", errno)
 			}
 
@@ -605,7 +605,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 			// cleared it. (A pure capability drop should not clear it, but
 			// re-arming is free and preserves the re-exec path's behavior,
 			// which re-arms after the exec.)
-			if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+			if err := hostunix.Prctl(hostunix.PR_SET_PDEATHSIG, uintptr(hostunix.SIGKILL), 0, 0, 0); err != nil {
 				util.Fatalf("error setting parent death signal: %v", err)
 			}
 		}
@@ -626,13 +626,13 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 	// limit >= 0 works. If the limit is lower than the current number of open
 	// files, then Setrlimit will succeed, and the next open will fail.
 	if conf.FDLimit > -1 {
-		rlimit := unix.Rlimit{
+		rlimit := hostunix.Rlimit{
 			Cur: uint64(conf.FDLimit),
 			Max: uint64(conf.FDLimit),
 		}
-		switch err := unix.Setrlimit(unix.RLIMIT_NOFILE, &rlimit); err {
+		switch err := hostunix.Setrlimit(hostunix.RLIMIT_NOFILE, &rlimit); err {
 		case nil:
-		case unix.EPERM:
+		case hostunix.EPERM:
 			log.Warningf("FD limit %d is higher than the current hard limit or system-wide maximum", conf.FDLimit)
 		default:
 			util.Fatalf("Failed to set RLIMIT_NOFILE: %v", err)
@@ -661,7 +661,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 		// sandbox should run with a umask of 0, because we want to preserve file
 		// modes exactly as sent by the sentry, which would have already applied
 		// the application umask.
-		unix.Umask(0)
+		hostunix.Umask(0)
 
 		// Open the bind mount of procfs' self/fd directory set up by
 		// setUpChroot(). It must be opened before /proc is unmounted and
@@ -670,7 +670,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 		if conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
 			procSelfFDPath = "/proc/self/fd"
 		}
-		procSelfFD, err = unix.Open(procSelfFDPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		procSelfFD, err = hostunix.Open(procSelfFDPath, hostunix.O_RDONLY|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC, 0)
 		if err != nil {
 			util.Fatalf("opening %q: %v", procSelfFDPath, err)
 		}
@@ -849,8 +849,8 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 
 	ws := l.WaitExit()
 	log.Infof("application exiting with %+v", ws)
-	waitStatus := args[1].(*unix.WaitStatus)
-	*waitStatus = unix.WaitStatus(ws)
+	waitStatus := args[1].(*hostunix.WaitStatus)
+	*waitStatus = hostunix.WaitStatus(ws)
 
 	if finalMetricsFile != nil {
 		if err := exportFinalMetrics(finalMetricsFile); err != nil {

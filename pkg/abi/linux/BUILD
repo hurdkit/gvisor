@@ -12,6 +12,8 @@ package(
 go_library(
     name = "linux",
     srcs = [
+        "mm_probe.go",
+        "mm_hurd.go",
         "aio.go",
         "arch_amd64.go",
         "audit.go",
@@ -96,6 +98,7 @@ go_library(
     marshal = True,
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi",
         "//pkg/bits",
         "//pkg/context",

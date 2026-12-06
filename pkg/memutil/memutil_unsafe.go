@@ -18,7 +18,7 @@ package memutil
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // MapSlice is like MapFile, but returns a slice instead of a uintptr.
@@ -33,7 +33,5 @@ func MapSlice(addr, size, prot, flags, fd, offset uintptr) ([]byte, error) {
 
 // UnmapSlice unmaps a mapping returned by MapSlice.
 func UnmapSlice(slice []byte) error {
-	ptr := unsafe.SliceData(slice)
-	_, _, err := unix.RawSyscall6(unix.SYS_MUNMAP, uintptr(unsafe.Pointer(ptr)), uintptr(cap(slice)), 0, 0, 0, 0)
-	return err
+	return hostunix.Munmap(slice)
 }

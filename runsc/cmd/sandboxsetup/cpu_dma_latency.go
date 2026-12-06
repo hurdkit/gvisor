@@ -16,7 +16,7 @@ package sandboxsetup
 
 import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/platform/platformdesc"
@@ -58,7 +58,7 @@ func CPUIdleStateCapEnabled(spec *specs.Spec, conf *config.Config) bool {
 // it when the last reference is released (including on process death). Returns
 // -1 on failure; this is best effort.
 func CapCPUIdleStates() int {
-	fd, err := unix.Open(cpuDMALatencyPath, unix.O_WRONLY, 0)
+	fd, err := hostunix.Open(cpuDMALatencyPath, hostunix.O_WRONLY, 0)
 	if err != nil {
 		log.Infof("PERF: Not capping host CPU idle states: open(%s): %v", cpuDMALatencyPath, err)
 		return -1
@@ -67,9 +67,9 @@ func CapCPUIdleStates() int {
 	usec := primitive.Uint32(cpuDMALatencyUsec)
 	var buf [4]byte
 	usec.MarshalUnsafe(buf[:])
-	if _, err := unix.Write(fd, buf[:]); err != nil {
+	if _, err := hostunix.Write(fd, buf[:]); err != nil {
 		log.Infof("PERF: Not capping host CPU idle states: write(%s): %v", cpuDMALatencyPath, err)
-		unix.Close(fd)
+		hostunix.Close(fd)
 		return -1
 	}
 	log.Infof("Capped host CPU idle state exit latency to %dus", cpuDMALatencyUsec)

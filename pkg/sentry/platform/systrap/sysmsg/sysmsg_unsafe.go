@@ -18,16 +18,16 @@ import (
 	"syscall"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // SleepOnState makes the caller sleep on the ThreadContext.State futex.
-func (c *ThreadContext) SleepOnState(curState ContextState, timeout *unix.Timespec) syscall.Errno {
-	_, _, errno := unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(&c.State)),
+func (c *ThreadContext) SleepOnState(curState ContextState, timeout *hostunix.Timespec) syscall.Errno {
+	_, _, errno := hostunix.Syscall6(hostunix.SYS_FUTEX, uintptr(unsafe.Pointer(&c.State)),
 		linux.FUTEX_WAIT, uintptr(curState), uintptr(unsafe.Pointer(timeout)), 0, 0)
-	if errno == unix.EAGAIN || errno == unix.EINTR {
+	if errno == hostunix.EAGAIN || errno == hostunix.EINTR {
 		errno = 0
 	}
 	return errno
@@ -38,6 +38,6 @@ func (m *Msg) WakeSysmsgThread() (bool, syscall.Errno) {
 	if !m.State.CompareAndSwap(ThreadStateAsleep, ThreadStatePrep) {
 		return false, 0
 	}
-	e := hostsyscall.RawSyscallErrno(unix.SYS_FUTEX, uintptr(unsafe.Pointer(&m.State)), linux.FUTEX_WAKE, 1)
+	e := hostsyscall.RawSyscallErrno(hostunix.SYS_FUTEX, uintptr(unsafe.Pointer(&m.State)), linux.FUTEX_WAKE, 1)
 	return true, e
 }

@@ -16,7 +16,7 @@
 package limits
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -223,10 +223,10 @@ func (l *LimitSet) Set(t LimitType, v Limit, privileged bool) (Limit, error) {
 	if _, ok := l.data[t]; ok {
 		// Unprivileged users can only lower their hard limits.
 		if l.data[t].Max < v.Max && !privileged {
-			return Limit{}, unix.EPERM
+			return Limit{}, hostunix.EPERM
 		}
 		if v.Cur > v.Max {
-			return Limit{}, unix.EINVAL
+			return Limit{}, hostunix.EINVAL
 		}
 	}
 	old := l.data[t]

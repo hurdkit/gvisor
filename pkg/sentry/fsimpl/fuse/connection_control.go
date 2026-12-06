@@ -15,10 +15,10 @@
 package fuse
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 )
 
@@ -234,7 +234,7 @@ func (conn *connection) Abort(ctx context.Context) {
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
 	for _, toTerminate := range terminate {
-		conn.sendError(ctx, -int32(unix.ECONNABORTED), toTerminate)
+		conn.sendError(ctx, -int32(hostunix.ECONNABORTED), toTerminate)
 	}
 
 	// 3. The requests not yet written to FUSE device.

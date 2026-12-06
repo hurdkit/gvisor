@@ -17,7 +17,7 @@ package time
 import (
 	"errors"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -233,7 +233,7 @@ func (sc syscallTSCReferenceClocks) Sample(c ClockID) (sample, error) {
 	s.before = sc.Cycles()
 
 	// Don't call clockGettime to avoid a call which may call morestack.
-	var ts unix.Timespec
+	var ts hostunix.Timespec
 
 	vdsoClockGettime(c, &ts)
 
@@ -247,7 +247,7 @@ func (sc syscallTSCReferenceClocks) Sample(c ClockID) (sample, error) {
 //
 // +checkescape
 func clockGettime(c ClockID) (ReferenceNS, error) {
-	var ts unix.Timespec
+	var ts hostunix.Timespec
 
 	vdsoClockGettime(c, &ts)
 

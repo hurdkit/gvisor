@@ -17,12 +17,12 @@ package transport
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/syserr"
@@ -52,7 +52,7 @@ func (c *SCMRights) TransferRights() RightsControlMessage {
 // Release implements RightsControlMessage.Release.
 func (c *SCMRights) Release(ctx context.Context) {
 	for _, fd := range c.FDs {
-		unix.Close(fd)
+		hostunix.Close(fd)
 	}
 	c.FDs = nil
 }
@@ -113,33 +113,50 @@ func (c *HostSender) initFromOptions() *syserr.Error {
 		return nil
 	}
 
-	family, err := unix.GetsockoptInt(c.fd, unix.SOL_SOCKET, unix.SO_DOMAIN)
+	family, err := hostunix.GetsockoptInt(c.fd, hostunix.SOL_SOCKET, hostunix.SO_DOMAIN)
 	if err != nil {
-		return syserr.FromError(err)
+		if err == hostunix.ENOSYS {
+			// Hurd: no SO_DOMAIN; verify family via Getsockname.
+			sa, serr := hostunix.Getsockname(c.fd)
+			if serr != nil {
+				return syserr.FromError(serr)
+			}
+			if _, ok := sa.(*hostunix.SockaddrUnix); !ok {
+				return syserr.ErrInvalidEndpointState
+			}
+			family = hostunix.AF_UNIX
+		} else {
+			return syserr.FromError(err)
+		}
 	}
 
-	if family != unix.AF_UNIX {
+	if family != hostunix.AF_UNIX {
 		// We only allow Unix sockets.
 		return syserr.ErrInvalidEndpointState
 	}
 
-	stype, err := unix.GetsockoptInt(c.fd, unix.SOL_SOCKET, unix.SO_TYPE)
+	stype, err := hostunix.GetsockoptInt(c.fd, hostunix.SOL_SOCKET, hostunix.SO_TYPE)
 	if err != nil {
 		return syserr.FromError(err)
 	}
 
-	if err := unix.SetNonblock(c.fd, true); err != nil {
+	if err := hostunix.SetNonblock(c.fd, true); err != nil {
 		return syserr.FromError(err)
 	}
 
-	sndbuf, err := unix.GetsockoptInt(c.fd, unix.SOL_SOCKET, unix.SO_SNDBUF)
+	sndbuf, err := hostunix.GetsockoptInt(c.fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF)
 	if err != nil {
 		return syserr.FromError(err)
 	}
 
-	passcred, err := unix.GetsockoptInt(c.fd, unix.SOL_SOCKET, unix.SO_PASSCRED)
+	passcred, err := hostunix.GetsockoptInt(c.fd, hostunix.SOL_SOCKET, hostunix.SO_PASSCRED)
 	if err != nil {
-		return syserr.FromError(err)
+		if err == hostunix.ENOSYS {
+			// Hurd: no SO_PASSCRED; credentials unavailable.
+			passcred = 0
+		} else {
+			return syserr.FromError(err)
+		}
 	}
 
 	c.stype = linux.SockType(stype)
@@ -226,7 +243,7 @@ func (c *HostSender) closeSendLocked() {
 		return
 	}
 
-	if err := unix.Shutdown(c.fd, unix.SHUT_WR); err != nil {
+	if err := hostunix.Shutdown(c.fd, hostunix.SHUT_WR); err != nil {
 		// A well-formed UDS shutdown can't fail. See
 		// net/unix/af_unix.c:unix_shutdown.
 		panic(fmt.Sprintf("failed write shutdown on host socket %+v: %v", c, err))
@@ -356,7 +373,7 @@ func (c *HostSender) closeRecvLocked() {
 		return
 	}
 
-	if err := unix.Shutdown(c.fd, unix.SHUT_RD); err != nil {
+	if err := hostunix.Shutdown(c.fd, hostunix.SHUT_RD); err != nil {
 		// A well-formed UDS shutdown can't fail. See
 		// net/unix/af_unix.c:unix_shutdown.
 		panic(fmt.Sprintf("failed read shutdown on host socket %+v: %v", c, err))
@@ -469,7 +486,7 @@ func (e *SCMSender) beforeSave() {
 	fdnotifier.RemoveFD(int32(e.fd))
 	e.closeRecvLocked()
 	e.closeSendLocked()
-	if err := unix.Close(e.fd); err != nil {
+	if err := hostunix.Close(e.fd); err != nil {
 		log.Warningf("Failed to close host fd %d: %v", e.fd, err)
 	}
 	e.destroyLocked()
@@ -491,7 +508,7 @@ func (e *SCMSender) Release(ctx context.Context) {
 		}
 
 		fdnotifier.RemoveFD(int32(e.fd))
-		if err := unix.Close(e.fd); err != nil {
+		if err := hostunix.Close(e.fd); err != nil {
 			log.Warningf("Failed to close host fd %d: %v", e.fd, err)
 		}
 		e.destroyLocked()

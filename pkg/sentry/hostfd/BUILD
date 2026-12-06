@@ -7,6 +7,8 @@ licenses(["notice"])
 go_library(
     name = "hostfd",
     srcs = [
+        "hostfd_hurd_unsafe.go",
+        "hostfd_hurd.go",
         "hostfd.go",
         "hostfd_linux.go",
         "hostfd_unsafe.go",
@@ -14,6 +16,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/hostfd",
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/safemem",
         "//pkg/sync",
         "@org_golang_x_sys//unix:go_default_library",

@@ -15,10 +15,10 @@
 package fuse
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -77,7 +77,7 @@ func (hc *hostConnection) readLoop() {
 		bufp := respBufPool.Get().(*[]byte)
 		respBuf := (*bufp)[:linux.FUSE_MIN_READ_BUFFER]
 
-		n, err := unix.Read(int(hc.hostFD), respBuf)
+		n, err := hostunix.Read(int(hc.hostFD), respBuf)
 		if err != nil || n == 0 {
 			respBufPool.Put(bufp)
 			hc.abortPending()
@@ -142,7 +142,7 @@ func (hc *hostConnection) abortPending() {
 		hc.conn.numActiveRequests--
 		fut.hdr = &linux.FUSEHeaderOut{
 			Len:    linux.SizeOfFUSEHeaderOut,
-			Error:  -int32(unix.ECONNABORTED),
+			Error:  -int32(hostunix.ECONNABORTED),
 			Unique: id,
 		}
 		close(fut.ch)
@@ -236,12 +236,12 @@ func (hc *hostConnection) CallAsync(ctx context.Context, r *Request) error {
 // release implements fuseConn.release.
 func (hc *hostConnection) release(ctx context.Context) {
 	hc.conn.DecRef(ctx)
-	unix.Shutdown(int(hc.hostFD), unix.SHUT_RDWR)
+	hostunix.Shutdown(int(hc.hostFD), hostunix.SHUT_RDWR)
 	hc.writeMu.Lock()
 	defer hc.writeMu.Unlock()
 	if !hc.closed {
 		hc.closed = true
-		unix.Close(int(hc.hostFD))
+		hostunix.Close(int(hc.hostFD))
 	}
 }
 
@@ -250,11 +250,11 @@ func (hc *hostConnection) writeRequest(r *Request) error {
 	hc.writeMu.Lock()
 	defer hc.writeMu.Unlock()
 	if hc.closed {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 	data := r.data
 	for len(data) > 0 {
-		n, err := unix.Write(int(hc.hostFD), data)
+		n, err := hostunix.Write(int(hc.hostFD), data)
 		if err != nil {
 			return err
 		}
@@ -283,7 +283,7 @@ func (hc *hostConnection) InitSend(creds *auth.Credentials, pid uint32, hasSysAd
 	}
 
 	respBuf := make([]byte, linux.FUSE_MIN_READ_BUFFER)
-	n, err := unix.Read(int(hc.hostFD), respBuf)
+	n, err := hostunix.Read(int(hc.hostFD), respBuf)
 	if err != nil {
 		return err
 	}

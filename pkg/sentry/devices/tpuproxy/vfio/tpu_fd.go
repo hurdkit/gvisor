@@ -17,12 +17,12 @@ package vfio
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/util"
@@ -171,7 +171,7 @@ func (fd *tpuFD) getPciDeviceFd(t *kernel.Task, arg hostarch.Addr) (uintptr, err
 		return 0, err
 	}
 	// Build a NUL-terminated slice of bytes containing the PCI address.
-	pciAddressBytes, err := unix.ByteSliceFromString(pciAddress)
+	pciAddressBytes, err := hostunix.ByteSliceFromString(pciAddress)
 	if err != nil {
 		return 0, err
 	}
@@ -194,7 +194,7 @@ func (fd *tpuFD) getPciDeviceFd(t *kernel.Task, arg hostarch.Addr) (uintptr, err
 	// correct; drivers/vfio/pci/vfio_pci_core.c:vfio_pci_core_mmap() uses
 	// pgprot_noncached(), which would correspond to our MemoryTypeUncached.
 	if err := fdnotifier.AddFD(int32(hostFD), &fd.queue); err != nil {
-		unix.Close(int(hostFD))
+		hostunix.Close(int(hostFD))
 		return 0, err
 	}
 	// See drivers/vfio/group.c:vfio_device_open_file(), the PCI device
@@ -206,7 +206,7 @@ func (fd *tpuFD) getPciDeviceFd(t *kernel.Task, arg hostarch.Addr) (uintptr, err
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(int32(hostFD))
-		unix.Close(int(hostFD))
+		hostunix.Close(int(hostFD))
 		return 0, err
 	}
 	defer pciDevFD.vfsfd.DecRef(t)

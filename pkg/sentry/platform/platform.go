@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"sort"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -332,7 +332,7 @@ type ContextError struct {
 	Err error
 	// Errno is an approximation of what type of error this is supposed to
 	// be as defined by the linux errnos.
-	Errno unix.Errno
+	Errno hostunix.Errno
 }
 
 func (e *ContextError) Error() string {

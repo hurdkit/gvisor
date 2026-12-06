@@ -17,11 +17,11 @@ package gofer
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fsutil"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -110,19 +110,19 @@ func (i *inode) writeHandle() handle {
 
 // Precondition: !d.isSynthetic().
 func (d *dentry) openHandle(ctx context.Context, read, write, trunc bool) (handle, error) {
-	flags := uint32(unix.O_RDONLY)
+	flags := uint32(hostunix.O_RDONLY)
 	switch {
 	case read && write:
-		flags = unix.O_RDWR
+		flags = hostunix.O_RDWR
 	case read:
-		flags = unix.O_RDONLY
+		flags = hostunix.O_RDONLY
 	case write:
-		flags = unix.O_WRONLY
+		flags = hostunix.O_WRONLY
 	default:
 		log.Debugf("openHandle called with read = write = false. Falling back to read only FD.")
 	}
 	if trunc {
-		flags |= unix.O_TRUNC
+		flags |= hostunix.O_TRUNC
 	}
 	switch it := d.inode.impl.(type) {
 	case *lisafsInode:
@@ -157,10 +157,10 @@ func (i *inode) closeHostFDs() {
 	realMmapFD := i.mmapFile.FD()
 	readFD := int(i.readFD.RacyLoad())
 	if readFD >= 0 && readFD != realMmapFD {
-		_ = unix.Close(readFD)
+		_ = hostunix.Close(readFD)
 	}
 	if writeFD := int(i.writeFD.RacyLoad()); writeFD >= 0 && readFD != writeFD && writeFD != realMmapFD {
-		_ = unix.Close(int(i.writeFD.RacyLoad()))
+		_ = hostunix.Close(int(i.writeFD.RacyLoad()))
 	}
 	i.readFD = atomicbitops.FromInt32(-1)
 	i.writeFD = atomicbitops.FromInt32(-1)
@@ -171,7 +171,7 @@ func (i *inode) closeHostFDs() {
 	switch it := i.impl.(type) {
 	case *directfsInode:
 		if it.controlFD >= 0 {
-			_ = unix.Close(it.controlFD)
+			_ = hostunix.Close(it.controlFD)
 			it.controlFD = -1
 		}
 	}
@@ -447,7 +447,7 @@ func (i *inode) allocate(ctx context.Context, mode, offset, length uint64) error
 	case *lisafsInode:
 		return it.writeFDLisa.Allocate(ctx, mode, offset, length)
 	case *directfsInode:
-		return unix.Fallocate(int(i.writeFD.RacyLoad()), uint32(mode), int64(offset), int64(length))
+		return hostunix.Fallocate(int(i.writeFD.RacyLoad()), uint32(mode), int64(offset), int64(length))
 	default:
 		panic("unknown inode implementation")
 	}
@@ -501,7 +501,7 @@ func (i *inode) unlink(ctx context.Context, name string, flags uint32) error {
 	case *lisafsInode:
 		return it.controlFD.UnlinkAt(ctx, name, flags)
 	case *directfsInode:
-		return unix.Unlinkat(it.controlFD, name, int(flags))
+		return hostunix.Unlinkat(it.controlFD, name, int(flags))
 	default:
 		panic("unknown inode implementation")
 	}
@@ -589,7 +589,7 @@ func (d *dentry) restoreFile(ctx context.Context, opts *vfs.CompleteRestoreOptio
 		controlFD := d.parent.Load().inode.impl.(*directfsInode).controlFD
 		name := d.name
 		childFD, err := tryOpen(func(flags int) (int, error) {
-			n, err := unix.Openat(controlFD, name, flags, 0)
+			n, err := hostunix.Openat(controlFD, name, flags, 0)
 			return n, err
 		})
 		if err != nil {
@@ -599,13 +599,13 @@ func (d *dentry) restoreFile(ctx context.Context, opts *vfs.CompleteRestoreOptio
 
 			// Recreate directories that were created during volume mounting, since
 			// during restore we don't attempt to remount them.
-			if err := unix.Mkdirat(controlFD, name, it.mode.Load()); err != nil {
+			if err := hostunix.Mkdirat(controlFD, name, it.mode.Load()); err != nil {
 				return fmt.Errorf("failed to create mountpoint directory at %q in mount %q: %w", genericDebugPathname(it.fs, d), it.fs.iopts.UniqueID, err)
 			}
 
 			// Try again...
 			childFD, err = tryOpen(func(flags int) (int, error) {
-				return unix.Openat(controlFD, name, flags, 0)
+				return hostunix.Openat(controlFD, name, flags, 0)
 			})
 			if err != nil {
 				return fmt.Errorf("failed to open %q in mount %q: %w", genericDebugPathname(it.fs, d), it.fs.iopts.UniqueID, err)

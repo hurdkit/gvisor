@@ -28,7 +28,7 @@ import (
 
 	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -783,19 +783,19 @@ func New(args Args) (*Loader, error) {
 	remapStart := gtime.Now()
 	for _, stdioFD := range args.StdioFDs {
 		// Check that newfd is unused to avoid clobbering over it.
-		if _, err := unix.FcntlInt(uintptr(newfd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+		if _, err := hostunix.FcntlInt(uintptr(newfd), hostunix.F_GETFD, 0); !errors.Is(err, hostunix.EBADF) {
 			if err != nil {
 				return nil, fmt.Errorf("error checking for FD (%d) conflict: %w", newfd, err)
 			}
 			return nil, fmt.Errorf("unable to remap stdios, FD %d is already in use", newfd)
 		}
 
-		err := unix.Dup3(stdioFD, newfd, unix.O_CLOEXEC)
+		err := hostunix.Dup3(stdioFD, newfd, hostunix.O_CLOEXEC)
 		if err != nil {
 			return nil, fmt.Errorf("dup3 of stdios failed: %w", err)
 		}
 		l.root.stdioFDs = append(l.root.stdioFDs, fd.New(newfd))
-		_ = unix.Close(stdioFD)
+		_ = hostunix.Close(stdioFD)
 		newfd++
 	}
 	log.Infof("Remapped stdio FDs to [%d, %d] in %v", startingStdioFD, newfd-1, gtime.Since(remapStart)) // Load-bearing log message! See `//runsc/prewarmer/prewarmer_speedup_test.go` which parses this log line.
@@ -842,7 +842,7 @@ func New(args Args) (*Loader, error) {
 		} else {
 			log.Infof("PERF: No pin ring to hold /dev/cpu_dma_latency; not capping host CPU idle states")
 		}
-		unix.Close(args.CPUDMALatencyFD)
+		hostunix.Close(args.CPUDMALatencyFD)
 	}
 	p, err := createPlatform(args.Conf, args.NumCPU, args.Device, args.ID, args.StartupTimer, &l.pinRing, 0 /* tscOffset */)
 	if err != nil {
@@ -1520,7 +1520,7 @@ func (l *Loader) prepareSeccompFilters(hostFS filter.HostFSAccess) error {
 	}
 	if !l.root.conf.DisableSeccomp && hostFS == filter.HostFSNone && l.procSelfFD > 0 {
 		gofer.SetProcSelfFD(-1)
-		if err := unix.Close(l.procSelfFD); err != nil {
+		if err := hostunix.Close(l.procSelfFD); err != nil {
 			return fmt.Errorf("closing procSelfFD: %w", err)
 		}
 		l.procSelfFD = -1
@@ -1721,7 +1721,7 @@ func (l *Loader) run() error {
 		}
 
 		if l.root.conf.DumpGoroutinesSignal > 0 && sig == linux.Signal(l.root.conf.DumpGoroutinesSignal) {
-			log.TracebackAll("Received non-fatal dump signal %s (%d)", unix.Signal(sig), sig)
+			log.TracebackAll("Received non-fatal dump signal %s (%d)", hostunix.Signal(sig), sig)
 			return
 		}
 
@@ -2079,15 +2079,15 @@ func (l *Loader) startGoferMonitor(info *containerInfo) {
 // sent (for testing).
 func (l *Loader) monitorGofer(cid string, goferFD int) bool {
 	log.Debugf("Monitoring gofer health for container %q", cid)
-	events := []unix.PollFd{
+	events := []hostunix.PollFd{
 		{
 			Fd:     int32(goferFD),
-			Events: unix.POLLHUP | unix.POLLRDHUP,
+			Events: hostunix.POLLHUP | hostunix.POLLRDHUP,
 		},
 	}
 	_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
 		// Use ppoll instead of poll because it's already allowed in seccomp.
-		n, err := unix.Ppoll(events, nil, nil)
+		n, err := hostunix.Ppoll(events, nil, nil)
 		return uintptr(n), 0, err
 	})
 	if err != nil {

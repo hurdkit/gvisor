@@ -19,32 +19,29 @@ import (
 	"fmt"
 	"io"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/rawfile"
 	"gvisor.dev/gvisor/pkg/safecopy"
 )
 
 const sizeofUint64 = 8
 
-// Eventfd represents a Linux eventfd object.
+// Eventfd represents a Linux eventfd object. On Hurd (no
+// eventfd(2)) it is emulated with a pipe: fd is the read end,
+// wfd the write end; Write/Read move 8-byte counters. See
+// Create in eventfd_hurd.go (hurd build) — this shared file
+// keeps the Linux fast path when built for Linux.
 type Eventfd struct {
 	fd       int
+	wfd      int
 	mmioAddr uintptr
 	mmioCtrl MMIOController
 }
 
 // Create returns an initialized eventfd.
 func Create() (Eventfd, error) {
-	fd, _, err := unix.RawSyscall(unix.SYS_EVENTFD2, 0, 0, 0)
-	if err != 0 {
-		return Eventfd{}, fmt.Errorf("failed to create eventfd: %v", error(err))
-	}
-	if err := unix.SetNonblock(int(fd), true); err != nil {
-		unix.Close(int(fd))
-		return Eventfd{}, err
-	}
-	return Eventfd{fd: int(fd)}, nil
+	return createEventfd()
 }
 
 // Wrap returns an initialized Eventfd using the provided fd.
@@ -57,16 +54,28 @@ func (ev Eventfd) Close() error {
 	if ev.mmioCtrl != nil {
 		ev.mmioCtrl.Close(ev)
 	}
-	return unix.Close(ev.fd)
+	err := hostunix.Close(ev.fd)
+	if ev.wfd != 0 {
+		hostunix.Close(ev.wfd)
+	}
+	return err
 }
 
 // Dup copies the eventfd, calling dup(2) on the underlying file descriptor.
 func (ev Eventfd) Dup() (Eventfd, error) {
-	other, err := unix.Dup(ev.fd)
+	other, err := hostunix.Dup(ev.fd)
 	if err != nil {
 		return Eventfd{}, fmt.Errorf("failed to dup: %v", other)
 	}
-	return Eventfd{fd: other}, nil
+	wother := 0
+	if ev.wfd != 0 {
+		w, err := hostunix.Dup(ev.wfd)
+		if err != nil {
+			return Eventfd{}, err
+		}
+		wother = w
+	}
+	return Eventfd{fd: other, wfd: wother}, nil
 }
 
 // Notify alerts other users of the eventfd. Users can receive alerts by
@@ -77,6 +86,9 @@ func (ev Eventfd) Notify() error {
 
 // Write writes a specific value to the eventfd.
 func (ev Eventfd) Write(val uint64) error {
+	if !ev.canWrite() {
+		panic("eventfd: Write on Hurd pipe read-end (Wrap without writer); use Create()")
+	}
 	var buf [sizeofUint64]byte
 	hostarch.ByteOrder.PutUint64(buf[:], val)
 	if ev.mmioAddr != 0 && ev.mmioCtrl.Enabled() {
@@ -85,9 +97,13 @@ func (ev Eventfd) Write(val uint64) error {
 		}
 		// Fall back to using a syscall.
 	}
+	wfd := ev.fd
+	if ev.wfd != 0 {
+		wfd = ev.wfd
+	}
 	for {
-		n, err := nonBlockingWrite(ev.fd, buf[:])
-		if err == unix.EINTR {
+		n, err := nonBlockingWrite(wfd, buf[:])
+		if err == hostunix.EINTR {
 			continue
 		}
 		if err != nil || n != sizeofUint64 {
@@ -133,7 +149,20 @@ func (ev Eventfd) Read() (uint64, error) {
 	if n != sizeofUint64 {
 		panic(fmt.Sprintf("short read from eventfd: got %d bytes, wanted %d", n, sizeofUint64))
 	}
-	return hostarch.ByteOrder.Uint64(tmp[:]), nil
+	total := hostarch.ByteOrder.Uint64(tmp[:])
+	if ev.wfd != 0 {
+		// Hurd pipe emulation: drain all queued counters so Read
+		// matches eventfd reset-to-zero semantics (sum, not oldest).
+		for {
+			var extra [sizeofUint64]byte
+			m, rerr := hostunix.Read(ev.fd, extra[:])
+			if rerr != nil || m != sizeofUint64 {
+				break
+			}
+			total += hostarch.ByteOrder.Uint64(extra[:])
+		}
+	}
+	return total, nil
 }
 
 // FD returns the underlying file descriptor. Use with care, as this breaks the

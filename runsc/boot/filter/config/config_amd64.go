@@ -18,22 +18,22 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func init() {
-	allowedSyscalls.Set(unix.SYS_CLONE, seccomp.PerArg{
+	allowedSyscalls.Set(hostunix.SYS_CLONE, seccomp.PerArg{
 		// parent_tidptr and child_tidptr are always 0 because neither
 		// CLONE_PARENT_SETTID nor CLONE_CHILD_SETTID are used.
 		seccomp.EqualTo(
-			unix.CLONE_VM |
-				unix.CLONE_FS |
-				unix.CLONE_FILES |
-				unix.CLONE_SETTLS |
-				unix.CLONE_SIGHAND |
-				unix.CLONE_SYSVSEM |
-				unix.CLONE_THREAD),
+			hostunix.CLONE_VM |
+				hostunix.CLONE_FS |
+				hostunix.CLONE_FILES |
+				hostunix.CLONE_SETTLS |
+				hostunix.CLONE_SIGHAND |
+				hostunix.CLONE_SYSVSEM |
+				hostunix.CLONE_THREAD),
 		seccomp.AnyValue{}, // newsp
 		seccomp.EqualTo(0), // parent_tidptr
 		seccomp.EqualTo(0), // child_tidptr
@@ -42,15 +42,15 @@ func init() {
 }
 
 func archFstatAtSysNo() uintptr {
-	return unix.SYS_NEWFSTATAT
+	return hostunix.SYS_NEWFSTATAT
 }
 
 func archSpecificHotSyscalls() []uintptr {
 	return []uintptr{
-		unix.SYS_NANOSLEEP,  // Used a bunch
-		unix.SYS_SENDMMSG,   // Used by network workloads
-		unix.SYS_FSTAT,      // Used for file I/O
-		unix.SYS_PPOLL,      // Used in general for I/O
-		unix.SYS_EPOLL_WAIT, // Same
+		hostunix.SYS_NANOSLEEP,  // Used a bunch
+		hostunix.SYS_SENDMMSG,   // Used by network workloads
+		hostunix.SYS_FSTAT,      // Used for file I/O
+		hostunix.SYS_PPOLL,      // Used in general for I/O
+		hostunix.SYS_EPOLL_WAIT, // Same
 	}
 }

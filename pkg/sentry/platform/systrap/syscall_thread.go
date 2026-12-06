@@ -19,11 +19,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -78,7 +78,7 @@ func closeSeccompNotifyFD(fd *atomicbitops.Int32) {
 	}
 	delete(seccompNotifyFDs.owned, prev)
 	// Close under the lock.
-	_ = unix.Close(int(prev))
+	_ = hostunix.Close(int(prev))
 }
 
 // syscallThread implements the process of calling syscalls in a stub process.
@@ -157,11 +157,11 @@ func (t *syscallThread) init(seccompNotify bool) error {
 
 	// Map the stack into the sentry.
 	sentryAddr, errno := hostsyscall.RawSyscall6(
-		unix.SYS_MMAP,
+		hostunix.SYS_MMAP,
 		0,
 		syscallThreadMessageSize,
-		unix.PROT_WRITE|unix.PROT_READ,
-		unix.MAP_SHARED|unix.MAP_FILE,
+		hostunix.PROT_WRITE|hostunix.PROT_READ,
+		hostunix.MAP_SHARED|hostunix.MAP_FILE,
 		uintptr(t.subproc.memoryFile.FD()), uintptr(fr.Start))
 	if errno != 0 {
 		t.destroy()
@@ -177,7 +177,7 @@ func (t *syscallThread) destroy() {
 	closeSeccompNotifyFD(&t.seccompNotify)
 	if t.sentryAddr != 0 {
 		errno := hostsyscall.RawSyscallErrno(
-			unix.SYS_MUNMAP,
+			hostunix.SYS_MUNMAP,
 			t.sentryAddr,
 			syscallThreadMessageSize,
 			0)
@@ -186,7 +186,7 @@ func (t *syscallThread) destroy() {
 		}
 	}
 	if t.stubAddr != 0 {
-		_, err := t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, unix.SYS_MUNMAP,
+		_, err := t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, hostunix.SYS_MUNMAP,
 			arch.SyscallArgument{Value: t.stubAddr},
 			arch.SyscallArgument{Value: syscallThreadMessageSize})
 		if err != nil {
@@ -211,7 +211,7 @@ func (t *syscallThread) installSeccompNotify() error {
 		return err
 	}
 	t.seccompNotify.Store(owned)
-	errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(owned), linux.SECCOMP_IOCTL_NOTIF_SET_FLAGS, linux.SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP)
+	errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, uintptr(owned), linux.SECCOMP_IOCTL_NOTIF_SET_FLAGS, linux.SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP)
 	if errno != 0 {
 		t.thread.Debugf("PERF: failed to set SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP: %v", errno)
 	}
@@ -221,22 +221,22 @@ func (t *syscallThread) installSeccompNotify() error {
 // mapMessageIntoStub maps the syscall message into the stub process address space.
 func (t *syscallThread) mapMessageIntoStub() error {
 	// Map sentryMessage as read-only.
-	_, err := t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, unix.SYS_MMAP,
+	_, err := t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, hostunix.SYS_MMAP,
 		arch.SyscallArgument{Value: t.stubAddr},
 		arch.SyscallArgument{Value: uintptr(hostarch.PageSize)},
-		arch.SyscallArgument{Value: uintptr(unix.PROT_READ)},
-		arch.SyscallArgument{Value: unix.MAP_SHARED | unix.MAP_FILE | unix.MAP_FIXED},
+		arch.SyscallArgument{Value: uintptr(hostunix.PROT_READ)},
+		arch.SyscallArgument{Value: hostunix.MAP_SHARED | hostunix.MAP_FILE | hostunix.MAP_FIXED},
 		arch.SyscallArgument{Value: uintptr(t.subproc.memoryFile.FD())},
 		arch.SyscallArgument{Value: uintptr(t.stackRange.Start)})
 	if err != nil {
 		return err
 	}
 	// Map stubMessage as read-write.
-	_, err = t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, unix.SYS_MMAP,
+	_, err = t.thread.syscallIgnoreInterrupt(&t.thread.initRegs, hostunix.SYS_MMAP,
 		arch.SyscallArgument{Value: t.stubAddr + syscallStubMessageOffset},
 		arch.SyscallArgument{Value: uintptr(hostarch.PageSize)},
-		arch.SyscallArgument{Value: uintptr(unix.PROT_READ | unix.PROT_WRITE)},
-		arch.SyscallArgument{Value: unix.MAP_SHARED | unix.MAP_FILE | unix.MAP_FIXED},
+		arch.SyscallArgument{Value: uintptr(hostunix.PROT_READ | hostunix.PROT_WRITE)},
+		arch.SyscallArgument{Value: hostunix.MAP_SHARED | hostunix.MAP_FILE | hostunix.MAP_FIXED},
 		arch.SyscallArgument{Value: uintptr(t.subproc.memoryFile.FD())},
 		arch.SyscallArgument{Value: uintptr(t.stackRange.Start + uint64(hostarch.PageSize))})
 	return err
@@ -294,7 +294,7 @@ func (t *syscallThread) syscall(sysno uintptr, args ...arch.SyscallArgument) (ui
 
 	errno := -uintptr(stubMsg.ret)
 	if errno > 0 && errno < maxErrno {
-		err := unix.Errno(errno)
+		err := hostunix.Errno(errno)
 		stubSyscallErrorLogger.Infof("stub syscall (%x, %#v) failed with %v", sysno, args, err)
 		return 0, err
 	}
@@ -318,7 +318,7 @@ func (t *syscallThread) notifySeccompThread() error {
 		switch errno {
 		case 0:
 			return nil
-		case unix.ENOENT:
+		case hostunix.ENOENT:
 			// The notification we are responding to was interrupted before this
 			// response was delivered. The kernel will reissue a notification for the
 			// same blocked syscall, so wait for it and retry with the refreshed ID.

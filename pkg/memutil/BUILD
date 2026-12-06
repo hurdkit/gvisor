@@ -8,6 +8,8 @@ package(
 go_library(
     name = "memutil",
     srcs = [
+        "mmap_hurd.go",
+        "memfd_hurd.go",
         "memfd_linux_unsafe.go",
         "memutil_unsafe.go",
         "mmap.go",
@@ -15,6 +17,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/memutil",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )

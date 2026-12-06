@@ -17,10 +17,10 @@ package systrap
 import (
 	"errors"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/sysmsg"
@@ -72,7 +72,7 @@ func (t *thread) disablePointerAuth() error {
 	}
 
 	err := t.setEnabledPointerAuthKeys(0)
-	if errors.Is(err, unix.EINVAL) {
+	if errors.Is(err, hostunix.EINVAL) {
 		// Somewhat annoyingly, Linux appears to have added PAC support in 5.0 yet added support
 		// for disabling it per-process in 5.13.
 		// So disabling PAC will only work on kernels >=5.13.

@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package transport
 
 import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -29,9 +31,9 @@ var usingRootCredsLogger = log.BasicRateLimitedLogger(time.Minute)
 // If the total length of bufs is > maxlen, fdReadVec will do a partial read
 // and err will indicate why the message was truncated.
 func fdReadVec(fd int, bufs [][]byte, control []byte, peek bool, maxlen int64) (readLen int64, msgLen int64, controlLen uint64, controlTrunc bool, err error) {
-	flags := uintptr(unix.MSG_DONTWAIT | unix.MSG_TRUNC)
+	flags := uintptr(hostunix.MSG_DONTWAIT | hostunix.MSG_TRUNC)
 	if peek {
-		flags |= unix.MSG_PEEK
+		flags |= hostunix.MSG_PEEK
 	}
 
 	// Always truncate the receive buffer. All socket types will truncate
@@ -42,7 +44,7 @@ func fdReadVec(fd int, bufs [][]byte, control []byte, peek bool, maxlen int64) (
 		return 0, 0, 0, false, err
 	}
 
-	var msg unix.Msghdr
+	var msg hostunix.Msghdr
 	if len(control) != 0 {
 		msg.Control = &control[0]
 		msg.Controllen = uint64(len(control))
@@ -53,7 +55,7 @@ func fdReadVec(fd int, bufs [][]byte, control []byte, peek bool, maxlen int64) (
 		msg.Iovlen = uint64(len(iovecs))
 	}
 
-	rawN, _, e := unix.RawSyscall(unix.SYS_RECVMSG, uintptr(fd), uintptr(unsafe.Pointer(&msg)), flags)
+	rawN, _, e := hostunix.RawSyscall(hostunix.SYS_RECVMSG, uintptr(fd), uintptr(unsafe.Pointer(&msg)), flags)
 	if e != 0 {
 		// N.B. prioritize the syscall error over the buildIovec error.
 		return 0, 0, 0, false, e
@@ -65,7 +67,7 @@ func fdReadVec(fd int, bufs [][]byte, control []byte, peek bool, maxlen int64) (
 		copyToMulti(bufs, intermediate)
 	}
 
-	controlTrunc = msg.Flags&unix.MSG_CTRUNC == unix.MSG_CTRUNC
+	controlTrunc = msg.Flags&hostunix.MSG_CTRUNC == hostunix.MSG_CTRUNC
 
 	if n > length {
 		return length, n, msg.Controllen, controlTrunc, nil
@@ -90,7 +92,7 @@ func fdWriteVec(fd int, bufs [][]byte, maxlen int64, truncate bool, creds bool) 
 		copyFromMulti(intermediate, bufs)
 	}
 
-	var msg unix.Msghdr
+	var msg hostunix.Msghdr
 	if len(iovecs) > 0 {
 		msg.Iov = &iovecs[0]
 		msg.Iovlen = uint64(len(iovecs))
@@ -99,34 +101,34 @@ func fdWriteVec(fd int, bufs [][]byte, maxlen int64, truncate bool, creds bool) 
 	if creds {
 		// We can't pass arbitrary application credentials to the host. Pass the
 		// sentry's credentials instead.
-		cmsgSlice := make([]byte, unix.CmsgSpace(unix.SizeofUcred))
-		cmsg := (*unix.Cmsghdr)(unsafe.Pointer(&cmsgSlice[0]))
-		cmsg.Level = unix.SOL_SOCKET
-		cmsg.Type = unix.SCM_CREDENTIALS
-		cmsgLen := unix.CmsgLen(unix.SizeofUcred)
+		cmsgSlice := make([]byte, hostunix.CmsgSpace(hostunix.SizeofUcred))
+		cmsg := (*hostunix.Cmsghdr)(unsafe.Pointer(&cmsgSlice[0]))
+		cmsg.Level = hostunix.SOL_SOCKET
+		cmsg.Type = hostunix.SCM_CREDENTIALS
+		cmsgLen := hostunix.CmsgLen(hostunix.SizeofUcred)
 		cmsg.SetLen(cmsgLen)
-		cmsgData := (*unix.Ucred)(unsafe.Pointer(&cmsgSlice[unix.CmsgLen(0)]))
+		cmsgData := (*hostunix.Ucred)(unsafe.Pointer(&cmsgSlice[hostunix.CmsgLen(0)]))
 		// Collect owner information for fd. Gete(uid|gid) are forbidden by the
 		// sentry's seccomp filters.
-		s := unix.Stat_t{}
-		if err := unix.Fstat(fd, &s); err != nil {
+		s := hostunix.Stat_t{}
+		if err := hostunix.Fstat(fd, &s); err != nil {
 			return 0, length, err
 		}
 		if s.Uid == 0 || s.Gid == 0 {
 			usingRootCredsLogger.Warningf("gVisor does not support setting UID or GID to root in SCM credentials sent from the sentry")
-			return 0, length, unix.EINVAL
+			return 0, length, hostunix.EINVAL
 		}
-		pid, _, err := unix.RawSyscall(unix.SYS_GETPID, 0, 0, 0)
+		pid, _, err := hostunix.RawSyscall(hostunix.SYS_GETPID, 0, 0, 0)
 		if err != 0 {
 			return 0, length, err
 		}
-		*cmsgData = unix.Ucred{Pid: int32(pid), Uid: s.Uid, Gid: s.Gid}
+		*cmsgData = hostunix.Ucred{Pid: int32(pid), Uid: s.Uid, Gid: s.Gid}
 
 		msg.Control = &cmsgSlice[0]
 		msg.SetControllen(cmsgLen)
 	}
 
-	n, _, e := unix.RawSyscall(unix.SYS_SENDMSG, uintptr(fd), uintptr(unsafe.Pointer(&msg)), unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+	n, _, e := hostunix.RawSyscall(hostunix.SYS_SENDMSG, uintptr(fd), uintptr(unsafe.Pointer(&msg)), hostunix.MSG_DONTWAIT|hostunix.MSG_NOSIGNAL)
 	if e != 0 {
 		// N.B. prioritize the syscall error over the buildIovec error.
 		return 0, length, e

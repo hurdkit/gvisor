@@ -23,12 +23,12 @@ import (
 	"os"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fd"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck"
 	pb "gvisor.dev/gvisor/pkg/sentry/seccheck/points/points_go_proto"
@@ -79,7 +79,7 @@ func setupSink(config map[string]any) (*os.File, error) {
 
 func setup(path string) (*os.File, error) {
 	log.Debugf("Remote sink connecting to %q", path)
-	socket, err := unix.Socket(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	socket, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
 	if err != nil {
 		return nil, fmt.Errorf("socket(AF_UNIX, SOCK_SEQPACKET, 0): %w", err)
 	}
@@ -89,8 +89,8 @@ func setup(path string) (*os.File, error) {
 	})
 	defer cu.Clean()
 
-	addr := unix.SockaddrUnix{Name: path}
-	if err := unix.Connect(int(f.Fd()), &addr); err != nil {
+	addr := hostunix.SockaddrUnix{Name: path}
+	if err := hostunix.Connect(int(f.Fd()), &addr); err != nil {
 		return nil, fmt.Errorf("connect(%q): %w", path, err)
 	}
 
@@ -125,7 +125,7 @@ func setup(path string) (*os.File, error) {
 		return nil, fmt.Errorf("remote version (%d) is smaller than minimum supported (%d)", hsIn.Version, minSupportedVersion)
 	}
 
-	if err := unix.SetNonblock(int(f.Fd()), true); err != nil {
+	if err := hostunix.SetNonblock(int(f.Fd()), true); err != nil {
 		return nil, err
 	}
 
@@ -223,12 +223,12 @@ func (r *remote) write(msg proto.Message, msgType pb.MessageType) {
 	backoff := r.initialBackoff
 	for i := 0; ; i++ {
 		// The flags must match the sendmsg(2) rule of the sentry's seccomp filters.
-		_, err := unix.SendmsgBuffers(r.endpoint.FD(), [][]byte{hdrOut[:], out}, nil /* oob */, nil /* to */, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+		_, err := hostunix.SendmsgBuffers(r.endpoint.FD(), [][]byte{hdrOut[:], out}, nil /* oob */, nil /* to */, hostunix.MSG_DONTWAIT|hostunix.MSG_NOSIGNAL)
 		if err == nil {
 			// Write succeeded, we're done!
 			return
 		}
-		if !errors.Is(err, unix.EAGAIN) || i >= r.retries {
+		if !errors.Is(err, hostunix.EAGAIN) || i >= r.retries {
 			log.Debugf("Write failed, dropping point: %v", err)
 			r.droppedCount.Add(1)
 			return

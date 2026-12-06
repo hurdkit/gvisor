@@ -29,7 +29,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
@@ -236,7 +236,7 @@ func (c *Do) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcommand
 	}
 
 	conf := args[0].(*config.Config)
-	waitStatus := args[1].(*unix.WaitStatus)
+	waitStatus := args[1].(*hostunix.WaitStatus)
 
 	if conf.Rootless {
 		if err := specutils.MaybeRunAsRoot(); err != nil {
@@ -297,7 +297,7 @@ func resolvePath(path string) (string, error) {
 		return "", fmt.Errorf("resolving %q: %v", path, err)
 	}
 	path = filepath.Clean(path)
-	if err := unix.Access(path, 0); err != nil {
+	if err := hostunix.Access(path, 0); err != nil {
 		return "", fmt.Errorf("unable to access %q: %v", path, err)
 	}
 	return path, nil
@@ -484,7 +484,7 @@ func calculatePeerIP(ip string) (string, error) {
 	return fmt.Sprintf("%s.%s.%s.%d", parts[0], parts[1], parts[2], n), nil
 }
 
-func startContainerAndWait(spec *specs.Spec, conf *config.Config, cid string, waitStatus *unix.WaitStatus) subcommands.ExitStatus {
+func startContainerAndWait(spec *specs.Spec, conf *config.Config, cid string, waitStatus *hostunix.WaitStatus) subcommands.ExitStatus {
 	specutils.LogSpecDebug(spec, conf.OCISeccomp)
 
 	out, err := json.Marshal(spec)

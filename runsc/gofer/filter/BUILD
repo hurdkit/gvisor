@@ -21,6 +21,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",

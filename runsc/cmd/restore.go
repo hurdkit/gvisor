@@ -21,8 +21,8 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
@@ -127,7 +127,7 @@ func (r *Restore) Execute(_ context.Context, f *flag.FlagSet, args ...any) subco
 
 	id := f.Arg(0)
 	conf := args[0].(*config.Config)
-	waitStatus := args[1].(*unix.WaitStatus)
+	waitStatus := args[1].(*hostunix.WaitStatus)
 
 	if conf.Rootless {
 		return util.Errorf("Rootless mode not supported with %q", r.Name())
@@ -215,7 +215,7 @@ func (r *Restore) Execute(_ context.Context, f *flag.FlagSet, args ...any) subco
 		defer stopForwarding()
 	}
 
-	var ws unix.WaitStatus
+	var ws hostunix.WaitStatus
 	if runArgs.Attached {
 		if ws, err = c.Wait(); err != nil {
 			return util.Errorf("running container: %v", err)

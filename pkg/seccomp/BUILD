@@ -8,6 +8,9 @@ package(
 go_library(
     name = "seccomp",
     srcs = [
+        "seccomp_rules_exec_hurd.go",
+        "seccomp_rules_exec_linux.go",
+        "seccomp_hurd.go",
         "seccomp.go",
         "seccomp_amd64.go",
         "seccomp_arm64.go",
@@ -18,6 +21,7 @@ go_library(
     ],
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/bpf",
         "//pkg/log",

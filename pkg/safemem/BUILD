@@ -16,6 +16,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/safemem",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/safecopy",
         "//pkg/sync",
         "@org_golang_x_sys//unix:go_default_library",

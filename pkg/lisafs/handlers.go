@@ -19,20 +19,20 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/flipcall"
 	"gvisor.dev/gvisor/pkg/fspath"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 )
 
 const (
-	allowedOpenFlags     = unix.O_ACCMODE | unix.O_TRUNC
-	setStatSupportedMask = unix.STATX_MODE | unix.STATX_UID | unix.STATX_GID | unix.STATX_SIZE | unix.STATX_ATIME | unix.STATX_MTIME
-	// unixDirentMaxSize is the maximum size of unix.Dirent for amd64.
+	allowedOpenFlags     = hostunix.O_ACCMODE | hostunix.O_TRUNC
+	setStatSupportedMask = hostunix.STATX_MODE | hostunix.STATX_UID | hostunix.STATX_GID | hostunix.STATX_SIZE | hostunix.STATX_ATIME | hostunix.STATX_MTIME
+	// unixDirentMaxSize is the maximum size of hostunix.Dirent for amd64.
 	unixDirentMaxSize = 280
 )
 
@@ -90,7 +90,7 @@ var handlers = [...]RPCHandler{
 // ErrorHandler handles Error message.
 func ErrorHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	// Client should never send Error.
-	return 0, unix.EINVAL
+	return 0, hostunix.EINVAL
 }
 
 // MountHandler handles the Mount RPC. A connection is only ever mounted once.
@@ -100,7 +100,7 @@ func ErrorHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 func MountHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if !c.mounted.CompareAndSwap(false, true) {
 		log.Warningf("received Mount request on a connection which is mounted or is being mounted, mountPath = %q", c.mountPath)
-		return 0, unix.EBUSY
+		return 0, hostunix.EBUSY
 	}
 	var (
 		mountPointFD     *ControlFD
@@ -127,7 +127,7 @@ func MountHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 			mountNode.opMu.RLock()
 			if mountNode.isDeleted() {
 				mountNode.opMu.RUnlock()
-				return unix.ENOENT
+				return hostunix.ENOENT
 			}
 			mountNode.childrenMu.Lock()
 			next := mountNode.LookupChildLocked(curName)
@@ -149,7 +149,7 @@ func MountHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 		mountNode.opMu.RLock()
 		defer mountNode.opMu.RUnlock()
 		if mountNode.isDeleted() {
-			return unix.ENOENT
+			return hostunix.ENOENT
 		}
 		mountPointFD, mountPointStat, mountPointHostFD, err = c.impl.Mount(c, mountNode)
 		return err
@@ -195,9 +195,9 @@ func ChannelHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 		c.activeWg.Done()
 	}()
 
-	clientDataFD, err := unix.Dup(desc.FD)
+	clientDataFD, err := hostunix.Dup(desc.FD)
 	if err != nil {
-		unix.Close(fdSock)
+		hostunix.Close(fdSock)
 		ch.shutdown()
 		return 0, err
 	}
@@ -221,7 +221,7 @@ func ChannelHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 func FStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req StatReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupFD(req.FD)
@@ -259,12 +259,12 @@ func FStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 // +checklocksexclude:c.server.renameMu
 func SetStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 
 	var req SetStatReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -274,13 +274,13 @@ func SetStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	defer fd.DecRef(nil)
 
 	if req.Mask&^setStatSupportedMask != 0 {
-		return 0, unix.EPERM
+		return 0, hostunix.EPERM
 	}
 
 	var resp SetStatResp
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() && !c.opts.SetAttrOnDeleted {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		failureMask, failureErr := fd.impl.SetStat(req)
 		resp.FailureMask = failureMask
@@ -303,7 +303,7 @@ func SetStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 func WalkHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req WalkReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	startDir, err := c.lookupControlFD(req.DirFD)
@@ -312,7 +312,7 @@ func WalkHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, e
 	}
 	defer startDir.DecRef(nil)
 	if !startDir.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	// Manually marshal the inodes into the payload buffer during walk to avoid
@@ -326,7 +326,7 @@ func WalkHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, e
 	maxPayloadSize := respMetaSize + len(req.Path)*inodeSize
 	if maxPayloadSize > int(c.maxMessageSize) {
 		// Too much to walk, can't do.
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	payloadBuf := comm.PayloadBuf(uint32(maxPayloadSize))
 	payloadPos := respMetaSize
@@ -359,7 +359,7 @@ func WalkHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, e
 			}
 			child, childStat, err := curDir.impl.Walk(name)
 			curDir.node.opMu.RUnlock()
-			if err == unix.ENOENT {
+			if err == hostunix.ENOENT {
 				status = WalkComponentDoesNotExist
 				break
 			}
@@ -397,7 +397,7 @@ func WalkHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, e
 func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req WalkReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	startDir, err := c.lookupControlFD(req.DirFD)
@@ -410,7 +410,7 @@ func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 	// only path component to walk is "" (self).
 	if !startDir.IsDir() {
 		if len(req.Path) > 1 || (len(req.Path) == 1 && len(req.Path[0]) > 0) {
-			return 0, unix.ENOTDIR
+			return 0, hostunix.ENOTDIR
 		}
 	}
 	for i, name := range req.Path {
@@ -430,7 +430,7 @@ func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 	maxPayloadSize := numStats.SizeBytes() + (len(req.Path) * SizeOfStatx)
 	if maxPayloadSize > int(c.maxMessageSize) {
 		// Too much to walk, can't do.
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	payloadBuf := comm.PayloadBuf(uint32(maxPayloadSize))
 	payloadPos := numStats.SizeBytes()
@@ -485,7 +485,7 @@ func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 			child, childStat, err := parent.impl.Walk(name)
 			parent.node.opMu.RUnlock()
 			if err != nil {
-				if err == unix.ENOENT {
+				if err == hostunix.ENOENT {
 					break
 				}
 				return err
@@ -502,7 +502,7 @@ func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 
 			// Symlinks terminate walk. This client gets the symlink stat result, but
 			// will have to invoke Walk again with the resolved path.
-			if childStat.Mode&unix.S_IFMT == unix.S_IFLNK {
+			if childStat.Mode&hostunix.S_IFMT == hostunix.S_IFLNK {
 				break
 			}
 		}
@@ -523,7 +523,7 @@ func WalkStatHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 func OpenAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req OpenAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	// Only keep allowed open flags.
@@ -532,10 +532,10 @@ func OpenAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 		req.Flags = allowedFlags
 	}
 
-	accessMode := req.Flags & unix.O_ACCMODE
-	trunc := req.Flags&unix.O_TRUNC != 0
-	if c.opts.Readonly && (accessMode != unix.O_RDONLY || trunc) {
-		return 0, unix.EROFS
+	accessMode := req.Flags & hostunix.O_ACCMODE
+	trunc := req.Flags&hostunix.O_TRUNC != 0
+	if c.opts.Readonly && (accessMode != hostunix.O_RDONLY || trunc) {
+		return 0, hostunix.EROFS
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -545,8 +545,8 @@ func OpenAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	defer fd.DecRef(nil)
 	if fd.IsDir() {
 		// Directory is not truncatable and must be opened with O_RDONLY.
-		if accessMode != unix.O_RDONLY || trunc {
-			return 0, unix.EISDIR
+		if accessMode != hostunix.O_RDONLY || trunc {
+			return 0, hostunix.EISDIR
 		}
 	}
 
@@ -556,10 +556,10 @@ func OpenAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	)
 	if err := fd.safelyRead(func() error {
 		if fd.node.isDeleted() && !c.opts.OpenOnDeleted {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		if fd.IsSymlink() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		openFD, hostOpenFD, err = fd.impl.Open(req.Flags)
 		return err
@@ -582,11 +582,11 @@ func OpenAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 // +checklocksexclude:c.server.renameMu
 func OpenCreateAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req OpenCreateAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	// Only keep allowed open flags.
@@ -606,7 +606,7 @@ func OpenCreateAtHandler(c *Connection, comm Communicator, payloadLen uint32) (u
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	var (
@@ -617,7 +617,7 @@ func OpenCreateAtHandler(c *Connection, comm Communicator, payloadLen uint32) (u
 	)
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		childFD, childStat, openFD, hostOpenFD, err = fd.impl.OpenCreate(req.Mode, req.UID, req.GID, name, uint32(req.Flags))
 		return err
@@ -647,7 +647,7 @@ func OpenCreateAtHandler(c *Connection, comm Communicator, payloadLen uint32) (u
 func CloseHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req CloseReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	for _, fd := range req.FDs {
 		c.removeFD(fd)
@@ -664,7 +664,7 @@ func CloseHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 func FSyncHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req FsyncReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	// Return the first error we encounter, but sync everything we can
@@ -699,14 +699,14 @@ func (c *Connection) fsyncFD(id FDID) error {
 // +checklocksexclude:c.server.renameMu
 func PWriteHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req PWriteReq
 	// Note that it is an optimized Unmarshal operation which avoids any buffer
 	// allocation and copying. req.Buf just points to payload. This is safe to do
 	// as the handler owns payload and req's lifetime is limited to the handler.
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupOpenFD(req.FD)
@@ -715,7 +715,7 @@ func PWriteHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	}
 	defer fd.DecRef(nil)
 	if !fd.writable {
-		return 0, unix.EBADF
+		return 0, hostunix.EBADF
 	}
 	var count uint64
 	if err := fd.controlFD.safelyWrite(func() error {
@@ -737,7 +737,7 @@ func PWriteHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 func PReadHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req PReadReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupOpenFD(req.FD)
@@ -746,7 +746,7 @@ func PReadHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 	}
 	defer fd.DecRef(nil)
 	if !fd.readable {
-		return 0, unix.EBADF
+		return 0, hostunix.EBADF
 	}
 
 	// To save an allocation and a copy, we directly read into the payload
@@ -755,7 +755,7 @@ func PReadHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 	respMetaSize := uint32(resp.NumBytes.SizeBytes())
 	// Compute in uint64 so that a large req.Count can not wrap around.
 	if uint64(respMetaSize)+uint64(req.Count) > uint64(c.maxMessageSize) {
-		return 0, unix.ENOBUFS
+		return 0, hostunix.ENOBUFS
 	}
 	respPayloadLen := respMetaSize + req.Count
 	payloadBuf := comm.PayloadBuf(respPayloadLen)
@@ -780,11 +780,11 @@ func PReadHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 // +checklocksexclude:c.server.renameMu
 func MkdirAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req MkdirAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -798,7 +798,7 @@ func MkdirAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 	var (
 		childDir     *ControlFD
@@ -806,7 +806,7 @@ func MkdirAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	)
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		childDir, childDirStat, err = fd.impl.Mkdir(req.Mode, req.UID, req.GID, name)
 		return err
@@ -831,11 +831,11 @@ func MkdirAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 // +checklocksexclude:c.server.renameMu
 func MknodAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req MknodAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -849,7 +849,7 @@ func MknodAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 	var (
 		child     *ControlFD
@@ -857,7 +857,7 @@ func MknodAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	)
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		child, childStat, err = fd.impl.Mknod(req.Mode, req.UID, req.GID, name, uint32(req.Minor), uint32(req.Major))
 		return err
@@ -881,11 +881,11 @@ func MknodAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 // +checklocksexclude:c.server.renameMu
 func SymlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req SymlinkAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -899,7 +899,7 @@ func SymlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 	var (
 		symlink     *ControlFD
@@ -907,7 +907,7 @@ func SymlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 	)
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		symlink, symlinkStat, err = fd.impl.Symlink(name, string(req.Target), req.UID, req.GID)
 		return err
@@ -931,11 +931,11 @@ func SymlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 // +checklocksexclude:c.server.renameMu
 func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req LinkAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -949,7 +949,7 @@ func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	targetFD, err := c.lookupControlFD(req.Target)
@@ -959,7 +959,7 @@ func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	defer targetFD.DecRef(nil)
 	if targetFD.IsDir() {
 		// Can not create hard link to directory.
-		return 0, unix.EPERM
+		return 0, hostunix.EPERM
 	}
 	var (
 		link     *ControlFD
@@ -967,7 +967,7 @@ func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	)
 	if err := fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		// This is a lock ordering issue. Need to provide safe read guarantee for
 		// targetFD. We know targetFD is not a directory while fd is a directory.
@@ -976,7 +976,7 @@ func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 		targetFD.node.opMu.RLock()
 		defer targetFD.node.opMu.RUnlock()
 		if targetFD.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		link, linkStat, err = targetFD.impl.Link(fd.impl, name)
 		return err
@@ -1001,7 +1001,7 @@ func LinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 func FStatFSHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req FStatFSReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1027,11 +1027,11 @@ func FStatFSHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 // +checklocksexclude:c.server.renameMu
 func FAllocateHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req FAllocateReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupOpenFD(req.FD)
@@ -1040,12 +1040,12 @@ func FAllocateHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 	}
 	defer fd.DecRef(nil)
 	if !fd.writable {
-		return 0, unix.EBADF
+		return 0, hostunix.EBADF
 	}
 
 	return 0, fd.controlFD.safelyWrite(func() error {
 		if fd.controlFD.node.isDeleted() && !c.opts.AllocateOnDeleted {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		return fd.impl.Allocate(req.Mode, req.Offset, req.Length)
 	})
@@ -1058,7 +1058,7 @@ func FAllocateHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 func ReadLinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req ReadLinkAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1067,7 +1067,7 @@ func ReadLinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uin
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsSymlink() {
-		return 0, unix.EINVAL
+		return 0, hostunix.EINVAL
 	}
 
 	// We will manually marshal ReadLinkAtResp, which just contains a
@@ -1080,7 +1080,7 @@ func ReadLinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uin
 	respMetaSize := uint32(linkLen.SizeBytes())
 	if fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		n, err = fd.impl.Readlink(func(dataLen uint32) []byte {
 			return comm.PayloadBuf(dataLen + respMetaSize)[respMetaSize:]
@@ -1101,7 +1101,7 @@ func ReadLinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uin
 func FlushHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req FlushReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupOpenFD(req.FD)
@@ -1122,7 +1122,7 @@ func FlushHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 func ConnectHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req ConnectReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1131,12 +1131,12 @@ func ConnectHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsSocket() {
-		return 0, unix.ENOTSOCK
+		return 0, hostunix.ENOTSOCK
 	}
 	var sock int
 	if err := fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		sock, err = fd.impl.Connect(req.SockType)
 		return err
@@ -1155,7 +1155,7 @@ func ConnectHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 func ConnectWithCredsHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req ConnectWithCredsReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1164,12 +1164,12 @@ func ConnectWithCredsHandler(c *Connection, comm Communicator, payloadLen uint32
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsSocket() {
-		return 0, unix.ENOTSOCK
+		return 0, hostunix.ENOTSOCK
 	}
 	var sock int
 	if err := fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		sock, err = fd.impl.ConnectWithCreds(req.SockType, req.UID, req.GID)
 		return err
@@ -1185,7 +1185,7 @@ func ConnectWithCredsHandler(c *Connection, comm Communicator, payloadLen uint32
 func ConnectWithGroupsHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req ConnectWithGroupsReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1194,12 +1194,12 @@ func ConnectWithGroupsHandler(c *Connection, comm Communicator, payloadLen uint3
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsSocket() {
-		return 0, unix.ENOTSOCK
+		return 0, hostunix.ENOTSOCK
 	}
 	var sock int
 	if err := fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		sock, err = fd.impl.ConnectWithGroups(req.SockType, req.UID, req.GID, req.Groups)
 		return err
@@ -1217,11 +1217,11 @@ func ConnectWithGroupsHandler(c *Connection, comm Communicator, payloadLen uint3
 // +checklocksexclude:c.server.renameMu
 func BindAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req BindAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -1236,7 +1236,7 @@ func BindAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	defer dir.DecRef(nil)
 
 	if !dir.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	var (
@@ -1247,7 +1247,7 @@ func BindAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	)
 	if err := dir.safelyWrite(func() error {
 		if dir.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		childFD, childStat, boundSocketFD, hostSocketFD, err = dir.impl.BindAt(name, uint32(req.SockType), req.Mode, req.UID, req.GID)
 		return err
@@ -1275,7 +1275,7 @@ func BindAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 func ListenHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req ListenReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	sock, err := c.lookupBoundSocketFD(req.FD)
 	if err != nil {
@@ -1283,7 +1283,7 @@ func ListenHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	}
 	if err := sock.controlFD.safelyRead(func() error {
 		if sock.controlFD.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		return sock.impl.Listen(req.Backlog)
 	}); err != nil {
@@ -1299,7 +1299,7 @@ func ListenHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 func AcceptHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req AcceptReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	sock, err := c.lookupBoundSocketFD(req.FD)
 	if err != nil {
@@ -1311,7 +1311,7 @@ func AcceptHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 	)
 	if err := sock.controlFD.safelyRead(func() error {
 		if sock.controlFD.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		var err error
 		newSock, peerAddr, err = sock.impl.Accept()
@@ -1334,11 +1334,11 @@ func AcceptHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32,
 // +checklocksexclude:c.server.renameMu
 func UnlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req UnlinkAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	name := string(req.Name)
@@ -1352,11 +1352,11 @@ func UnlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 	}
 	defer fd.DecRef(nil)
 	if !fd.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 	return 0, fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 
 		fd.node.childrenMu.Lock()
@@ -1399,11 +1399,11 @@ func UnlinkAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint3
 // +checklocksexclude:c.server.renameMu
 func RenameAt2Handler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req RenameAt2Req
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	return renameAtCommon(c, comm, payloadLen, req.OldDir, req.NewDir, string(req.OldName), string(req.NewName), uint32(req.Flags))
 }
@@ -1414,11 +1414,11 @@ func RenameAt2Handler(c *Connection, comm Communicator, payloadLen uint32) (uint
 // +checklocksexclude:c.server.renameMu
 func RenameAtHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req RenameAtReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	return renameAtCommon(c, comm, payloadLen, req.OldDir, req.NewDir, string(req.OldName), string(req.NewName), 0)
 }
@@ -1447,13 +1447,13 @@ func renameAtCommon(c *Connection, comm Communicator, payloadLen uint32, oldDirF
 	defer newDir.DecRef(nil)
 
 	if !oldDir.IsDir() || !newDir.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	// Hold RenameMu for writing during rename, this is important.
 	return 0, oldDir.safelyGlobal(func() error {
 		if oldDir.node.isDeleted() || newDir.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 
 		if oldDir.node == newDir.node && oldName == newName {
@@ -1540,7 +1540,7 @@ func notifyRenameRecursive(n *Node) {
 func Getdents64Handler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req Getdents64Req
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupOpenFD(req.DirFD)
@@ -1549,7 +1549,7 @@ func Getdents64Handler(c *Connection, comm Communicator, payloadLen uint32) (uin
 	}
 	defer fd.DecRef(nil)
 	if !fd.controlFD.IsDir() {
-		return 0, unix.ENOTDIR
+		return 0, hostunix.ENOTDIR
 	}
 
 	seek0 := false
@@ -1566,11 +1566,11 @@ func Getdents64Handler(c *Connection, comm Communicator, payloadLen uint32) (uin
 	// payloadBufPos represents the position at which to write the next dirent.
 	payloadBufPos := uint32(numDirents.SizeBytes())
 	// Request enough payloadBuf for 10 dirents, we will extend when needed.
-	// unix.Dirent is 280 bytes for amd64.
+	// hostunix.Dirent is 280 bytes for amd64.
 	payloadBuf := comm.PayloadBuf(payloadBufPos + 10*unixDirentMaxSize)
 	if err := fd.controlFD.safelyRead(func() error {
 		if fd.controlFD.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		return fd.impl.Getdent64(uint32(req.Count), seek0, func(dirent Dirent64) {
 			// Paste the dirent into the payload buffer without having the dirent
@@ -1599,7 +1599,7 @@ func Getdents64Handler(c *Connection, comm Communicator, payloadLen uint32) (uin
 func FGetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req FGetXattrReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1617,7 +1617,7 @@ func FGetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 	var n uint16
 	if err := fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		n, err = fd.impl.GetXattr(string(req.Name), bufSize, func(dataLen uint32) []byte {
 			return comm.PayloadBuf(dataLen + respMetaSize)[respMetaSize:]
@@ -1638,11 +1638,11 @@ func FGetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 // +checklocksexclude:c.server.renameMu
 func FSetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req FSetXattrReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1652,7 +1652,7 @@ func FSetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 	defer fd.DecRef(nil)
 	return 0, fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		return fd.impl.SetXattr(string(req.Name), string(req.Value), uint32(req.Flags))
 	})
@@ -1665,7 +1665,7 @@ func FSetXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint
 func FListXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	var req FListXattrReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1677,7 +1677,7 @@ func FListXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uin
 	var resp FListXattrResp
 	if fd.safelyRead(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		// Linux's fs/xattr.c:listxattr() caps the list at XATTR_LIST_MAX.
 		resp.Xattrs, err = fd.impl.ListXattr(min(req.Size, linux.XATTR_LIST_MAX))
@@ -1696,11 +1696,11 @@ func FListXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uin
 // +checklocksexclude:c.server.renameMu
 func FRemoveXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
 	if c.opts.Readonly {
-		return 0, unix.EROFS
+		return 0, hostunix.EROFS
 	}
 	var req FRemoveXattrReq
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	fd, err := c.lookupControlFD(req.FD)
@@ -1711,7 +1711,7 @@ func FRemoveXattrHandler(c *Connection, comm Communicator, payloadLen uint32) (u
 
 	return 0, fd.safelyWrite(func() error {
 		if fd.node.isDeleted() {
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 		return fd.impl.RemoveXattr(string(req.Name))
 	})
@@ -1722,34 +1722,34 @@ func checkSafeName(name string) error {
 	if name != "" && !strings.Contains(name, "/") && name != "." && name != ".." {
 		return nil
 	}
-	return unix.EINVAL
+	return hostunix.EINVAL
 }
 
-// ExtractErrno extracts a unix.Errno from an error, best effort.
-func ExtractErrno(err error) unix.Errno {
+// ExtractErrno extracts a hostunix.Errno from an error, best effort.
+func ExtractErrno(err error) hostunix.Errno {
 	errno, _ := TryExtractErrno(err)
 	return errno
 }
 
-// TryExtractErrno extracts a unix.Errno from an error, and reports whether it
+// TryExtractErrno extracts a hostunix.Errno from an error, and reports whether it
 // was successful. If unsuccessful, the returned errno is EIO.
-func TryExtractErrno(err error) (unix.Errno, bool) {
+func TryExtractErrno(err error) (hostunix.Errno, bool) {
 	switch err {
 	case os.ErrNotExist:
-		return unix.ENOENT, true
+		return hostunix.ENOENT, true
 	case os.ErrExist:
-		return unix.EEXIST, true
+		return hostunix.EEXIST, true
 	case os.ErrPermission:
-		return unix.EACCES, true
+		return hostunix.EACCES, true
 	case os.ErrInvalid:
-		return unix.EINVAL, true
+		return hostunix.EINVAL, true
 	}
 
 	// Attempt to unwrap.
 	switch e := err.(type) {
 	case *errors.Error:
 		return linuxerr.ToUnix(e), true
-	case unix.Errno:
+	case hostunix.Errno:
 		return e, true
 	case *os.PathError:
 		return TryExtractErrno(e.Err)
@@ -1761,5 +1761,5 @@ func TryExtractErrno(err error) (unix.Errno, bool) {
 
 	// Default case.
 	log.Warningf("unknown error: %v", err)
-	return unix.EIO, false
+	return hostunix.EIO, false
 }

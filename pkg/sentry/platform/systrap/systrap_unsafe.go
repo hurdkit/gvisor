@@ -17,21 +17,21 @@ package systrap
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
 
 // getRegs gets the general purpose register set.
 func (t *thread) getRegs(regs *arch.Registers) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(regs)),
 		Len:  uint64(unsafe.Sizeof(*regs)),
 	}
 	errno := hostsyscall.RawSyscallErrno6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETREGSET,
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETREGSET,
 		uintptr(t.tid),
 		linux.NT_PRSTATUS,
 		uintptr(unsafe.Pointer(&iovec)),
@@ -44,13 +44,13 @@ func (t *thread) getRegs(regs *arch.Registers) error {
 
 // setRegs sets the general purpose register set.
 func (t *thread) setRegs(regs *arch.Registers) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(regs)),
 		Len:  uint64(unsafe.Sizeof(*regs)),
 	}
 	errno := hostsyscall.RawSyscallErrno6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_SETREGSET,
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_SETREGSET,
 		uintptr(t.tid),
 		linux.NT_PRSTATUS,
 		uintptr(unsafe.Pointer(&iovec)),
@@ -64,8 +64,8 @@ func (t *thread) setRegs(regs *arch.Registers) error {
 // getSignalInfo retrieves information about the signal that caused the stop.
 func (t *thread) getSignalInfo(si *linux.SignalInfo) error {
 	errno := hostsyscall.RawSyscallErrno6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETSIGINFO,
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETSIGINFO,
 		uintptr(t.tid),
 		0,
 		uintptr(unsafe.Pointer(si)),
@@ -90,14 +90,14 @@ func (t *thread) clone() (*thread, error) {
 	// so it will be stopped immediately if it will share signal
 	// queue with its stub process.
 	flags := uintptr(
-		unix.CLONE_FILES |
-			unix.CLONE_FS |
-			unix.CLONE_PTRACE |
-			unix.CLONE_VM |
+		hostunix.CLONE_FILES |
+			hostunix.CLONE_FS |
+			hostunix.CLONE_PTRACE |
+			hostunix.CLONE_VM |
 			linux.SIGKILL)
 	rval, err := t.syscallIgnoreInterrupt(
 		&t.initRegs,
-		unix.SYS_CLONE,
+		hostunix.SYS_CLONE,
 		arch.SyscallArgument{Value: flags})
 	if err != nil {
 		return nil, err
@@ -113,8 +113,8 @@ func (t *thread) clone() (*thread, error) {
 func (t *thread) getEventMessage() (uintptr, error) {
 	var msg uintptr
 	errno := hostsyscall.RawSyscallErrno6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETEVENTMSG,
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETEVENTMSG,
 		uintptr(t.tid),
 		0,
 		uintptr(unsafe.Pointer(&msg)),

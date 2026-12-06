@@ -8,6 +8,9 @@ package(
 go_library(
     name = "hostmm",
     srcs = [
+        "membarrier_hurd.go",
+        "hostmm_hurd.go",
+        "cgroup_hurd.go",
         "cgroup.go",
         "hostmm.go",
         "membarrier.go",
@@ -15,6 +18,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/hostmm",
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/eventfd",
         "//pkg/hostarch",

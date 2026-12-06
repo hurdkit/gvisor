@@ -49,13 +49,13 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/ib"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsutil"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -103,7 +103,7 @@ func (dev *uverbsDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Den
 		driver: dev.driver,
 	}
 	if err := fdnotifier.AddFD(fd.hostFD, &fd.queue); err != nil {
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	fd.memmapFile.SetFD(int(fd.hostFD))
@@ -111,7 +111,7 @@ func (dev *uverbsDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Den
 		UseDentryMetadata: true,
 	}); err != nil {
 		fdnotifier.RemoveFD(fd.hostFD)
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	return &fd.vfsfd, nil
@@ -130,7 +130,7 @@ type MirroredPages struct {
 // pages.
 func (mp *MirroredPages) Release(ctx context.Context) {
 	if mp.m != 0 {
-		if _, _, errno := unix.RawSyscall(unix.SYS_MUNMAP, mp.m, mp.len, 0); errno != 0 {
+		if _, _, errno := hostunix.RawSyscall(hostunix.SYS_MUNMAP, mp.m, mp.len, 0); errno != 0 {
 			log.Warningf("rdmaproxy: munmap %#x-%#x: %v", mp.m, mp.m+mp.len, errno)
 		}
 	}
@@ -260,7 +260,7 @@ func (fd *uverbsFD) Release(ctx context.Context) {
 	fdnotifier.RemoveFD(fd.hostFD)
 	// Closing the host FD destroys the context's objects, after which the
 	// device no longer accesses the mirrored pages.
-	unix.Close(int(fd.hostFD))
+	hostunix.Close(int(fd.hostFD))
 	fd.pinned.releaseAll(ctx)
 }
 
@@ -356,7 +356,7 @@ type eventFD struct {
 // Release implements vfs.FileDescriptionImpl.Release.
 func (fd *eventFD) Release(ctx context.Context) {
 	fdnotifier.RemoveFD(fd.hostFD)
-	unix.Close(int(fd.hostFD))
+	hostunix.Close(int(fd.hostFD))
 }
 
 // EventRegister implements waiter.Waitable.EventRegister.
@@ -396,8 +396,8 @@ func newEventFD(t *kernel.Task, hostFD int, name string) (int32, error) {
 	vd := vfsObj.NewAnonVirtualDentry(name)
 	defer vd.DecRef(t)
 
-	if err := unix.SetNonblock(hostFD, true); err != nil {
-		unix.Close(hostFD)
+	if err := hostunix.SetNonblock(hostFD, true); err != nil {
+		hostunix.Close(hostFD)
 		return -1, fmt.Errorf("SetNonblock: %w", err)
 	}
 
@@ -405,7 +405,7 @@ func newEventFD(t *kernel.Task, hostFD int, name string) (int32, error) {
 		hostFD: int32(hostFD),
 	}
 	if err := fdnotifier.AddFD(afd.hostFD, &afd.queue); err != nil {
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return -1, err
 	}
 	if err := afd.vfsfd.Init(afd, linux.O_RDONLY, t.Credentials(), vd.Mount(), vd.Dentry(), &vfs.FileDescriptionOptions{
@@ -414,7 +414,7 @@ func newEventFD(t *kernel.Task, hostFD int, name string) (int32, error) {
 		DenyPWrite:        true,
 	}); err != nil {
 		fdnotifier.RemoveFD(afd.hostFD)
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return -1, err
 	}
 	// From here hostFD ownership is transferred to afd.

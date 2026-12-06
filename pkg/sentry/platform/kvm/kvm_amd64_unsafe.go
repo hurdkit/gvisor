@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 var (
@@ -33,7 +33,7 @@ var (
 
 func updateSystemValues(fd int) error {
 	// Extract the mmap size.
-	sz, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(fd), KVM_GET_VCPU_MMAP_SIZE, 0)
+	sz, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(fd), KVM_GET_VCPU_MMAP_SIZE, 0)
 	if errno != 0 {
 		return fmt.Errorf("getting VCPU mmap size: %v", errno)
 	}
@@ -43,18 +43,18 @@ func updateSystemValues(fd int) error {
 
 	// Must do the dance to figure out the number of entries.
 	errno = hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(fd),
 		KVM_GET_SUPPORTED_CPUID,
 		uintptr(unsafe.Pointer(&cpuidSupported)))
-	if errno != 0 && errno != unix.ENOMEM {
+	if errno != 0 && errno != hostunix.ENOMEM {
 		// Some other error occurred.
 		return fmt.Errorf("getting supported CPUID: %v", errno)
 	}
 
 	// The number should now be correct.
 	errno = hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(fd),
 		KVM_GET_SUPPORTED_CPUID,
 		uintptr(unsafe.Pointer(&cpuidSupported)))

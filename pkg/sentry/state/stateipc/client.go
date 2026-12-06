@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/eventfd"
 	"gvisor.dev/gvisor/pkg/flipcall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
@@ -69,20 +69,20 @@ func NewAsyncFileClient(uc *urpc.Client) (*AsyncFileClient, error) {
 // down Flipcall endpoints if c.uc.Socket is disconnected.
 func (c *AsyncFileClient) watchdogMain() {
 	defer c.watchdog.Done()
-	events := []unix.PollFd{
+	events := []hostunix.PollFd{
 		{
 			Fd:     int32(c.watchdogStop.FD()),
-			Events: unix.POLLIN,
+			Events: hostunix.POLLIN,
 		},
 		{
 			Fd:     int32(c.uc.Socket.FD()),
-			Events: unix.POLLHUP | unix.POLLRDHUP,
+			Events: hostunix.POLLHUP | hostunix.POLLRDHUP,
 		},
 	}
 	for {
-		_, err := unix.Ppoll(events, nil, nil)
+		_, err := hostunix.Ppoll(events, nil, nil)
 		if err != nil {
-			if err == unix.EINTR {
+			if err == hostunix.EINTR {
 				continue
 			}
 			panic(fmt.Sprintf("stateipc.AsyncFileClient: watchdog got ppoll error: %v", err))
@@ -282,7 +282,7 @@ func (rw *asyncReadWriter) RegisterSourceFD(fd int32, size uint64, settings []st
 }
 
 func (rw *asyncReadWriter) registerClientFD(fd int32, size uint64, settings []stateio.ClientFileRangeSetting) (clientFileHandle, error) {
-	dupFD, err := unix.Dup(int(fd))
+	dupFD, err := hostunix.Dup(int(fd))
 	if err != nil {
 		return 0, fmt.Errorf("failed to dup registered FD: %w", err)
 	}
@@ -320,7 +320,7 @@ func (rw *asyncReadWriter) AddRead(id int, off int64, dstFile stateio.Destinatio
 }
 
 // AddReadv implements stateio.AsyncReader.AddReadv.
-func (rw *asyncReadWriter) AddReadv(id int, off int64, total uint64, dstFile stateio.DestinationFile, dstFRs []memmap.FileRange, dstMaps []unix.Iovec) {
+func (rw *asyncReadWriter) AddReadv(id int, off int64, total uint64, dstFile stateio.DestinationFile, dstFRs []memmap.FileRange, dstMaps []hostunix.Iovec) {
 	if rw.ensureConnected() != nil {
 		return
 	}
@@ -352,7 +352,7 @@ func (rw *asyncReadWriter) AddWrite(id int, srcFile stateio.SourceFile, srcFR me
 }
 
 // AddWritev implements stateio.AsyncWriter.AddWritev.
-func (rw *asyncReadWriter) AddWritev(id int, total uint64, srcFile stateio.SourceFile, srcFRs []memmap.FileRange, srcMaps []unix.Iovec) {
+func (rw *asyncReadWriter) AddWritev(id int, total uint64, srcFile stateio.SourceFile, srcFRs []memmap.FileRange, srcMaps []hostunix.Iovec) {
 	if rw.ensureConnected() != nil {
 		return
 	}

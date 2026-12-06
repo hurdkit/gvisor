@@ -20,6 +20,7 @@ go_template_instance(
 go_library(
     name = "time",
     srcs = [
+        "vdso_hurd.go",
         "arith_arm64.go",
         "calibrated_clock.go",
         "clock_id.go",
@@ -41,6 +42,7 @@ go_library(
     ],
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/errors/linuxerr",
         "//pkg/gohacks",

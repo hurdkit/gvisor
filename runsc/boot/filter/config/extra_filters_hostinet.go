@@ -17,8 +17,8 @@ package config
 import (
 	"slices"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/socket/hostinet"
 )
@@ -26,101 +26,101 @@ import (
 // hostInetFilters contains syscalls that are needed by sentry/socket/hostinet.
 func hostInetFilters(allowRawSockets bool) seccomp.SyscallRules {
 	rules := seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_ACCEPT4: seccomp.PerArg{
+		hostunix.SYS_ACCEPT4: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
+			seccomp.EqualTo(hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
 		},
-		unix.SYS_BIND:        seccomp.MatchAll{},
-		unix.SYS_CONNECT:     seccomp.MatchAll{},
-		unix.SYS_GETPEERNAME: seccomp.MatchAll{},
-		unix.SYS_GETSOCKNAME: seccomp.MatchAll{},
-		unix.SYS_IOCTL: seccomp.Or{
+		hostunix.SYS_BIND:        seccomp.MatchAll{},
+		hostunix.SYS_CONNECT:     seccomp.MatchAll{},
+		hostunix.SYS_GETPEERNAME: seccomp.MatchAll{},
+		hostunix.SYS_GETSOCKNAME: seccomp.MatchAll{},
+		hostunix.SYS_IOCTL: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFCONF),
+				seccomp.EqualTo(hostunix.SIOCGIFCONF),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCETHTOOL),
+				seccomp.EqualTo(hostunix.SIOCETHTOOL),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFFLAGS),
+				seccomp.EqualTo(hostunix.SIOCGIFFLAGS),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFHWADDR),
+				seccomp.EqualTo(hostunix.SIOCGIFHWADDR),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFINDEX),
+				seccomp.EqualTo(hostunix.SIOCGIFINDEX),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFMTU),
+				seccomp.EqualTo(hostunix.SIOCGIFMTU),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFNAME),
+				seccomp.EqualTo(hostunix.SIOCGIFNAME),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFNETMASK),
+				seccomp.EqualTo(hostunix.SIOCGIFNETMASK),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.SIOCGIFTXQLEN),
+				seccomp.EqualTo(hostunix.SIOCGIFTXQLEN),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.TIOCOUTQ),
+				seccomp.EqualTo(hostunix.TIOCOUTQ),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
-				seccomp.EqualTo(unix.TIOCINQ),
+				seccomp.EqualTo(hostunix.TIOCINQ),
 			},
 		},
-		unix.SYS_LISTEN:   seccomp.MatchAll{},
-		unix.SYS_READV:    seccomp.MatchAll{},
-		unix.SYS_RECVFROM: seccomp.MatchAll{},
-		unix.SYS_RECVMSG:  seccomp.MatchAll{},
-		unix.SYS_SENDMSG:  seccomp.MatchAll{},
-		unix.SYS_SENDTO:   seccomp.MatchAll{},
-		unix.SYS_SHUTDOWN: seccomp.Or{
+		hostunix.SYS_LISTEN:   seccomp.MatchAll{},
+		hostunix.SYS_READV:    seccomp.MatchAll{},
+		hostunix.SYS_RECVFROM: seccomp.MatchAll{},
+		hostunix.SYS_RECVMSG:  seccomp.MatchAll{},
+		hostunix.SYS_SENDMSG:  seccomp.MatchAll{},
+		hostunix.SYS_SENDTO:   seccomp.MatchAll{},
+		hostunix.SYS_SHUTDOWN: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.AnyValue{},
-				seccomp.EqualTo(unix.SHUT_RD),
-			},
-			seccomp.PerArg{
-				seccomp.AnyValue{},
-				seccomp.EqualTo(unix.SHUT_WR),
+				seccomp.EqualTo(hostunix.SHUT_RD),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{},
-				seccomp.EqualTo(unix.SHUT_RDWR),
+				seccomp.EqualTo(hostunix.SHUT_WR),
+			},
+			seccomp.PerArg{
+				seccomp.AnyValue{},
+				seccomp.EqualTo(hostunix.SHUT_RDWR),
 			},
 		},
-		unix.SYS_WRITEV: seccomp.MatchAll{},
+		hostunix.SYS_WRITEV: seccomp.MatchAll{},
 	})
 
 	// Need NETLINK_ROUTE and stream sockets to query host interfaces and
 	// routes.
 	socketRules := seccomp.Or{
 		seccomp.PerArg{
-			seccomp.EqualTo(unix.AF_NETLINK),
-			seccomp.EqualTo(unix.SOCK_RAW | unix.SOCK_CLOEXEC),
-			seccomp.EqualTo(unix.NETLINK_ROUTE),
+			seccomp.EqualTo(hostunix.AF_NETLINK),
+			seccomp.EqualTo(hostunix.SOCK_RAW | hostunix.SOCK_CLOEXEC),
+			seccomp.EqualTo(hostunix.NETLINK_ROUTE),
 		},
 		seccomp.PerArg{
-			seccomp.EqualTo(unix.AF_INET),
-			seccomp.EqualTo(unix.SOCK_STREAM),
+			seccomp.EqualTo(hostunix.AF_INET),
+			seccomp.EqualTo(hostunix.SOCK_STREAM),
 			seccomp.EqualTo(0),
 		},
 		seccomp.PerArg{
-			seccomp.EqualTo(unix.AF_INET6),
-			seccomp.EqualTo(unix.SOCK_STREAM),
+			seccomp.EqualTo(hostunix.AF_INET6),
+			seccomp.EqualTo(hostunix.SOCK_STREAM),
 			seccomp.EqualTo(0),
 		},
 	}
@@ -145,13 +145,13 @@ func hostInetFilters(allowRawSockets bool) seccomp.SyscallRules {
 		}
 		socketRules = append(socketRules, rule)
 	}
-	rules.Set(unix.SYS_SOCKET, socketRules)
+	rules.Set(hostunix.SYS_SOCKET, socketRules)
 
 	// Generate rules for socket options based on hostinet's supported
 	// socket options.
 	for _, opt := range hostinet.SockOpts {
 		if opt.AllowGet {
-			rules.Add(unix.SYS_GETSOCKOPT, seccomp.PerArg{
+			rules.Add(hostunix.SYS_GETSOCKOPT, seccomp.PerArg{
 				seccomp.AnyValue{},
 				seccomp.EqualTo(opt.Level),
 				seccomp.EqualTo(opt.Name),
@@ -159,7 +159,7 @@ func hostInetFilters(allowRawSockets bool) seccomp.SyscallRules {
 		}
 		if opt.AllowSet {
 			if opt.Size > 0 {
-				rules.Add(unix.SYS_SETSOCKOPT, seccomp.PerArg{
+				rules.Add(hostunix.SYS_SETSOCKOPT, seccomp.PerArg{
 					seccomp.AnyValue{},
 					seccomp.EqualTo(opt.Level),
 					seccomp.EqualTo(opt.Name),
@@ -167,7 +167,7 @@ func hostInetFilters(allowRawSockets bool) seccomp.SyscallRules {
 					seccomp.EqualTo(opt.Size),
 				})
 			} else {
-				rules.Add(unix.SYS_SETSOCKOPT, seccomp.PerArg{
+				rules.Add(hostunix.SYS_SETSOCKOPT, seccomp.PerArg{
 					seccomp.AnyValue{},
 					seccomp.EqualTo(opt.Level),
 					seccomp.EqualTo(opt.Name),

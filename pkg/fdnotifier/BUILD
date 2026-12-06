@@ -8,11 +8,13 @@ package(
 go_library(
     name = "fdnotifier",
     srcs = [
+        "fdnotifier_hurd.go",
         "fdnotifier.go",
         "poll_unsafe.go",
     ],
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
         "//pkg/waiter",
         "@org_golang_x_sys//unix:go_default_library",

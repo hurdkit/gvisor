@@ -30,7 +30,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
@@ -401,12 +401,12 @@ func (c *bwrapConfig) makeHostDirs(uid, gid int) error {
 func (d HostDir) make(uid, gid int) error {
 	if info, err := os.Stat(d.Path); err == nil {
 		if !info.IsDir() {
-			return unix.ENOTDIR
+			return hostunix.ENOTDIR
 		}
 		return nil
 	}
 	if d.ReadOnly {
-		return unix.EROFS
+		return hostunix.EROFS
 	}
 	// Collect the missing parents, nearest first, then create them from the
 	// top down.
@@ -444,8 +444,8 @@ func (d HostDir) parentPerms() uint32 {
 // keeping a setgid bit inherited from the parent as mkdir(2) would. A path
 // that appeared in the meantime is left as it is.
 func mkdir(path string, perms uint32, uid, gid int) error {
-	if err := unix.Mkdir(path, perms); err != nil {
-		if errors.Is(err, unix.EEXIST) {
+	if err := hostunix.Mkdir(path, perms); err != nil {
+		if errors.Is(err, hostunix.EEXIST) {
 			return nil
 		}
 		return err
@@ -453,15 +453,15 @@ func mkdir(path string, perms uint32, uid, gid int) error {
 	if err := os.Chown(path, uid, gid); err != nil {
 		return err
 	}
-	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
+	var st hostunix.Stat_t
+	if err := hostunix.Stat(path, &st); err != nil {
 		return err
 	}
-	return unix.Chmod(path, perms|st.Mode&unix.S_ISGID)
+	return hostunix.Chmod(path, perms|st.Mode&hostunix.S_ISGID)
 }
 
 // do runs the command in a gVisor sandbox and records its exit status.
-func do(ctx context.Context, c *bwrapConfig, waitStatus *unix.WaitStatus) subcommands.ExitStatus {
+func do(ctx context.Context, c *bwrapConfig, waitStatus *hostunix.WaitStatus) subcommands.ExitStatus {
 	opts, err := c.prepareSandbox()
 	if err != nil {
 		return util.Errorf("%v", err)
@@ -500,7 +500,7 @@ func do(ctx context.Context, c *bwrapConfig, waitStatus *unix.WaitStatus) subcom
 	if err != nil {
 		return util.Errorf("bwrap: %v", err)
 	}
-	*waitStatus = unix.WaitStatus(res.ExitCode << 8)
+	*waitStatus = hostunix.WaitStatus(res.ExitCode << 8)
 	return subcommands.ExitSuccess
 }
 

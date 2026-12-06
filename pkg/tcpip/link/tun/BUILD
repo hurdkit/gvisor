@@ -35,6 +35,7 @@ declare_mutex(
 go_library(
     name = "tun",
     srcs = [
+        "tun_hurd.go",
         "device.go",
         "device_mutex.go",
         "endpoint_mutex.go",
@@ -44,6 +45,7 @@ go_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/buffer",

@@ -21,9 +21,9 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -726,7 +726,7 @@ func (s *State) HandleFault(ctx context.Context, ac *arch.Context64, mm memoryMa
 			patchAddr := hostarch.Addr(ac.IP() - faultInstOffset)
 			if s.isRestoredLocked(task, patchAddr) {
 				regs := &ac.StateData().Regs
-				if regs.Rax == uint64(unix.SYS_RESTART_SYSCALL) {
+				if regs.Rax == uint64(hostunix.SYS_RESTART_SYSCALL) {
 					regs.Orig_rax = regs.Rax
 					regs.Rip += arch.SyscallWidth
 					return ErrFaultSyscall
@@ -760,7 +760,7 @@ func (s *State) HandleFault(ctx context.Context, ac *arch.Context64, mm memoryMa
 	}
 
 	regs := &ac.StateData().Regs
-	if regs.Rax == uint64(unix.SYS_RESTART_SYSCALL) {
+	if regs.Rax == uint64(hostunix.SYS_RESTART_SYSCALL) {
 		// restart_syscall is usually set by the Sentry to restart a
 		// system call after interruption by a stop signal. The Sentry
 		// sets RAX and moves RIP back on the size of the syscall

@@ -15,9 +15,9 @@
 package rdmaproxy
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/ib"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -25,11 +25,11 @@ import (
 // sandbox filter.
 func Filters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_IOCTL: seccomp.PerArg{
+		hostunix.SYS_IOCTL: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.EqualTo(uintptr(ib.RDMAVerbsIoctl)),
 		},
-		unix.SYS_MREMAP: seccomp.PerArg{
+		hostunix.SYS_MREMAP: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.EqualTo(0), // old_size
 			seccomp.AnyValue{},
@@ -44,10 +44,10 @@ func Filters() seccomp.SyscallRules {
 		// /sys/class/infiniband/*/ports/*/gids/* would SIGSYS-kill the sentry.
 		// dirfd is -1 (paths are absolute) and O_CREAT is forbidden, matching
 		// tpuproxy.
-		unix.SYS_OPENAT: seccomp.PerArg{
+		hostunix.SYS_OPENAT: seccomp.PerArg{
 			seccomp.EqualTo(^uintptr(0)),
 			seccomp.AnyValue{},
-			seccomp.MaskedEqual(unix.O_CREAT|unix.O_NOFOLLOW, unix.O_NOFOLLOW),
+			seccomp.MaskedEqual(hostunix.O_CREAT|hostunix.O_NOFOLLOW, hostunix.O_NOFOLLOW),
 			seccomp.AnyValue{},
 		},
 	})

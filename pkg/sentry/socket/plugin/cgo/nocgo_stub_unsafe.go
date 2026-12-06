@@ -19,6 +19,8 @@ package cgo
 
 import (
 	"syscall"
+
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"unsafe"
 )
 
@@ -38,7 +40,7 @@ func EpollCtl(epfd int32, op int, handle, events uint32) {
 }
 
 // EpollWait is a non-cgo stub function.
-func EpollWait(epfd int32, events []syscall.EpollEvent, n int, us int) int {
+func EpollWait(epfd int32, events []hostunix.EpollEvent, n int, us int) int {
 	panic("unimplemented")
 }
 

@@ -17,7 +17,7 @@ package stateio
 import (
 	"io"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -109,7 +109,7 @@ func (r *IOReader) AddRead(id int, off int64, _ DestinationFile, _ memmap.FileRa
 }
 
 // AddReadv implements AsyncReader.AddReadv.
-func (r *IOReader) AddReadv(id int, off int64, total uint64, _ DestinationFile, _ []memmap.FileRange, dstMaps []unix.Iovec) {
+func (r *IOReader) AddReadv(id int, off int64, total uint64, _ DestinationFile, _ []memmap.FileRange, dstMaps []hostunix.Iovec) {
 	r.subs <- ioReaderSubmission{
 		id:  id,
 		off: off,

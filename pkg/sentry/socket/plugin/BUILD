@@ -14,6 +14,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/socket/plugin",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/seccomp",
         "//pkg/sentry/inet",

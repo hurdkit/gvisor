@@ -24,6 +24,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/state/stateio",
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/aio",
         "//pkg/atomicbitops",

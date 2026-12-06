@@ -19,9 +19,9 @@ import (
 	"math"
 	"slices"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/flipcall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -138,7 +138,7 @@ func (c *Client) StartChannels() error {
 			defer channelsWg.Done()
 			ch, err := c.createChannel()
 			if err != nil {
-				if err == unix.ENOMEM {
+				if err == hostunix.ENOMEM {
 					log.Debugf("channel creation failed because server hit max channels limit")
 				} else {
 					log.Warningf("PERF: channel creation failed: %v", err)
@@ -160,7 +160,7 @@ func (c *Client) StartChannels() error {
 	c.channelsMu.Unlock()
 	if maxChans > 0 && numChannels == 0 {
 		log.Warningf("all channel RPCs failed")
-		return unix.ENOMEM
+		return hostunix.ENOMEM
 	}
 	return nil
 }
@@ -168,17 +168,17 @@ func (c *Client) StartChannels() error {
 func (c *Client) watchdog() {
 	defer c.watchdogWg.Done()
 
-	events := []unix.PollFd{
+	events := []hostunix.PollFd{
 		{
 			Fd:     int32(c.sockComm.FD()),
-			Events: unix.POLLHUP | unix.POLLRDHUP,
+			Events: hostunix.POLLHUP | hostunix.POLLRDHUP,
 		},
 	}
 
 	// Wait for a shutdown event.
 	for {
-		n, err := unix.Ppoll(events, nil, nil)
-		if err == unix.EINTR || err == unix.EAGAIN {
+		n, err := hostunix.Ppoll(events, nil, nil)
+		if err == hostunix.EINTR || err == hostunix.EAGAIN {
 			continue
 		}
 		if err != nil {
@@ -370,16 +370,16 @@ func (c *Client) SyncFDs(ctx context.Context, fds []FDID) error {
 // +checklocksexclude:c.sockMu
 func (c *Client) SndRcvMessage(m MID, payloadLen uint32, reqMarshal marshalFunc, respUnmarshal unmarshalFunc, respFDs []int, reqString debugStringer, respString debugStringer) error {
 	if !c.IsSupported(m) {
-		return unix.EOPNOTSUPP
+		return hostunix.EOPNOTSUPP
 	}
 	if payloadLen > c.maxMessageSize {
 		log.Warningf("message %d has payload which is too large: %d bytes", m, payloadLen)
-		return unix.EIO
+		return hostunix.EIO
 	}
 	wantFDs := len(respFDs)
 	if wantFDs > math.MaxUint8 {
 		log.Warningf("want too many FDs: %d", wantFDs)
-		return unix.EINVAL
+		return hostunix.EINVAL
 	}
 
 	// Acquire a communicator.
@@ -417,25 +417,25 @@ func (c *Client) SndRcvMessage(m MID, payloadLen uint32, reqMarshal marshalFunc,
 	if respPayloadLen > c.maxMessageSize {
 		log.Warningf("server response for message %d is too large: %d bytes", respM, respPayloadLen)
 		closeFDs(respFDs)
-		return unix.EIO
+		return hostunix.EIO
 	}
 	if respM == Error {
 		closeFDs(respFDs)
 		var resp ErrorResp
 		resp.UnmarshalUnsafe(comm.PayloadBuf(respPayloadLen))
 		debugf("recv", comm, resp.String)
-		return unix.Errno(resp.errno)
+		return hostunix.Errno(resp.errno)
 	}
 	if respM != m {
 		closeFDs(respFDs)
 		log.Warningf("sent %d message but got %d in response", m, respM)
-		return unix.EINVAL
+		return hostunix.EINVAL
 	}
 
 	// Success. The payload must be unmarshalled *before* comm is released.
 	if _, ok := respUnmarshal(comm.PayloadBuf(respPayloadLen)); !ok {
 		log.Warningf("server response unmarshalling for %d message failed", respM)
-		return unix.EIO
+		return hostunix.EIO
 	}
 	debugf("recv", comm, respString)
 	return nil

@@ -20,6 +20,7 @@ go_library(
         "//visibility:public",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/sync",
         "//runsc/config",

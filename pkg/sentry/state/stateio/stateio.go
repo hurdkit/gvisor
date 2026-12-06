@@ -16,7 +16,7 @@
 package stateio
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
@@ -111,7 +111,7 @@ type AsyncReader interface {
 	// - total == the sum of FileRange.Length() over dstFRs.
 	// - No FileRange in dstFRs may have length 0.
 	// - No call to Wait has returned a non-nil error.
-	AddReadv(id int, off int64, total uint64, dstFile DestinationFile, dstFRs []memmap.FileRange, dstMaps []unix.Iovec)
+	AddReadv(id int, off int64, total uint64, dstFile DestinationFile, dstFRs []memmap.FileRange, dstMaps []hostunix.Iovec)
 
 	// Wait waits for at least minCompletions enqueued reads to complete,
 	// appends information for completed reads to cs, and returns the updated
@@ -221,7 +221,7 @@ type AsyncWriter interface {
 	// - No FileRange in srcFRs may have length 0.
 	// - No call to Wait has returned a non-nil error.
 	// - Finalize has never been called.
-	AddWritev(id int, total uint64, srcFile SourceFile, srcFRs []memmap.FileRange, srcMaps []unix.Iovec)
+	AddWritev(id int, total uint64, srcFile SourceFile, srcFRs []memmap.FileRange, srcMaps []hostunix.Iovec)
 
 	// Wait waits for at least minCompletions enqueued writes to complete,
 	// appends information for completed writes to cs, and returns the updated

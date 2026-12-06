@@ -36,8 +36,8 @@ import (
 	"github.com/mohae/deepcopy"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-spec/specs-go/features"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/runsc/config"
@@ -258,7 +258,7 @@ func CopySpec(spec *specs.Spec) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot encode spec: %w", err)
 	}
-	fd, err := unix.MemfdCreate("config.json", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
+	fd, err := hostunix.MemfdCreate("config.json", hostunix.MFD_CLOEXEC|hostunix.MFD_ALLOW_SEALING)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create memfd: %w", err)
 	}
@@ -267,7 +267,7 @@ func CopySpec(spec *specs.Spec) (*os.File, error) {
 		f.Close()
 		return nil, fmt.Errorf("cannot write spec copy: %w", err)
 	}
-	if _, err := unix.FcntlInt(f.Fd(), unix.F_ADD_SEALS, unix.F_SEAL_SEAL|unix.F_SEAL_SHRINK|unix.F_SEAL_GROW|unix.F_SEAL_WRITE); err != nil {
+	if _, err := hostunix.FcntlInt(f.Fd(), hostunix.F_ADD_SEALS, hostunix.F_SEAL_SEAL|hostunix.F_SEAL_SHRINK|hostunix.F_SEAL_GROW|hostunix.F_SEAL_WRITE); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("cannot seal spec copy: %w", err)
 	}
@@ -656,18 +656,18 @@ func IsErofsMount(m specs.Mount) bool {
 // file's type through an O_PATH FD first, so a FIFO can't block the open and a
 // device node's driver never runs.
 func OpenRegularFile(path string) (*os.File, error) {
-	p, err := os.OpenFile(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	p, err := os.OpenFile(path, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer p.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(int(p.Fd()), &st); err != nil {
+	var st hostunix.Stat_t
+	if err := hostunix.Fstat(int(p.Fd()), &st); err != nil {
 		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
 	// Check the type bits themselves, because Linux reports none for pidfds
 	// and other anonymous inodes, and os.FileMode.IsRegular accepts that.
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+	if st.Mode&hostunix.S_IFMT != hostunix.S_IFREG {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fmt.Errorf("not a regular file (mode: %#o)", st.Mode)}
 	}
 	// Reopening through the O_PATH FD opens the file that was checked, even if
@@ -725,9 +725,9 @@ func WaitForReady(pid int, timeout time.Duration, ready func() (bool, error)) er
 		// Check if the process is still running.
 		// If the process is alive, child is 0 because of the NOHANG option.
 		// If the process has terminated, child equals the process id.
-		var ws unix.WaitStatus
-		var ru unix.Rusage
-		child, err := unix.Wait4(pid, &ws, unix.WNOHANG, &ru)
+		var ws hostunix.WaitStatus
+		var ru hostunix.Rusage
+		child, err := hostunix.Wait4(pid, &ws, hostunix.WNOHANG, &ru)
 		if err != nil {
 			return backoff.Permanent(fmt.Errorf("error waiting for process: %v", err))
 		} else if child == pid {
@@ -747,17 +747,17 @@ func IsProcessRunning(pid int, identity uint64) (bool, error) {
 	}
 	pidfd, err := OpenProcess(pid, identity)
 	if err != nil {
-		if err == unix.ESRCH {
+		if err == hostunix.ESRCH {
 			return false, nil
 		}
 		return false, fmt.Errorf("cannot open pidfd for process %d: %w", pid, err)
 	}
-	defer unix.Close(pidfd)
+	defer hostunix.Close(pidfd)
 
-	pfds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
+	pfds := []hostunix.PollFd{{Fd: int32(pidfd), Events: hostunix.POLLIN}}
 	for {
-		n, err := unix.Poll(pfds, 0)
-		if err == unix.EINTR {
+		n, err := hostunix.Poll(pfds, 0)
+		if err == hostunix.EINTR {
 			continue
 		}
 		if err != nil {
@@ -777,42 +777,42 @@ func ProcessIdentity(pid int) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot open pidfd for process %d: %w", pid, err)
 	}
-	defer unix.Close(pidfd)
+	defer hostunix.Close(pidfd)
 	return pidfdIdentity(pidfd)
 }
 
 func pidfdIdentity(pidfd int) (uint64, error) {
-	var fs unix.Statfs_t
-	if err := unix.Fstatfs(pidfd, &fs); err != nil {
+	var fs hostunix.Statfs_t
+	if err := hostunix.Fstatfs(pidfd, &fs); err != nil {
 		return 0, fmt.Errorf("cannot statfs pidfd: %w", err)
 	}
 	if fs.Type != PIDFS_MAGIC {
 		return 0, nil
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(pidfd, &st); err != nil {
+	var st hostunix.Stat_t
+	if err := hostunix.Fstat(pidfd, &st); err != nil {
 		return 0, fmt.Errorf("cannot stat pidfd: %w", err)
 	}
 	return st.Ino, nil
 }
 
 // OpenProcess returns a pidfd for the process with the given PID and
-// identity, or `unix.ESRCH` if there is no such process.
+// identity, or `hostunix.ESRCH` if there is no such process.
 // If `identity` is 0, is matches any process with the given PID.
 func OpenProcess(pid int, identity uint64) (int, error) {
-	pidfd, err := unix.PidfdOpen(pid, 0)
-	if err == unix.EINVAL {
-		return -1, unix.ESRCH // pid is a thread, not a process.
+	pidfd, err := hostunix.PidfdOpen(pid, 0)
+	if err == hostunix.EINVAL {
+		return -1, hostunix.ESRCH // pid is a thread, not a process.
 	}
 	if err != nil || identity == 0 {
 		return pidfd, err
 	}
 	got, err := pidfdIdentity(pidfd)
 	if err == nil && got != identity {
-		err = unix.ESRCH
+		err = hostunix.ESRCH
 	}
 	if err != nil {
-		unix.Close(pidfd)
+		hostunix.Close(pidfd)
 		return -1, err
 	}
 	return pidfd, nil
@@ -824,14 +824,14 @@ func OpenProcess(pid int, identity uint64) (int, error) {
 // of its identity.
 func KillProcess(pid int, identity uint64) error {
 	pidfd, err := OpenProcess(pid, identity)
-	if err == unix.ESRCH {
+	if err == hostunix.ESRCH {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("cannot open pidfd for process %d: %w", pid, err)
 	}
-	defer unix.Close(pidfd)
-	if err := unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0); err != nil && err != unix.ESRCH {
+	defer hostunix.Close(pidfd)
+	if err := hostunix.PidfdSendSignal(pidfd, hostunix.SIGKILL, nil, 0); err != nil && err != hostunix.ESRCH {
 		return fmt.Errorf("cannot kill process %d: %w", pid, err)
 	}
 	return nil
@@ -847,22 +847,22 @@ func WaitForNonChildExit(pid int, identity uint64, timeout time.Duration) error 
 		return fmt.Errorf("invalid pid: %d", pid)
 	}
 	pidfd, err := OpenProcess(pid, identity)
-	if err == unix.ESRCH {
+	if err == hostunix.ESRCH {
 		return nil // Already gone.
 	}
 	if err != nil {
 		return fmt.Errorf("cannot open pidfd for process %d: %w", pid, err)
 	}
-	defer unix.Close(pidfd)
+	defer hostunix.Close(pidfd)
 	deadline := time.Now().Add(timeout)
 	for {
 		timeoutMS := int(time.Until(deadline).Milliseconds())
 		if timeoutMS <= 0 {
 			return fmt.Errorf("process %d is still running after %v", pid, timeout)
 		}
-		pfds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
-		n, err := unix.Poll(pfds, timeoutMS)
-		if err == unix.EINTR {
+		pfds := []hostunix.PollFd{{Fd: int32(pidfd), Events: hostunix.POLLIN}}
+		n, err := hostunix.Poll(pfds, timeoutMS)
+		if err == hostunix.EINTR {
 			continue
 		}
 		if err != nil {
@@ -1026,31 +1026,31 @@ func SafeSetupAndMount(src, dst, typ string, flags uint32, procPath string) erro
 // another file type: the caller must verify dst before it mounts on it. It
 // never follows symlinks in any path component of dst.
 func CreateMountPointFile(dst string) error {
-	how := &unix.OpenHow{
+	how := &hostunix.OpenHow{
 		// O_CREAT|O_EXCL refuses to follow a symlink at the final path component
 		// and returns EEXIST for any existing path without opening it.
 		// RESOLVE_NO_SYMLINKS also rejects symlinks in parent components.
-		Flags:   unix.O_RDONLY | unix.O_CREAT | unix.O_EXCL | unix.O_NOFOLLOW | unix.O_NOCTTY | unix.O_CLOEXEC,
+		Flags:   hostunix.O_RDONLY | hostunix.O_CREAT | hostunix.O_EXCL | hostunix.O_NOFOLLOW | hostunix.O_NOCTTY | hostunix.O_CLOEXEC,
 		Mode:    0644,
-		Resolve: unix.RESOLVE_NO_SYMLINKS,
+		Resolve: hostunix.RESOLVE_NO_SYMLINKS,
 	}
 	var (
 		fd  int
 		err error
 	)
 	for {
-		fd, err = unix.Openat2(unix.AT_FDCWD, dst, how)
-		if err != unix.EINTR {
+		fd, err = hostunix.Openat2(hostunix.AT_FDCWD, dst, how)
+		if err != hostunix.EINTR {
 			break
 		}
 	}
 	if err != nil {
-		if err == unix.EEXIST {
+		if err == hostunix.EEXIST {
 			return nil
 		}
 		return fmt.Errorf("creating mount point %q: %w", dst, err)
 	}
-	if err := unix.Close(fd); err != nil {
+	if err := hostunix.Close(fd); err != nil {
 		return fmt.Errorf("closing mount point %q: %w", dst, err)
 	}
 	return nil
@@ -1062,7 +1062,7 @@ type ErrSymlinkMount struct {
 	error
 }
 
-// SafeMount is like unix.Mount, but will fail if dst is a symlink. procPath is
+// SafeMount is like hostunix.Mount, but will fail if dst is a symlink. procPath is
 // the path to procfs. If it is "", procfs is assumed to be mounted at /proc.
 //
 // SafeMount can fail when dst contains a symlink. However, it is called in the
@@ -1073,8 +1073,8 @@ func SafeMount(src, dst, fstype string, flags uintptr, data, procPath string) er
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	mountErr := unix.Mount(src, safePath, fstype, flags, data)
+	defer hostunix.Close(fd)
+	mountErr := hostunix.Mount(src, safePath, fstype, flags, data)
 	if mountErr != nil {
 		return fmt.Errorf("mount(%q, %q, %q, %#x, %q) failed: %w", src, safePath, fstype, flags, data, mountErr)
 	}
@@ -1085,7 +1085,7 @@ func SafeMount(src, dst, fstype string, flags uintptr, data, procPath string) er
 // owns the returned O_PATH FD and can mount through its procfs path.
 func OpenMountTarget(dst, procPath string) (int, string, error) {
 	// Open the destination.
-	fd, err := unix.Open(dst, unix.O_PATH|unix.O_CLOEXEC, 0)
+	fd, err := hostunix.Open(dst, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, "", fmt.Errorf("failed to safely mount: Open(%s, _, _): %w", dst, err)
 	}
@@ -1099,11 +1099,11 @@ func OpenMountTarget(dst, procPath string) (int, string, error) {
 	safePath := filepath.Join(procPath, "self/fd", strconv.Itoa(fd))
 	target, err := os.Readlink(safePath)
 	if err != nil {
-		unix.Close(fd)
+		hostunix.Close(fd)
 		return -1, "", fmt.Errorf("failed to safely mount: Readlink(%s): %w", safePath, err)
 	}
 	if dst != target {
-		unix.Close(fd)
+		hostunix.Close(fd)
 		return -1, "", &ErrSymlinkMount{fmt.Errorf("failed to safely mount: expected to open %s, but found %s", dst, target)}
 	}
 
@@ -1115,7 +1115,7 @@ func OpenMountTarget(dst, procPath string) (int, string, error) {
 func RetryEintr(f func() (uintptr, uintptr, error)) (uintptr, uintptr, error) {
 	for {
 		r1, r2, err := f()
-		if err != unix.EINTR {
+		if err != hostunix.EINTR {
 			return r1, r2, err
 		}
 	}

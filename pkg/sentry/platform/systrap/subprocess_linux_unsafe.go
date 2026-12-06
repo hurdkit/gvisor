@@ -20,9 +20,9 @@ package systrap
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // unmaskAllSignals unmasks all signals on the current thread.
@@ -32,8 +32,8 @@ import (
 //
 //go:nosplit
 //go:norace
-func unmaskAllSignals() unix.Errno {
+func unmaskAllSignals() hostunix.Errno {
 	var set linux.SignalSet
-	errno := hostsyscall.RawSyscallErrno6(unix.SYS_RT_SIGPROCMASK, linux.SIG_SETMASK, uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
+	errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_RT_SIGPROCMASK, linux.SIG_SETMASK, uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
 	return errno
 }

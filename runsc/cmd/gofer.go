@@ -26,7 +26,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -292,7 +292,7 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 
 	// fsgofer should run with a umask of 0, because we want to preserve file
 	// modes exactly as sent by the sandbox, which will have applied its own umask.
-	unix.Umask(0)
+	hostunix.Umask(0)
 
 	// Open `/proc/self/fd` (needs procfs).
 	procFDPath := sandboxsetup.ProcFDBindMount
@@ -332,23 +332,23 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	// limit >= 0 works. If the limit is lower than the current number of open
 	// files, then Setrlimit will succeed, and the next open will fail.
 	if conf.FDLimit > -1 {
-		rlimit := unix.Rlimit{
+		rlimit := hostunix.Rlimit{
 			Cur: uint64(conf.FDLimit),
 			Max: uint64(conf.FDLimit),
 		}
-		switch err := unix.Setrlimit(unix.RLIMIT_NOFILE, &rlimit); err {
+		switch err := hostunix.Setrlimit(hostunix.RLIMIT_NOFILE, &rlimit); err {
 		case nil:
-		case unix.EPERM:
+		case hostunix.EPERM:
 			log.Warningf("FD limit %d is higher than the current hard limit or system-wide maximum", conf.FDLimit)
 		default:
 			util.Fatalf("Failed to set RLIMIT_NOFILE: %v", err)
 		}
 	}
 
-	if err := unix.Chroot(root); err != nil {
+	if err := hostunix.Chroot(root); err != nil {
 		util.Fatalf("failed to chroot to %q: %v", root, err)
 	}
-	if err := unix.Chdir("/"); err != nil {
+	if err := hostunix.Chdir("/"); err != nil {
 		util.Fatalf("changing working dir: %v", err)
 	}
 	log.Infof("Process chroot'd to %q", root)
@@ -361,7 +361,7 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	if canSetGroups && conf.GetHostUDS().AllowOpen() {
 		switch err := syscall.Setgroups(nil); err {
 		case nil:
-		case unix.EPERM:
+		case hostunix.EPERM:
 			log.Warningf("Not permitted to drop supplementary groups, keeping them and not offering ConnectWithGroups")
 			canSetGroups = false
 		default:
@@ -369,11 +369,11 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		}
 	}
 
-	ruid := unix.Getuid()
-	euid := unix.Geteuid()
-	rgid := unix.Getgid()
-	egid := unix.Getegid()
-	groups, err := unix.Getgroups()
+	ruid := hostunix.Getuid()
+	euid := hostunix.Geteuid()
+	rgid := hostunix.Getgid()
+	egid := hostunix.Getegid()
+	groups, err := hostunix.Getgroups()
 	if err != nil {
 		util.Fatalf("reading supplementary groups: %v", err)
 	}
@@ -677,7 +677,7 @@ func openProcUmounter() *os.File {
 	if err != nil {
 		util.Fatalf("sidecar %q not usable: %v", b.Name, err)
 	}
-	f, err := os.OpenFile(p, unix.O_PATH, 0)
+	f, err := os.OpenFile(p, hostunix.O_PATH, 0)
 	if err != nil {
 		util.Fatalf("cannot open %q: %v", p, err)
 	}
@@ -695,7 +695,7 @@ func (g *goferSyncFDs) spawnProcUnmounter(umounter *os.File) func() {
 	}
 	cmd, w := sandboxsetup.ExecProcUmounter(umounter)
 	// Clear FD_CLOEXEC so procMountFD survives re-exec.
-	if _, _, errno := unix.RawSyscall(unix.SYS_FCNTL, w.Fd(), unix.F_SETFD, 0); errno != 0 {
+	if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, w.Fd(), hostunix.F_SETFD, 0); errno != 0 {
 		util.Fatalf("error clearing CLOEXEC: %v", errno)
 	}
 	g.procMountFD = int(w.Fd())

@@ -20,9 +20,9 @@ package slimvm
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // loadSegments copies the current segments.
@@ -32,14 +32,14 @@ import (
 //go:nosplit
 func (c *vCPU) loadSegments(tid uint64) {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_ARCH_PRCTL,
+		hostunix.SYS_ARCH_PRCTL,
 		linux.ARCH_GET_FS,
 		uintptr(unsafe.Pointer(&c.CPU.Registers().Fs_base)),
 		0); errno != 0 {
 		throw("getting FS segment")
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_ARCH_PRCTL,
+		hostunix.SYS_ARCH_PRCTL,
 		linux.ARCH_GET_GS,
 		uintptr(unsafe.Pointer(&c.CPU.Registers().Gs_base)),
 		0); errno != 0 {

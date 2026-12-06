@@ -11,7 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // EndianString returns "little" if the invoking process is little-endian and
@@ -30,7 +30,7 @@ func EndianString() string {
 // CheckHostPageSize returns an error if gVisor doesn't support the host page
 // size, or if the host page size differs from PageSize.
 func CheckHostPageSize() error {
-	return checkPageSize(unix.Getpagesize(), int(PageSize))
+	return checkPageSize(hostunix.Getpagesize(), int(PageSize))
 }
 
 // checkPageSize implements CheckHostPageSize for the given host page size and

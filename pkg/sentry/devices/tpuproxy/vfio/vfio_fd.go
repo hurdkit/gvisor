@@ -19,13 +19,13 @@ import (
 	"fmt"
 	"sync"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/util"
@@ -196,12 +196,12 @@ func (fd *vfioFD) iommuMapDma(ctx context.Context, t *kernel.Task, arg hostarch.
 		return 0, linuxerr.EINVAL
 	}
 	// Reserve a range in the address space.
-	m, _, errno := unix.RawSyscall6(unix.SYS_MMAP, 0 /* addr */, uintptr(ar.Length()), unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS, ^uintptr(0), 0)
+	m, _, errno := hostunix.RawSyscall6(hostunix.SYS_MMAP, 0 /* addr */, uintptr(ar.Length()), hostunix.PROT_NONE, hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS, ^uintptr(0), 0)
 	if errno != 0 {
 		return 0, errno
 	}
 	cu := cleanup.Make(func() {
-		unix.RawSyscall(unix.SYS_MUNMAP, m, uintptr(ar.Length()), 0)
+		hostunix.RawSyscall(hostunix.SYS_MUNMAP, m, uintptr(ar.Length()), 0)
 	})
 	defer cu.Clean()
 	// Mirror application mappings into the reserved range.
@@ -220,7 +220,7 @@ func (fd *vfioFD) iommuMapDma(ctx context.Context, t *kernel.Task, arg hostarch.
 		}
 		for !ims.IsEmpty() {
 			im := ims.Head()
-			if _, _, errno := unix.RawSyscall6(unix.SYS_MREMAP, im.Addr(), 0, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
+			if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_MREMAP, im.Addr(), 0, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
 				return 0, errno
 			}
 			sentryAddr += uintptr(im.Len())
@@ -235,7 +235,7 @@ func (fd *vfioFD) iommuMapDma(ctx context.Context, t *kernel.Task, arg hostarch.
 	}
 	cu.Release()
 	// Unmap the reserved range, which is no longer required.
-	unix.RawSyscall(unix.SYS_MUNMAP, m, uintptr(ar.Length()), 0)
+	hostunix.RawSyscall(hostunix.SYS_MUNMAP, m, uintptr(ar.Length()), 0)
 
 	fd.mu.Lock()
 	defer fd.mu.Unlock()

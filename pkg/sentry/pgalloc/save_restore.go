@@ -24,8 +24,8 @@ import (
 	"runtime"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -34,6 +34,7 @@ import (
 	"gvisor.dev/gvisor/pkg/gohacks"
 	"gvisor.dev/gvisor/pkg/goid"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ringdeque"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
@@ -607,8 +608,8 @@ func (f *MemoryFile) newHostFileDataSeeker() *hostFileDataSeeker {
 // to its server, which has not seen pages that are not written back, and
 // fstatfs on overlayfs does not identify the filesystem that answers SEEK_DATA.
 func (f *MemoryFile) seekDataReportsDirtyPages() bool {
-	var statfs unix.Statfs_t
-	if err := unix.Fstatfs(f.FD(), &statfs); err != nil {
+	var statfs hostunix.Statfs_t
+	if err := hostunix.Fstatfs(f.FD(), &statfs); err != nil {
 		log.Warningf("PERF: MemoryFile(%p): fstatfs failed, scanning all possibly committed pages: %v", f, err)
 		return false
 	}
@@ -626,15 +627,15 @@ func (f *MemoryFile) seekDataReportsDirtyPages() bool {
 // Preconditions: off must be >= the off passed to any previous call.
 func (d *hostFileDataSeeker) dataAtOrAfter(off uint64) (memmap.FileRange, error) {
 	if d.cur.End <= off {
-		data, err := unix.Seek(d.fd, int64(off), unix.SEEK_DATA)
-		if err == unix.ENXIO {
+		data, err := hostunix.Seek(d.fd, int64(off), hostunix.SEEK_DATA)
+		if err == hostunix.ENXIO {
 			d.cur = memmap.FileRange{d.size, d.size}
 			return d.cur, nil
 		}
 		if err != nil {
 			return memmap.FileRange{}, fmt.Errorf("SEEK_DATA from %#x: %w", off, err)
 		}
-		hole, err := unix.Seek(d.fd, data, unix.SEEK_HOLE)
+		hole, err := hostunix.Seek(d.fd, data, hostunix.SEEK_HOLE)
 		if err != nil {
 			return memmap.FileRange{}, fmt.Errorf("SEEK_HOLE from %#x: %w", data, err)
 		}
@@ -757,7 +758,7 @@ type apsOp struct {
 	frs []memmap.FileRange
 
 	// iovecs contains mappings of frs.
-	iovecs []unix.Iovec
+	iovecs []hostunix.Iovec
 }
 
 // StartAsyncPagesFileSave constructs asynchronous saving state for the pages
@@ -788,7 +789,7 @@ func StartAsyncPagesFileSave(aw stateio.AsyncWriter, doneCallback func(error)) (
 	for i := range apfs.ops {
 		op := &apfs.ops[i]
 		op.frs = make([]memmap.FileRange, 0, maxRanges)
-		op.iovecs = make([]unix.Iovec, 0, maxRanges)
+		op.iovecs = make([]hostunix.Iovec, 0, maxRanges)
 	}
 	apfs.stStatus.Init()
 	go apfs.main()
@@ -910,7 +911,7 @@ func (apfs *AsyncPagesFileSave) combine(mfr apsRange) uint64 {
 				return
 			}
 		}
-		op.iovecs = append(op.iovecs, unix.Iovec{
+		op.iovecs = append(op.iovecs, hostunix.Iovec{
 			Base: &bs[0],
 			Len:  uint64(len(bs)),
 		})
@@ -1183,17 +1184,11 @@ func (f *MemoryFile) LoadFrom(ctx context.Context, r io.Reader, opts *LoadOpts) 
 		madviseWG   sync.WaitGroup
 	)
 	if len(chunks) != 0 {
-		m, _, errno := unix.Syscall6(
-			unix.SYS_MMAP,
-			0,
-			uintptr(fileSize),
-			unix.PROT_READ|unix.PROT_WRITE,
-			unix.MAP_SHARED,
-			f.file.Fd(),
-			0)
-		if errno != 0 {
-			return fmt.Errorf("failed to mmap MemoryFile: %w", errno)
+		b, err := hostunix.MmapN(int(f.file.Fd()), 0, int(fileSize), hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
+		if err != nil {
+			return fmt.Errorf("failed to mmap MemoryFile: %w", err)
 		}
+		m := uintptr(unsafe.Pointer(&b[0]))
 		mfTimeline.Reached("mmaped chunks")
 		for i := range chunks {
 			chunk := &chunks[i]
@@ -1531,7 +1526,7 @@ type aplOp struct {
 	frs []memmap.FileRange
 
 	// iovecs contains mappings of frs.
-	iovecs []unix.Iovec
+	iovecs []hostunix.Iovec
 
 	// If tempRef is true, a temporary reference is held on pages in frs that
 	// should be dropped after completion.
@@ -1579,7 +1574,7 @@ func StartAsyncPagesFileLoad(ar stateio.AsyncReader, doneCallback func(error), t
 	for i := range apfl.ops {
 		op := &apfl.ops[i]
 		op.frs = make([]memmap.FileRange, 0, maxRanges)
-		op.iovecs = make([]unix.Iovec, 0, maxRanges)
+		op.iovecs = make([]hostunix.Iovec, 0, maxRanges)
 	}
 	apfl.lfStatus.Init()
 	go apfl.main()
@@ -1803,7 +1798,7 @@ func (apfl *AsyncPagesFileLoad) combine(amfl *asyncMemoryFileLoad, fr memmap.Fil
 				return
 			}
 		}
-		op.iovecs = append(op.iovecs, unix.Iovec{
+		op.iovecs = append(op.iovecs, hostunix.Iovec{
 			Base: &bs[0],
 			Len:  uint64(len(bs)),
 		})

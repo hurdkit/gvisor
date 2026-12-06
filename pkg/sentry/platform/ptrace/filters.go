@@ -17,7 +17,7 @@ package ptrace
 import (
 	"os"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
@@ -45,14 +45,14 @@ func (ptraceSeccomp) ConfigKey() string {
 // SyscallFilters implements `platform.SeccompInfo.SyscallFilters`.
 func (ptraceSeccomp) SyscallFilters(vars precompiledseccomp.Values) seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_PTRACE: seccomp.MatchAll{},
-		unix.SYS_RT_TGSIGQUEUEINFO: seccomp.PerArg{
+		hostunix.SYS_PTRACE: seccomp.MatchAll{},
+		hostunix.SYS_RT_TGSIGQUEUEINFO: seccomp.PerArg{
 			seccomp.EqualTo(vars.GetUint64(selfPIDVarName)),
 			seccomp.AnyValue{}, // tid
-			seccomp.EqualTo(unix.SIGKILL),
+			seccomp.EqualTo(hostunix.SIGKILL),
 		},
-		unix.SYS_TGKILL: seccomp.MatchAll{},
-		unix.SYS_WAIT4:  seccomp.MatchAll{},
+		hostunix.SYS_TGKILL: seccomp.MatchAll{},
+		hostunix.SYS_WAIT4:  seccomp.MatchAll{},
 	})
 }
 

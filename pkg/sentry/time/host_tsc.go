@@ -17,7 +17,7 @@ package time
 import (
 	"errors"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -69,7 +69,7 @@ func HostTSCRealtime() (TSCValue, ReferenceNS, error) {
 		s.before = rawHostRdtsc()
 
 		// Don't call clockGettime to avoid a call which may call morestack.
-		var ts unix.Timespec
+		var ts hostunix.Timespec
 		vdsoClockGettime(Realtime, &ts)
 
 		s.after = rawHostRdtsc()

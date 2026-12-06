@@ -24,7 +24,7 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -147,7 +147,7 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 	// Convert all shared mounts into slaves to be sure that nothing will be
 	// propagated outside of our namespace.
 	procPath := "/proc"
-	if err := specutils.SafeMount("", "/", "", unix.MS_SLAVE|unix.MS_REC, "", procPath); err != nil {
+	if err := specutils.SafeMount("", "/", "", hostunix.MS_SLAVE|hostunix.MS_REC, "", procPath); err != nil {
 		util.Fatalf("error converting mounts: %v", err)
 	}
 
@@ -160,11 +160,11 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		//
 		// We need a directory to construct a new root and we know that
 		// runsc can't start without /proc, so we can use it for this.
-		flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC)
+		flags := uintptr(hostunix.MS_NOSUID | hostunix.MS_NODEV | hostunix.MS_NOEXEC)
 		if err := specutils.SafeMount("runsc-root", "/proc/fs", "tmpfs", flags, "", procPath); err != nil {
 			util.Fatalf("error mounting tmpfs: %v", err)
 		}
-		if err := unix.Mount("", "/proc/fs", "", unix.MS_UNBINDABLE, ""); err != nil {
+		if err := hostunix.Mount("", "/proc/fs", "", hostunix.MS_UNBINDABLE, ""); err != nil {
 			util.Fatalf("error setting MS_UNBINDABLE")
 		}
 		// Prepare tree structure for pivot_root(2).
@@ -179,13 +179,13 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		}
 		// This cannot use SafeMount because there's no available procfs. But we
 		// know that /proc/fs is an empty tmpfs mount, so this is safe.
-		if err := unix.Mount("/proc", "/proc/fs/proc", "", flags|unix.MS_RDONLY|unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		if err := hostunix.Mount("/proc", "/proc/fs/proc", "", flags|hostunix.MS_RDONLY|hostunix.MS_BIND|hostunix.MS_REC, ""); err != nil {
 			util.Fatalf("error mounting /proc/fs/proc: %v", err)
 		}
 		// self/fd is bind-mounted, so that the FD returned by
 		// OpenProcSelfFD() does not allow escapes with walking ".." .
-		if err := unix.Mount("/proc/fs/proc/self/fd", "/proc/fs/"+ProcFDBindMount,
-			"", unix.MS_RDONLY|unix.MS_BIND|flags, ""); err != nil {
+		if err := hostunix.Mount("/proc/fs/proc/self/fd", "/proc/fs/"+ProcFDBindMount,
+			"", hostunix.MS_RDONLY|hostunix.MS_BIND|flags, ""); err != nil {
 			util.Fatalf("error mounting proc/self/fd: %v", err)
 		}
 		if err := CopyFile("/proc/fs/etc/localtime", "/etc/localtime"); err != nil {
@@ -212,10 +212,10 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 	}
 	if rootfsConf.ShouldUseLisafs() {
 		// The host-controlled rootfs path may contain symlinks.
-		if err := unix.Mount(spec.Root.Path, root, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		if err := hostunix.Mount(spec.Root.Path, root, "", hostunix.MS_BIND|hostunix.MS_REC, ""); err != nil {
 			return fmt.Errorf("binding rootfs %q at %q: %w", spec.Root.Path, root, err)
 		}
-		if err := setGoferTreeAttrs(unix.AT_FDCWD, root, conf.CharacterDevicePolicy, false); err != nil {
+		if err := setGoferTreeAttrs(hostunix.AT_FDCWD, root, conf.CharacterDevicePolicy, false); err != nil {
 			return fmt.Errorf("setting rootfs mount attributes: %w", err)
 		}
 	}
@@ -227,11 +227,11 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 
 	setupOCIMounts := func(root string) error {
 		if rootfsConf.ShouldUseLisafs() {
-			flags := uint32(unix.MS_SLAVE | unix.MS_REC)
+			flags := uint32(hostunix.MS_SLAVE | hostunix.MS_REC)
 			if spec.Linux != nil && spec.Linux.RootfsPropagation != "" {
 				flags = specutils.PropOptionsToFlags([]string{spec.Linux.RootfsPropagation})
 			}
-			if err := unix.Mount("", root, "", uintptr(flags), ""); err != nil {
+			if err := hostunix.Mount("", root, "", uintptr(flags), ""); err != nil {
 				return fmt.Errorf("setting rootfs propagation on %q: %w", root, err)
 			}
 		}
@@ -263,7 +263,7 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		}
 	}
 	if needsSpecRoot {
-		if err := specutils.SafeMount(root, goferRootFs, "", unix.MS_BIND|unix.MS_REC, "", procPath); err != nil {
+		if err := specutils.SafeMount(root, goferRootFs, "", hostunix.MS_BIND|hostunix.MS_REC, "", procPath); err != nil {
 			return fmt.Errorf("binding prepared rootfs to gofer root: %w", err)
 		}
 	}
@@ -280,12 +280,12 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		if spec.Root.Readonly || rootfsConf.ShouldUseOverlayfs() {
 			// If root is a mount point but not read-only, we can change mount options
 			// to make it read-only for extra safety.
-			// unix.MS_NOSUID and unix.MS_NODEV are included here not only
+			// hostunix.MS_NOSUID and hostunix.MS_NODEV are included here not only
 			// for safety reasons but also because they can be locked and
 			// any attempts to unset them will fail.  See
 			// mount_namespaces(7) for more details.
 			log.Infof("Remounting root as readonly: %q", goferRootFs)
-			flags := uintptr(unix.MS_BIND | unix.MS_REMOUNT | unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV)
+			flags := uintptr(hostunix.MS_BIND | hostunix.MS_REMOUNT | hostunix.MS_RDONLY | hostunix.MS_NOSUID | hostunix.MS_NODEV)
 			if err := specutils.SafeMount(goferRootFs, goferRootFs, "bind", flags, "", procPath); err != nil {
 				return fmt.Errorf("remounting root as read-only with source: %q, target: %q, flags: %#x, err: %v", goferRootFs, goferRootFs, flags, err)
 			}
@@ -295,7 +295,7 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 	}
 
 	if !conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
-		if err := unix.Mount("", "/proc/fs", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		if err := hostunix.Mount("", "/proc/fs", "", hostunix.MS_REMOUNT|hostunix.MS_BIND|hostunix.MS_RDONLY|hostunix.MS_NOSUID|hostunix.MS_NODEV|hostunix.MS_NOEXEC, ""); err != nil {
 			util.Fatalf("cannot remount /proc/fs as read-only: %v", err)
 		}
 		if err := PivotRoot("/proc/fs"); err != nil {
@@ -318,54 +318,54 @@ func lockedMountFlags(flags uint32, statfsFlags int64) uint32 {
 		ms uint32
 	}{
 		// MS_NOSUID are always set.
-		{unix.ST_RDONLY, unix.MS_RDONLY},
-		{unix.ST_NOEXEC, unix.MS_NOEXEC},
-		{unix.ST_NODEV, unix.MS_NODEV},
-		{unix.ST_NODIRATIME, unix.MS_NODIRATIME},
+		{hostunix.ST_RDONLY, hostunix.MS_RDONLY},
+		{hostunix.ST_NOEXEC, hostunix.MS_NOEXEC},
+		{hostunix.ST_NODEV, hostunix.MS_NODEV},
+		{hostunix.ST_NODIRATIME, hostunix.MS_NODIRATIME},
 	} {
 		if statfsFlags&f.st == f.st {
 			lockedFlags |= f.ms
 		}
 	}
-	if flags&(unix.MS_NOATIME|unix.MS_RELATIME|unix.MS_STRICTATIME) == 0 {
+	if flags&(hostunix.MS_NOATIME|hostunix.MS_RELATIME|hostunix.MS_STRICTATIME) == 0 {
 		switch {
-		case statfsFlags&unix.ST_NOATIME == unix.ST_NOATIME:
-			lockedFlags |= unix.MS_NOATIME
-		case statfsFlags&unix.ST_RELATIME == unix.ST_RELATIME:
-			lockedFlags |= unix.MS_RELATIME
+		case statfsFlags&hostunix.ST_NOATIME == hostunix.ST_NOATIME:
+			lockedFlags |= hostunix.MS_NOATIME
+		case statfsFlags&hostunix.ST_RELATIME == hostunix.ST_RELATIME:
+			lockedFlags |= hostunix.MS_RELATIME
 		default:
-			lockedFlags |= unix.MS_STRICTATIME
+			lockedFlags |= hostunix.MS_STRICTATIME
 		}
 	}
 	return lockedFlags
 }
 
 func msFlagsToMountAttr(flags uint32) (attrSet uint64, attrClr uint64) {
-	if flags&unix.MS_RDONLY != 0 {
-		attrSet |= unix.MOUNT_ATTR_RDONLY
+	if flags&hostunix.MS_RDONLY != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_RDONLY
 	}
-	if flags&unix.MS_NOSUID != 0 {
-		attrSet |= unix.MOUNT_ATTR_NOSUID
+	if flags&hostunix.MS_NOSUID != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_NOSUID
 	}
-	if flags&unix.MS_NODEV != 0 {
-		attrSet |= unix.MOUNT_ATTR_NODEV
+	if flags&hostunix.MS_NODEV != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_NODEV
 	}
-	if flags&unix.MS_NOEXEC != 0 {
-		attrSet |= unix.MOUNT_ATTR_NOEXEC
+	if flags&hostunix.MS_NOEXEC != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_NOEXEC
 	}
-	if flags&unix.MS_NODIRATIME != 0 {
-		attrSet |= unix.MOUNT_ATTR_NODIRATIME
+	if flags&hostunix.MS_NODIRATIME != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_NODIRATIME
 	}
 
-	if flags&unix.MS_NOATIME != 0 {
-		attrSet |= unix.MOUNT_ATTR_NOATIME
-		attrClr |= unix.MOUNT_ATTR__ATIME
-	} else if flags&unix.MS_RELATIME != 0 {
-		attrSet |= unix.MOUNT_ATTR_RELATIME
-		attrClr |= unix.MOUNT_ATTR__ATIME
-	} else if flags&unix.MS_STRICTATIME != 0 {
-		attrSet |= unix.MOUNT_ATTR_STRICTATIME
-		attrClr |= unix.MOUNT_ATTR__ATIME
+	if flags&hostunix.MS_NOATIME != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_NOATIME
+		attrClr |= hostunix.MOUNT_ATTR__ATIME
+	} else if flags&hostunix.MS_RELATIME != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_RELATIME
+		attrClr |= hostunix.MOUNT_ATTR__ATIME
+	} else if flags&hostunix.MS_STRICTATIME != 0 {
+		attrSet |= hostunix.MOUNT_ATTR_STRICTATIME
+		attrClr |= hostunix.MOUNT_ATTR__ATIME
 	}
 
 	return attrSet, attrClr
@@ -374,15 +374,15 @@ func msFlagsToMountAttr(flags uint32) (attrSet uint64, attrClr uint64) {
 // setGoferTreeAttrs applies host restrictions to the inherited mount tree
 // before later OCI mounts and device proxy mounts are attached beneath it.
 func setGoferTreeAttrs(dirFD int, target string, policy config.CharacterDevicePolicy, recursiveReadOnly bool) error {
-	attr := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOSUID}
+	attr := hostunix.MountAttr{Attr_set: hostunix.MOUNT_ATTR_NOSUID}
 	if !policy.AllowsPassthrough() {
-		attr.Attr_set |= unix.MOUNT_ATTR_NODEV
+		attr.Attr_set |= hostunix.MOUNT_ATTR_NODEV
 	}
 	if recursiveReadOnly {
-		attr.Attr_set |= unix.MOUNT_ATTR_RDONLY
+		attr.Attr_set |= hostunix.MOUNT_ATTR_RDONLY
 	}
-	err := unix.MountSetattr(dirFD, target, unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &attr)
-	if err == unix.ENOSYS && !recursiveReadOnly {
+	err := hostunix.MountSetattr(dirFD, target, hostunix.AT_EMPTY_PATH|hostunix.AT_RECURSIVE, &attr)
+	if err == hostunix.ENOSYS && !recursiveReadOnly {
 		// Keep the existing mount policy on kernels without mount_setattr.
 		return nil
 	}
@@ -412,9 +412,9 @@ func safeSetupAndMoveMount(srcFileFD int, src, dst, procPath string) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
+	defer hostunix.Close(fd)
 
-	if err := unix.MoveMount(srcFileFD, "", fd, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+	if err := hostunix.MoveMount(srcFileFD, "", fd, "", hostunix.MOVE_MOUNT_F_EMPTY_PATH|hostunix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
 		return fmt.Errorf("MoveMount(%d, %q) failed: %w", srcFileFD, dst, err)
 	}
 	return nil
@@ -445,17 +445,17 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 			return fmt.Errorf("resolving symlinks to %q: %v", m.Destination, err)
 		}
 
-		flags := specutils.OptionsToFlags(m.Options) | unix.MS_BIND
+		flags := specutils.OptionsToFlags(m.Options) | hostunix.MS_BIND
 		if mountConf.ShouldUseOverlayfs() {
 			// Force mount read-only if writes are not going to be sent to it.
-			flags |= unix.MS_RDONLY
+			flags |= hostunix.MS_RDONLY
 		}
 
 		isIDMapped := specutils.IsIDMappedMount(m)
 		log.Infof("Mounting src: %q, dst: %q, flags: %#x, idMapped: %t", m.Source, dst, flags, isIDMapped)
 		src := m.Source
 		var srcFile *os.File
-		if isIDMapped || unix.Access(src, unix.R_OK) != nil {
+		if isIDMapped || hostunix.Access(src, hostunix.R_OK) != nil {
 			switch {
 			case mountOpener != nil:
 				// The current process cannot open the source, or it
@@ -465,7 +465,7 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 				return fmt.Errorf("cannot set up id-mapped mount source %q: no mount opener provided", src)
 			default:
 				// Open the source directly.
-				srcFile, err = os.OpenFile(src, unix.O_PATH|unix.O_CLOEXEC, 0)
+				srcFile, err = os.OpenFile(src, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
 			}
 			if err != nil {
 				return fmt.Errorf("opening %s: %w", m.Source, err)
@@ -489,44 +489,44 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 		if err != nil {
 			return err
 		}
-		defer unix.Close(dstFD)
+		defer hostunix.Close(dstFD)
 		recursiveReadOnly := slices.Contains(m.Options, "rro")
-		if !isIDMapped && (recursiveReadOnly || flags&unix.MS_REC != 0) {
+		if !isIDMapped && (recursiveReadOnly || flags&hostunix.MS_REC != 0) {
 			if err := setGoferTreeAttrs(dstFD, "", conf.CharacterDevicePolicy, recursiveReadOnly); err != nil {
 				return fmt.Errorf("setting mount attributes on %q: %w", dst, err)
 			}
 		}
 		applyFlags := func(flags uint32) error {
 			// The gofer process doesn't execute anything natively.
-			flags |= unix.MS_NOSUID
+			flags |= hostunix.MS_NOSUID
 			if !conf.CharacterDevicePolicy.AllowsPassthrough() {
-				flags |= unix.MS_NODEV
+				flags |= hostunix.MS_NODEV
 			}
 
-			statfs := unix.Statfs_t{}
-			if err := unix.Fstatfs(dstFD, &statfs); err != nil {
+			statfs := hostunix.Statfs_t{}
+			if err := hostunix.Fstatfs(dstFD, &statfs); err != nil {
 				return fmt.Errorf("stat dst %q: %w", dst, err)
 			}
-			lockedFlags := lockedMountFlags(flags, statfs.Flags)
+			lockedFlags := lockedMountFlags(flags, int64(hostunix.StatfsFlags(&statfs)))
 
 			if isIDMapped {
 				attrSet, attrClr := msFlagsToMountAttr(flags | lockedFlags)
-				setattrFlags := uint(unix.AT_EMPTY_PATH)
-				if flags&unix.MS_REC != 0 || recursiveReadOnly {
-					setattrFlags |= unix.AT_RECURSIVE
+				setattrFlags := uint(hostunix.AT_EMPTY_PATH)
+				if flags&hostunix.MS_REC != 0 || recursiveReadOnly {
+					setattrFlags |= hostunix.AT_RECURSIVE
 				}
-				attr := &unix.MountAttr{
+				attr := &hostunix.MountAttr{
 					Attr_set: attrSet,
 					Attr_clr: attrClr,
 				}
-				if err := unix.MountSetattr(dstFD, "", setattrFlags, attr); err != nil {
+				if err := hostunix.MountSetattr(dstFD, "", setattrFlags, attr); err != nil {
 					return fmt.Errorf("mount_setattr dst: %q, flags: %#x: %w", dst, flags, err)
 				}
 			} else {
 				// The previous SafeSetupAndMount creates a new bind-mount, but
 				// it doesn't change mount flags. A separate MS_BIND|MS_REMOUNT
 				// has to be done to apply the mount options.
-				if err := unix.Mount("", path, "", uintptr(flags|lockedFlags|unix.MS_REMOUNT), ""); err != nil {
+				if err := hostunix.Mount("", path, "", uintptr(flags|lockedFlags|hostunix.MS_REMOUNT), ""); err != nil {
 					return fmt.Errorf("mount dst: %q, flags: %#x: %w", dst, flags, err)
 				}
 			}
@@ -534,7 +534,7 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 		}
 		if recursiveReadOnly {
 			// Apply rro to the imported tree before attaching later OCI mounts.
-			if err := applyFlags(flags | unix.MS_RDONLY); err != nil {
+			if err := applyFlags(flags | hostunix.MS_RDONLY); err != nil {
 				return err
 			}
 		} else {
@@ -548,7 +548,7 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 
 		// Set propagation options that cannot be set together with other options.
 		if flags := specutils.PropOptionsToFlags(m.Options); flags != 0 {
-			if err := unix.Mount("", path, "", uintptr(flags), ""); err != nil {
+			if err := hostunix.Mount("", path, "", uintptr(flags), ""); err != nil {
 				return fmt.Errorf("mount dst: %q, flags: %#x, err: %v", dst, flags, err)
 			}
 		}
@@ -636,7 +636,7 @@ func SetupDev(spec *specs.Spec, conf *config.Config, root, procPath string) erro
 			return fmt.Errorf("resolving symlinks to %q: %v", dev.Path, err)
 		}
 		log.Infof("Mounting device %q as bind mount at %q", dev.Path, dst)
-		if err := specutils.SafeSetupAndMount(dev.Path, dst, "bind", unix.MS_BIND, procPath); err != nil {
+		if err := specutils.SafeSetupAndMount(dev.Path, dst, "bind", hostunix.MS_BIND, procPath); err != nil {
 			return fmt.Errorf("mounting %q: %v", dev.Path, err)
 		}
 	}

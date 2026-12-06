@@ -16,6 +16,7 @@ go_library(
     marshal = True,
     visibility = ["//pkg/sentry/platform/systrap:__pkg__"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/context",
         "//pkg/hostarch",
         "//pkg/marshal/primitive",

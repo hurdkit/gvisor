@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package specutils
 
 import (
@@ -26,7 +28,7 @@ import (
 
 	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -35,19 +37,19 @@ import (
 func nsCloneFlag(nst specs.LinuxNamespaceType) uintptr {
 	switch nst {
 	case specs.IPCNamespace:
-		return unix.CLONE_NEWIPC
+		return hostunix.CLONE_NEWIPC
 	case specs.MountNamespace:
-		return unix.CLONE_NEWNS
+		return hostunix.CLONE_NEWNS
 	case specs.NetworkNamespace:
-		return unix.CLONE_NEWNET
+		return hostunix.CLONE_NEWNET
 	case specs.PIDNamespace:
-		return unix.CLONE_NEWPID
+		return hostunix.CLONE_NEWPID
 	case specs.UTSNamespace:
-		return unix.CLONE_NEWUTS
+		return hostunix.CLONE_NEWUTS
 	case specs.UserNamespace:
-		return unix.CLONE_NEWUSER
+		return hostunix.CLONE_NEWUSER
 	case specs.CgroupNamespace:
-		return unix.CLONE_NEWCGROUP
+		return hostunix.CLONE_NEWCGROUP
 	default:
 		panic(fmt.Sprintf("unknown namespace %v", nst))
 	}
@@ -99,7 +101,7 @@ func GetNS(nst specs.LinuxNamespaceType, s *specs.Spec) (specs.LinuxNamespace, b
 // setNS sets the namespace of the given type.  It must be called with
 // OSThreadLocked.
 func setNS(fd, nsType uintptr) error {
-	if _, _, err := unix.RawSyscall(unix.SYS_SETNS, fd, nsType, 0); err != 0 {
+	if _, _, err := hostunix.RawSyscall(hostunix.SYS_SETNS, fd, nsType, 0); err != 0 {
 		return err
 	}
 	return nil
@@ -169,7 +171,7 @@ func StartInNS(cmd *exec.Cmd, nss []specs.LinuxNamespace) error {
 
 func startInNS(cmd *exec.Cmd, nss []specs.LinuxNamespace) ([]func() error, error) {
 	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &unix.SysProcAttr{}
+		cmd.SysProcAttr = &hostunix.SysProcAttr{}
 	}
 
 	var deferFuncs []func() error
@@ -197,7 +199,7 @@ func SetUIDGIDMappings(cmd *exec.Cmd, s *specs.Spec) {
 		return
 	}
 	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &unix.SysProcAttr{}
+		cmd.SysProcAttr = &hostunix.SysProcAttr{}
 	}
 	for _, idMap := range s.Linux.UIDMappings {
 		log.Infof("Mapping host uid %d to container uid %d (size=%d)", idMap.HostID, idMap.ContainerID, idMap.Size)
@@ -264,8 +266,8 @@ func MaybeRunAsRoot() error {
 
 	cmd := exec.Command("/proc/self/exe", os.Args[1:]...)
 
-	cmd.SysProcAttr = &unix.SysProcAttr{
-		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS,
+	cmd.SysProcAttr = &hostunix.SysProcAttr{
+		Cloneflags: hostunix.CLONE_NEWUSER | hostunix.CLONE_NEWNS,
 		// Set current user/group as root inside the namespace. Since we may not
 		// have CAP_SETUID/CAP_SETGID, just map root to the current user/group.
 		UidMappings: []syscall.SysProcIDMap{
@@ -278,7 +280,7 @@ func MaybeRunAsRoot() error {
 		GidMappingsEnableSetgroups: false,
 
 		// Make sure child is killed when the parent terminates.
-		Pdeathsig: unix.SIGKILL,
+		Pdeathsig: hostunix.SIGKILL,
 
 		// Detach from session. Otherwise, signals sent to the foreground process
 		// will also be forwarded by this process, resulting in duplicate signals.
@@ -321,7 +323,6 @@ func MaybeRunAsRoot() error {
 // NullNetNSFilename is the name of the file (relative to `--shared-root`,
 // which defaults to `--root`) that the shared empty ("null") gofer network
 // namespace is bind-mounted to.
-const NullNetNSFilename = "null-netns"
 
 // UnmountNullNetNS unmounts null gofer network namespace bind mounts under
 // `sharedRootDir`, if any.
@@ -332,7 +333,7 @@ func UnmountNullNetNS(sharedRootDir string) {
 	// creations may stack bind mounts on the same path.
 	// So loop until none are left.
 	path := filepath.Join(sharedRootDir, NullNetNSFilename)
-	for unix.Unmount(path, unix.MNT_DETACH) == nil {
+	for hostunix.Unmount(path, hostunix.MNT_DETACH) == nil {
 	}
 }
 

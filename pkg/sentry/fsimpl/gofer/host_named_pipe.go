@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
 
@@ -36,7 +36,7 @@ var (
 
 func init() {
 	var pipeFDs [2]int
-	if err := unix.Pipe(pipeFDs[:]); err != nil {
+	if err := hostunix.Pipe(pipeFDs[:]); err != nil {
 		panic(fmt.Sprintf("failed to create pipe for gofer.blockUntilNonblockingPipeHasWriter: %v", err))
 	}
 	tempPipeReadFD = pipeFDs[0]
@@ -79,7 +79,7 @@ func nonblockingPipeHasWriter(fd int32) (bool, error) {
 	tempPipeMu.Lock()
 	defer tempPipeMu.Unlock()
 	// Copy 1 byte from fd into the temporary pipe.
-	n, err := unix.Tee(int(fd), tempPipeWriteFD, 1, unix.SPLICE_F_NONBLOCK)
+	n, err := hostunix.Tee(int(fd), tempPipeWriteFD, 1, hostunix.SPLICE_F_NONBLOCK)
 	if linuxerr.Equals(linuxerr.EAGAIN, err) {
 		// The pipe represented by fd is empty, but has a writer.
 		return true, nil
@@ -94,7 +94,7 @@ func nonblockingPipeHasWriter(fd int32) (bool, error) {
 	// The pipe represented by fd is non-empty, so it either has, or has
 	// previously had, a writer. Remove the byte copied to the temporary pipe
 	// before returning.
-	if n, err := unix.Read(tempPipeReadFD, tempPipeBuf[:]); err != nil || n != 1 {
+	if n, err := hostunix.Read(tempPipeReadFD, tempPipeBuf[:]); err != nil || n != 1 {
 		panic(fmt.Sprintf("failed to drain pipe for gofer.blockUntilNonblockingPipeHasWriter: got (%d, %v), wanted (1, nil)", n, err))
 	}
 	return true, nil

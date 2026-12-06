@@ -19,7 +19,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
@@ -36,19 +36,19 @@ func openNullNetNS(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	var st unix.Statfs_t
-	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
+	var st hostunix.Statfs_t
+	if err := hostunix.Fstatfs(int(f.Fd()), &st); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("statfs %q: %w", path, err)
 	}
-	if st.Type != unix.NSFS_MAGIC {
+	if st.Type != hostunix.NSFS_MAGIC {
 		f.Close()
 		return nil, fmt.Errorf("%q is not a namespace mount", path)
 	}
-	if nsType, err := unix.IoctlRetInt(int(f.Fd()), unix.NS_GET_NSTYPE); err != nil {
+	if nsType, err := hostunix.IoctlRetInt(int(f.Fd()), hostunix.NS_GET_NSTYPE); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("getting namespace type of %q: %w", path, err)
-	} else if nsType != unix.CLONE_NEWNET {
+	} else if nsType != hostunix.CLONE_NEWNET {
 		f.Close()
 		return nil, fmt.Errorf("%q is not a network namespace", path)
 	}
@@ -73,7 +73,7 @@ func pinNullNetNS(conf *config.Config, pid int) error {
 		return fmt.Errorf("creating mount point: %w", err)
 	}
 	_ = f.Close()
-	if err := unix.Mount(fmt.Sprintf("/proc/%d/ns/net", pid), path, "", unix.MS_BIND, ""); err != nil {
+	if err := hostunix.Mount(fmt.Sprintf("/proc/%d/ns/net", pid), path, "", hostunix.MS_BIND, ""); err != nil {
 		_ = os.Remove(path) // Best effort.
 		return fmt.Errorf("bind-mounting namespace of PID %d: %w", pid, err)
 	}

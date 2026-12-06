@@ -8,6 +8,7 @@ package(
 go_library(
     name = "console",
     srcs = [
+        "console_hurd.go",
         "console.go",
         "pty_linux.go",
     ],
@@ -16,6 +17,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "@com_github_creack_pty//:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],

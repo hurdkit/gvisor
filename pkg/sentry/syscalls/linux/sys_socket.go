@@ -18,11 +18,11 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -784,7 +784,7 @@ func fdsToHostFiles(ctx context.Context, fds []int) ([]*vfs.FileDescription, boo
 	for _, fd := range fds {
 		// Get flags. We do it here because they may be modified
 		// by subsequent functions.
-		fileFlags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(fd), unix.F_GETFL, 0)
+		fileFlags, _, errno := hostunix.Syscall(hostunix.SYS_FCNTL, uintptr(fd), hostunix.F_GETFL, 0)
 		if errno != 0 {
 			ctx.Warningf("Error retrieving host FD flags: %v", error(errno))
 			break
@@ -811,7 +811,7 @@ func fdsToHostFiles(ctx context.Context, fds []int) ([]*vfs.FileDescription, boo
 	// fds[len(files)] is the FD that failed. Depending on where host.NewFD
 	// failed, it may already be closed, so it isn't closed here.
 	for _, fd := range fds[len(files)+1:] {
-		unix.Close(fd)
+		hostunix.Close(fd)
 	}
 	return files, true
 }

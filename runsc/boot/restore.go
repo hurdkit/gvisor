@@ -24,7 +24,7 @@ import (
 	time2 "time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -511,7 +511,7 @@ func (r *restorer) restore(l *Loader) error {
 			if _, borrowed := borrowedFDs[rawFD]; !borrowed {
 				if _, closed := closedFDs[rawFD]; !closed {
 					closedFDs[rawFD] = struct{}{}
-					_ = unix.Close(rawFD)
+					_ = hostunix.Close(rawFD)
 				}
 			}
 		}

@@ -18,12 +18,12 @@ import (
 	goContext "context"
 	"sync"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/goid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -320,7 +320,7 @@ func linuxError(err error) error {
 	}
 	// The error may contain arbitrary errno values that can't be converted.
 	switch e := err.(type) {
-	case unix.Errno:
+	case hostunix.Errno:
 		if syserr.IsValid(e) {
 			return linuxerr.ErrorFromUnix(e)
 		}
@@ -687,9 +687,9 @@ func (conn *connection) handleInterruptReplyLocked(hdr *linux.FUSEHeaderOut, siz
 		return nil, linuxerr.EINVAL
 	}
 	switch hdr.Error {
-	case -int32(unix.ENOSYS):
+	case -int32(hostunix.ENOSYS):
 		conn.noInterrupt = true
-	case -int32(unix.EAGAIN):
+	case -int32(hostunix.EAGAIN):
 		if !fut.interrupted {
 			return nil, linuxerr.EINVAL
 		}
@@ -799,9 +799,9 @@ func (conn *connection) read(ctx context.Context, dst usermem.IOSequence) (int64
 		// The request is too large so we cannot process it. All requests must be
 		// smaller than the negotiated size as specified by Connection.MaxWrite set
 		// as part of the FUSE_INIT handshake.
-		errno := -int32(unix.EIO)
+		errno := -int32(hostunix.EIO)
 		if req.hdr.Opcode == linux.FUSE_SETXATTR {
-			errno = -int32(unix.E2BIG)
+			errno = -int32(hostunix.E2BIG)
 		}
 
 		if err := conn.sendError(ctx, errno, req.hdr.Unique); err != nil {

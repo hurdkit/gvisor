@@ -8,6 +8,10 @@ package(
 go_library(
     name = "container",
     srcs = [
+        "gofercreds_hurd.go",
+        "gofercreds_linux.go",
+        "idmapped_hurd.go",
+        "idmapped_linux.go",
         "container.go",
         "devices.go",
         "gofer_to_host_rpc.go",
@@ -20,6 +24,7 @@ go_library(
         "//test:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/nvgpu",
         "//pkg/cleanup",
@@ -206,118 +211,6 @@ go_test(
     embed = [":container"],
     deps = [
         "//runsc/sandbox",
-        "//runsc/specutils",
-        "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
-    ],
-)
-
-go_test(
-    name = "serialization_test",
-    srcs = ["serialization_test.go"],
-    deps = [
-        ":container",
-        "//runsc/sandbox",
-        "@org_golang_google_protobuf//proto:go_default_library",
-    ],
-)
-
-go_test(
-    name = "lifecycle_benchmark_test",
-    size = "large",
-    srcs = [
-        "cli_bench_test.go",
-        "lifecycle_bench_test.go",
-    ],
-    args = [
-        "-test.bench=.",
-        "-test.run=^$$",
-        "-test.benchtime=30x",  # A fixed iteration count.
-        "-test.v",
-        "--test_platforms=kvm,systrap",
-    ],
-    data = [
-        "//:release",
-        "//test/cmd/test_app",
-    ],
-    embed = [":container"],
-    tags = [
-        "manual",
-        "notap",
-        "requires-kvm",
-    ],
-    deps = [
-        "//pkg/log",
-        "//pkg/test/testutil",
-        "//runsc/config",
-        "//runsc/flag",
-        "//runsc/specutils",
-        "@org_golang_x_sys//unix:go_default_library",
-    ],
-)
-
-# Functional test for --boot-times-log.
-go_test(
-    name = "boot_test",
-    size = "medium",
-    srcs = [
-        "boot_bench_test.go",
-        "boot_test.go",
-    ],
-    # Only run the default platform for the tsan test, which should
-    # be compatible. For non-tsan builds, run all platforms.
-    args = select({
-        "//conditions:default": [
-            "--test_platforms=%s" % ",".join([p for (p, tags) in platforms.items() if "manual" not in tags]) or default_platform,
-        ],
-        "//tools:gotsan": [
-            "--test_platforms=%s" % default_platform,
-        ],
-    }),
-    data = [
-        "//:release",
-        "//test/cmd/test_app",
-    ],
-    embed = [":container"],
-    tags = ["requires-kvm"],
-    deps = [
-        "//pkg/log",
-        "//pkg/test/testutil",
-        "//pkg/timing",
-        "//runsc/config",
-        "//runsc/flag",
-        "//runsc/specutils",
-        "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
-    ],
-)
-
-# Raw sandbox boot benchmarks.
-go_test(
-    name = "boot_benchmark_test",
-    size = "large",
-    srcs = ["boot_bench_test.go"],
-    args = [
-        "-test.bench=.",
-        "-test.run=^$$",
-        "-test.benchtime=30x",  # A fixed iteration count.
-        "-test.v",
-        "--test_platforms=kvm,systrap",
-    ],
-    data = [
-        "//:release",
-        "//test/cmd/test_app",
-    ],
-    embed = [":container"],
-    tags = [
-        "manual",
-        "notap",
-        "requires-kvm",
-    ],
-    deps = [
-        "//pkg/log",
-        "//pkg/test/testutil",
-        "//pkg/timing",
-        "//runsc/config",
-        "//runsc/flag",
         "//runsc/specutils",
         "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
     ],

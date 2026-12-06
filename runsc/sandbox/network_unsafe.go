@@ -19,8 +19,8 @@ import (
 	"os"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 type ethtoolValue struct {
@@ -29,7 +29,7 @@ type ethtoolValue struct {
 }
 
 type ifreq struct {
-	ifrName [unix.IFNAMSIZ]byte
+	ifrName [hostunix.IFNAMSIZ]byte
 	ifrData *ethtoolValue
 }
 
@@ -42,7 +42,7 @@ func isGSOEnabled(fd int, intf string) (bool, error) {
 		cmd: _ETHTOOL_GGSO,
 	}
 
-	var name [unix.IFNAMSIZ]byte
+	var name [hostunix.IFNAMSIZ]byte
 	copy(name[:], []byte(intf))
 
 	ifr := ifreq{
@@ -50,7 +50,7 @@ func isGSOEnabled(fd int, intf string) (bool, error) {
 		ifrData: &val,
 	}
 
-	if _, _, err := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); err != 0 {
+	if _, _, err := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), hostunix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); err != 0 {
 		return false, err
 	}
 
@@ -59,20 +59,20 @@ func isGSOEnabled(fd int, intf string) (bool, error) {
 
 func writeNATBlob() (*os.File, error) {
 	// Open a socket to use with iptables.
-	iptSock, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_ICMP)
+	iptSock, err := hostunix.Socket(hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_ICMP)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open socket for iptables: %v", err)
 	}
-	defer unix.Close(iptSock)
+	defer hostunix.Close(iptSock)
 
 	// Get the iptables info.
 	var NATName [linux.XT_TABLE_MAXNAMELEN]byte
 	copy(NATName[:], []byte("nat\x00"))
 	natInfo := linux.IPTGetinfo{Name: NATName}
 	natInfoLen := int32(unsafe.Sizeof(linux.IPTGetinfo{}))
-	_, _, errno := unix.Syscall6(unix.SYS_GETSOCKOPT,
+	_, _, errno := hostunix.Syscall6(hostunix.SYS_GETSOCKOPT,
 		uintptr(iptSock),
-		unix.SOL_IP,
+		hostunix.SOL_IP,
 		linux.IPT_SO_GET_INFO,
 		uintptr(unsafe.Pointer(&natInfo)),
 		uintptr(unsafe.Pointer(&natInfoLen)),
@@ -86,9 +86,9 @@ func writeNATBlob() (*os.File, error) {
 	entriesBufLen := uint32(unsafe.Sizeof(entries)) + natInfo.Size
 	entriesBuf := make([]byte, entriesBufLen)
 	entries.MarshalUnsafe(entriesBuf[:unsafe.Sizeof(entries)])
-	_, _, errno = unix.Syscall6(unix.SYS_GETSOCKOPT,
+	_, _, errno = hostunix.Syscall6(hostunix.SYS_GETSOCKOPT,
 		uintptr(iptSock),
-		unix.SOL_IP,
+		hostunix.SOL_IP,
 		linux.IPT_SO_GET_ENTRIES,
 		uintptr(unsafe.Pointer(&entriesBuf[0])),
 		uintptr(unsafe.Pointer(&entriesBufLen)),

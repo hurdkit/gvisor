@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/google/subcommands"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -262,11 +262,11 @@ func copyPasstToSentry(sentry io.Writer, passt io.Reader) error {
 			continue
 		}
 		if _, err := sentry.Write(pkt); err != nil {
-			if errors.Is(err, unix.EMSGSIZE) || errors.Is(err, unix.ENOBUFS) {
+			if errors.Is(err, hostunix.EMSGSIZE) || errors.Is(err, hostunix.ENOBUFS) {
 				log.Debugf("Dropping %d-byte packet to the sandbox: %v", len(pkt), err)
 				continue
 			}
-			if errors.Is(err, unix.EPIPE) || errors.Is(err, unix.ECONNRESET) {
+			if errors.Is(err, hostunix.EPIPE) || errors.Is(err, hostunix.ECONNRESET) {
 				// The sentry closed its socket while passt still had
 				// packets for it. This is the normal shutdown order.
 				return errSentryClosed
@@ -288,7 +288,7 @@ func (r passtCopyResult) sandboxExited() bool {
 	if errors.Is(r.err, errSentryClosed) {
 		return true
 	}
-	return r.fromSentry && (errors.Is(r.err, io.EOF) || errors.Is(r.err, unix.ECONNRESET))
+	return r.fromSentry && (errors.Is(r.err, io.EOF) || errors.Is(r.err, hostunix.ECONNRESET))
 }
 
 // forwardPasst copies packets in both directions until one direction stops,
@@ -314,7 +314,7 @@ func forwardPasst(sentry, passt io.ReadWriteCloser, f *egressfilter.Filter) pass
 // that reads and writes use the Go runtime network poller. The returned file
 // owns fd.
 func newNonblockingFile(fd int, name string) (*os.File, error) {
-	if err := unix.SetNonblock(fd, true); err != nil {
+	if err := hostunix.SetNonblock(fd, true); err != nil {
 		return nil, fmt.Errorf("setting O_NONBLOCK on %s FD %d: %w", name, fd, err)
 	}
 	return os.NewFile(uintptr(fd), name), nil
@@ -328,15 +328,15 @@ func (n *Netgofer) runPasstMode(conf *config.Config) subcommands.ExitStatus {
 	// Set up both files before seccomp is installed.
 	sentry, err := newNonblockingFile(n.udsFD, "uds")
 	if err != nil {
-		_ = unix.Close(n.udsFD)
-		_ = unix.Close(n.passtFD)
+		_ = hostunix.Close(n.udsFD)
+		_ = hostunix.Close(n.passtFD)
 		log.Warningf("Failed to set up sandbox socket: %v", err)
 		return subcommands.ExitFailure
 	}
 	defer sentry.Close()
 	passt, err := newNonblockingFile(n.passtFD, "passt")
 	if err != nil {
-		_ = unix.Close(n.passtFD)
+		_ = hostunix.Close(n.passtFD)
 		log.Warningf("Failed to set up passt socket: %v", err)
 		return subcommands.ExitFailure
 	}

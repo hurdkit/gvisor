@@ -19,11 +19,11 @@ import (
 	"os"
 	"runtime"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hosttid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -45,10 +45,10 @@ var (
 //
 // These constants are only used in subprocess.go.
 const (
-	ERESTARTSYS           = unix.Errno(512)
-	ERESTARTNOINTR        = unix.Errno(513)
-	ERESTARTNOHAND        = unix.Errno(514)
-	ERESTART_RESTARTBLOCK = unix.Errno(516)
+	ERESTARTSYS           = hostunix.Errno(512)
+	ERESTARTNOINTR        = hostunix.Errno(513)
+	ERESTARTNOHAND        = hostunix.Errno(514)
+	ERESTART_RESTARTBLOCK = hostunix.Errno(516)
 )
 
 // globalPool exists to solve two distinct problems:
@@ -122,7 +122,7 @@ func (tp *threadPool) lookupOrCreate(currentTID int32, newThread func() *thread)
 	// threads never exiting.
 	for origTID, t := range tp.threads {
 		// Signal zero is an easy existence check.
-		if err := unix.Tgkill(unix.Getpid(), int(origTID), 0); err != nil {
+		if err := hostunix.Tgkill(hostunix.Getpid(), int(origTID), 0); err != nil {
 			// This thread has been abandoned; reuse it.
 			delete(tp.threads, origTID)
 			tp.threads[currentTID] = t
@@ -209,7 +209,7 @@ func newSubprocess(create func() (*thread, error)) (*subprocess, error) {
 			// (Hopefully nobody tgkilled it with a signal <
 			// SIGSTOP before the SIGSTOP was delivered, in which
 			// case that signal would be delivered before SIGSTOP.)
-			if sig := t.wait(stopped); sig != unix.SIGSTOP {
+			if sig := t.wait(stopped); sig != hostunix.SIGSTOP {
 				panic(fmt.Sprintf("error waiting for new clone: expected SIGSTOP, got %v", sig))
 			}
 
@@ -292,7 +292,7 @@ func (s *subprocess) newThread() *thread {
 
 // attach attaches to the thread.
 func (t *thread) attach() {
-	if _, _, errno := unix.RawSyscall6(unix.SYS_PTRACE, unix.PTRACE_ATTACH, uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
+	if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_PTRACE, hostunix.PTRACE_ATTACH, uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
 		panic(fmt.Sprintf("unable to attach: %v", errno))
 	}
 
@@ -300,7 +300,7 @@ func (t *thread) attach() {
 	// stopped from the SIGSTOP queued by CLONE_PTRACE (see inner loop of
 	// newSubprocess), so we always expect to see signal-delivery-stop with
 	// SIGSTOP.
-	if sig := t.wait(stopped); sig != unix.SIGSTOP {
+	if sig := t.wait(stopped); sig != hostunix.SIGSTOP {
 		panic(fmt.Sprintf("wait failed: expected SIGSTOP, got %v", sig))
 	}
 
@@ -324,7 +324,7 @@ func (t *thread) grabInitRegs() {
 //
 // Because the SIGSTOP is not suppressed, the thread will enter group-stop.
 func (t *thread) detach() {
-	if _, _, errno := unix.RawSyscall6(unix.SYS_PTRACE, unix.PTRACE_DETACH, uintptr(t.tid), 0, uintptr(unix.SIGSTOP), 0, 0); errno != 0 {
+	if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_PTRACE, hostunix.PTRACE_DETACH, uintptr(t.tid), 0, uintptr(hostunix.SIGSTOP), 0, 0); errno != 0 {
 		panic(fmt.Sprintf("can't detach new clone: %v", errno))
 	}
 }
@@ -354,8 +354,8 @@ func (t *thread) dumpAndPanic(message string) {
 
 func (t *thread) unexpectedStubExit() {
 	msg, err := t.getEventMessage()
-	status := unix.WaitStatus(msg)
-	if status.Signaled() && status.Signal() == unix.SIGKILL {
+	status := hostunix.WaitStatus(msg)
+	if status.Signaled() && status.Signal() == hostunix.SIGKILL {
 		// SIGKILL can be only sent by a user or OOM-killer. In both
 		// these cases, we don't need to panic. There is no reasons to
 		// think that something wrong in gVisor.
@@ -368,12 +368,12 @@ func (t *thread) unexpectedStubExit() {
 // wait waits for a stop event.
 //
 // Precondition: outcome is a valid waitOutcome.
-func (t *thread) wait(outcome waitOutcome) unix.Signal {
-	var status unix.WaitStatus
+func (t *thread) wait(outcome waitOutcome) hostunix.Signal {
+	var status hostunix.WaitStatus
 
 	for {
-		r, err := unix.Wait4(int(t.tid), &status, unix.WALL|unix.WUNTRACED, nil)
-		if err == unix.EINTR || err == unix.EAGAIN {
+		r, err := hostunix.Wait4(int(t.tid), &status, hostunix.WALL|hostunix.WUNTRACED, nil)
+		if err == hostunix.EINTR || err == hostunix.EAGAIN {
 			// Wait was interrupted; wait again.
 			continue
 		} else if err != nil {
@@ -391,12 +391,12 @@ func (t *thread) wait(outcome waitOutcome) unix.Signal {
 			if stopSig == 0 {
 				continue // Spurious stop.
 			}
-			if stopSig == unix.SIGTRAP {
-				if status.TrapCause() == unix.PTRACE_EVENT_EXIT {
+			if stopSig == hostunix.SIGTRAP {
+				if status.TrapCause() == hostunix.PTRACE_EVENT_EXIT {
 					t.unexpectedStubExit()
 				}
 				// Re-encode the trap cause the way it's expected.
-				return stopSig | unix.Signal(status.TrapCause()<<8)
+				return stopSig | hostunix.Signal(status.TrapCause()<<8)
 			}
 			// Not a trap signal.
 			return stopSig
@@ -404,7 +404,7 @@ func (t *thread) wait(outcome waitOutcome) unix.Signal {
 			if !status.Exited() && !status.Signaled() {
 				t.dumpAndPanic(fmt.Sprintf("ptrace status unexpected: got %v, wanted exited", status))
 			}
-			return unix.Signal(status.ExitStatus())
+			return hostunix.Signal(status.ExitStatus())
 		default:
 			// Should not happen.
 			t.dumpAndPanic(fmt.Sprintf("unknown outcome: %v", outcome))
@@ -419,7 +419,7 @@ func (t *thread) wait(outcome waitOutcome) unix.Signal {
 // manually created threads.
 func (t *thread) destroy() {
 	t.detach()
-	unix.Tgkill(int(t.tgid), int(t.tid), unix.Signal(unix.SIGKILL))
+	hostunix.Tgkill(int(t.tgid), int(t.tid), hostunix.Signal(hostunix.SIGKILL))
 	t.wait(killed)
 }
 
@@ -429,12 +429,12 @@ func (t *thread) init() {
 	// set PTRACE_O_EXITKILL to ensure that the unexpected exit of the
 	// sentry will immediately kill the associated stubs.
 	const PTRACE_O_EXITKILL = 0x100000
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_SETOPTIONS,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_SETOPTIONS,
 		uintptr(t.tid),
 		0,
-		unix.PTRACE_O_TRACESYSGOOD|unix.PTRACE_O_TRACEEXIT|PTRACE_O_EXITKILL,
+		hostunix.PTRACE_O_TRACESYSGOOD|hostunix.PTRACE_O_TRACEEXIT|PTRACE_O_EXITKILL,
 		0, 0)
 	if errno != 0 {
 		panic(fmt.Sprintf("ptrace set options failed: %v", errno))
@@ -456,17 +456,17 @@ func (t *thread) syscall(regs *arch.Registers) (uintptr, error) {
 		// Execute the syscall instruction. The task has to stop on the
 		// trap instruction which is right after the syscall
 		// instruction.
-		if _, _, errno := unix.RawSyscall6(unix.SYS_PTRACE, unix.PTRACE_CONT, uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
+		if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_PTRACE, hostunix.PTRACE_CONT, uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
 			panic(fmt.Sprintf("ptrace syscall-enter failed: %v", errno))
 		}
 
 		sig := t.wait(stopped)
-		if sig == unix.SIGTRAP {
+		if sig == hostunix.SIGTRAP {
 			// Reached syscall-enter-stop.
 			break
 		} else {
 			// Some other signal caused a thread stop; ignore.
-			if sig != unix.SIGSTOP && sig != unix.SIGCHLD {
+			if sig != hostunix.SIGSTOP && sig != hostunix.SIGCHLD {
 				log.Warningf("The thread %d:%d has been interrupted by %d", t.tgid, t.tid, sig)
 			}
 			continue
@@ -505,7 +505,7 @@ func (t *thread) syscallIgnoreInterrupt(
 
 // NotifyInterrupt implements interrupt.Receiver.NotifyInterrupt.
 func (t *thread) NotifyInterrupt() {
-	unix.Tgkill(int(t.tgid), int(t.tid), unix.Signal(platform.SignalInterrupt))
+	hostunix.Tgkill(int(t.tgid), int(t.tid), hostunix.Signal(platform.SignalInterrupt))
 }
 
 // switchToApp is called from the main SwitchToApp entrypoint.
@@ -555,16 +555,16 @@ func (s *subprocess) switchToApp(c *context, ac *arch.Context64) (bool, error) {
 	for {
 		// Start running until the next system call.
 		if isSingleStepping(regs) {
-			if _, _, errno := unix.RawSyscall6(
-				unix.SYS_PTRACE,
-				unix.PTRACE_SYSEMU_SINGLESTEP,
+			if _, _, errno := hostunix.RawSyscall6(
+				hostunix.SYS_PTRACE,
+				hostunix.PTRACE_SYSEMU_SINGLESTEP,
 				uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
 				return false, fmt.Errorf("ptrace sysemu failed: %w", errno)
 			}
 		} else {
-			if _, _, errno := unix.RawSyscall6(
-				unix.SYS_PTRACE,
-				unix.PTRACE_SYSEMU,
+			if _, _, errno := hostunix.RawSyscall6(
+				hostunix.SYS_PTRACE,
+				hostunix.PTRACE_SYSEMU,
 				uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
 				return false, fmt.Errorf("ptrace sysemu failed: %w", errno)
 			}
@@ -573,7 +573,7 @@ func (s *subprocess) switchToApp(c *context, ac *arch.Context64) (bool, error) {
 		// Wait for the syscall-enter stop.
 		sig := t.wait(stopped)
 
-		if sig == unix.SIGSTOP {
+		if sig == hostunix.SIGSTOP {
 			// SIGSTOP was delivered to another thread in the same thread
 			// group, which initiated another group stop. Just ignore it.
 			continue
@@ -594,7 +594,7 @@ func (s *subprocess) switchToApp(c *context, ac *arch.Context64) (bool, error) {
 		}
 
 		// Is it a system call?
-		if sig == (syscallEvent | unix.SIGTRAP) {
+		if sig == (syscallEvent | hostunix.SIGTRAP) {
 			s.arm64SyscallWorkaround(t, regs)
 
 			// Ensure registers are sane.
@@ -645,14 +645,14 @@ func (s *subprocess) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRa
 	}
 	var flags int
 	if precommit {
-		flags |= unix.MAP_POPULATE
+		flags |= hostunix.MAP_POPULATE
 	}
 	_, err = s.syscall(
-		unix.SYS_MMAP,
+		hostunix.SYS_MMAP,
 		arch.SyscallArgument{Value: uintptr(addr)},
 		arch.SyscallArgument{Value: uintptr(fr.Length())},
 		arch.SyscallArgument{Value: uintptr(at.Prot())},
-		arch.SyscallArgument{Value: uintptr(flags | unix.MAP_SHARED | unix.MAP_FIXED)},
+		arch.SyscallArgument{Value: uintptr(flags | hostunix.MAP_SHARED | hostunix.MAP_FIXED)},
 		arch.SyscallArgument{Value: uintptr(fd)},
 		arch.SyscallArgument{Value: uintptr(fr.Start)})
 	return err
@@ -679,7 +679,7 @@ func (s *subprocess) Unmap(addr hostarch.Addr, length uint64) {
 	}
 	s.mu.Unlock()
 	_, err := s.syscall(
-		unix.SYS_MUNMAP,
+		hostunix.SYS_MUNMAP,
 		arch.SyscallArgument{Value: uintptr(addr)},
 		arch.SyscallArgument{Value: uintptr(length)})
 	if err != nil {

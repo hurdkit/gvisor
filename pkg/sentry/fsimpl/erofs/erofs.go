@@ -31,7 +31,6 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -40,6 +39,7 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/refs"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -236,8 +236,8 @@ func getFDFromMountOptionsMap(ctx context.Context, mopts map[string]string) (int
 }
 
 func shouldUseReadForIO(ctx context.Context, imageFD int) (bool, error) {
-	var st unix.Statfs_t
-	if err := unix.Fstatfs(imageFD, &st); err != nil {
+	var st hostunix.Statfs_t
+	if err := hostunix.Fstatfs(imageFD, &st); err != nil {
 		// Detection is best-effort; fall back to reading via the mapping.
 		ctx.Warningf("erofs.shouldUseReadForIO: fstatfs failed, defaulting to using mmap for reads: %v", err)
 		return false, nil

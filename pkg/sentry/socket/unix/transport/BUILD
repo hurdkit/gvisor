@@ -68,6 +68,7 @@ go_template_instance(
 go_library(
     name = "transport",
     srcs = [
+        "host_hurd_unsafe.go",
         "connectioned.go",
         "connectioned_state.go",
         "connectionless.go",
@@ -87,6 +88,7 @@ go_library(
     ],
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/buffer",

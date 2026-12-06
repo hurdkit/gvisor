@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
@@ -98,7 +98,7 @@ func (r *Run) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomman
 	}
 
 	conf := args[0].(*config.Config)
-	waitStatus := args[1].(*unix.WaitStatus)
+	waitStatus := args[1].(*hostunix.WaitStatus)
 
 	if conf.Rootless {
 		if conf.Network == config.NetworkSandbox {

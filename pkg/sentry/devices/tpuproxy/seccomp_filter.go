@@ -15,27 +15,27 @@
 package tpuproxy
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/gasket"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 // Filters returns seccomp-bpf filters for this package.
 func Filters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_OPENAT: seccomp.PerArg{
+		hostunix.SYS_OPENAT: seccomp.PerArg{
 			// All paths that we openat() are absolute, so we pass a dirfd
 			// of -1 (which is invalid for relative paths, but ignored for
 			// absolute paths) to hedge against bugs involving AT_FDCWD or
 			// real dirfds.
 			seccomp.EqualTo(^uintptr(0)),
 			seccomp.AnyValue{},
-			seccomp.MaskedEqual(unix.O_CREAT|unix.O_NOFOLLOW, unix.O_NOFOLLOW),
+			seccomp.MaskedEqual(hostunix.O_CREAT|hostunix.O_NOFOLLOW, hostunix.O_NOFOLLOW),
 			seccomp.AnyValue{},
 		},
-		unix.SYS_GETDENTS64: seccomp.MatchAll{},
-		unix.SYS_EVENTFD2: seccomp.Or{
+		hostunix.SYS_GETDENTS64: seccomp.MatchAll{},
+		hostunix.SYS_EVENTFD2: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.AnyValue{},
 				seccomp.EqualTo(linux.EFD_NONBLOCK),
@@ -45,7 +45,7 @@ func Filters() seccomp.SyscallRules {
 				seccomp.EqualTo(linux.EFD_NONBLOCK | linux.EFD_SEMAPHORE),
 			},
 		},
-		unix.SYS_MREMAP: seccomp.PerArg{
+		hostunix.SYS_MREMAP: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.EqualTo(0), /* old_size */
 			seccomp.AnyValue{},
@@ -53,17 +53,17 @@ func Filters() seccomp.SyscallRules {
 			seccomp.AnyValue{},
 			seccomp.EqualTo(0),
 		},
-		unix.SYS_MMAP: seccomp.PerArg{
+		hostunix.SYS_MMAP: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.EqualTo(linux.PROT_READ | linux.PROT_WRITE),
 			seccomp.EqualTo(linux.MAP_SHARED | linux.MAP_LOCKED),
 			seccomp.NonNegativeFD{},
 		},
-		unix.SYS_MUNMAP:   seccomp.MatchAll{},
-		unix.SYS_PREAD64:  seccomp.MatchAll{},
-		unix.SYS_PWRITE64: seccomp.MatchAll{},
-		unix.SYS_IOCTL: seccomp.Or{
+		hostunix.SYS_MUNMAP:   seccomp.MatchAll{},
+		hostunix.SYS_PREAD64:  seccomp.MatchAll{},
+		hostunix.SYS_PWRITE64: seccomp.MatchAll{},
+		hostunix.SYS_IOCTL: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.EqualTo(linux.VFIO_CHECK_EXTENSION),

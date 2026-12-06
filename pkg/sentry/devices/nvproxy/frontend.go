@@ -17,7 +17,6 @@ package nvproxy
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -26,6 +25,7 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -70,7 +70,7 @@ func (dev *frontendDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.D
 	fd.internalEntry.Init(fd, waiter.AllEvents)
 	fd.internalQueue.EventRegister(&fd.internalEntry)
 	if err := fdnotifier.AddFD(fd.hostFD, &fd.internalQueue); err != nil {
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, vfsd, &vfs.FileDescriptionOptions{
@@ -78,7 +78,7 @@ func (dev *frontendDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.D
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(fd.hostFD)
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	fd.memmapFile.SetFD(int(fd.hostFD))
@@ -529,7 +529,7 @@ func (fd *dmaBufFDWrapper) DMABufHostFD() int {
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (fd *dmaBufFDWrapper) Release(ctx context.Context) {
-	unix.Close(int(fd.hostFD))
+	hostunix.Close(int(fd.hostFD))
 }
 
 // newDMABufFDWrapper takes ownership of hostFD, wraps it in an application
@@ -543,7 +543,7 @@ func newDMABufFDWrapper(t *kernel.Task, hostFD int32) (int32, error) {
 	if err := w.vfsfd.Init(w, linux.O_RDWR, t.Credentials(), vd.Mount(), vd.Dentry(), &vfs.FileDescriptionOptions{
 		UseDentryMetadata: true,
 	}); err != nil {
-		unix.Close(int(hostFD))
+		hostunix.Close(int(hostFD))
 		return -1, err
 	}
 	defer w.vfsfd.DecRef(t)
@@ -745,7 +745,7 @@ type appMirror struct {
 
 func (am *appMirror) release(ctx context.Context) {
 	if am.m != 0 {
-		if _, _, errno := unix.RawSyscall(unix.SYS_MUNMAP, am.m, am.len, 0); errno != 0 {
+		if _, _, errno := hostunix.RawSyscall(hostunix.SYS_MUNMAP, am.m, am.len, 0); errno != 0 {
 			ctx.Warningf("nvproxy: failed to unmap %#x-%#x: %v", am.m, am.m+am.len, errno)
 		}
 	}
@@ -789,7 +789,7 @@ func mirrorAppRange(ctx context.Context, t *kernel.Task, ar hostarch.AddrRange, 
 				align = true
 			}
 		}
-		res, _, errno := unix.RawSyscall6(unix.SYS_MMAP, 0 /* addr */, resLen, unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS, ^uintptr(0) /* fd */, 0 /* offset */)
+		res, _, errno := hostunix.RawSyscall6(hostunix.SYS_MMAP, 0 /* addr */, resLen, hostunix.PROT_NONE, hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS, ^uintptr(0) /* fd */, 0 /* offset */)
 		if errno != 0 {
 			return appMirror{}, 0, errno
 		}
@@ -808,7 +808,7 @@ func mirrorAppRange(ctx context.Context, t *kernel.Task, ar hostarch.AddrRange, 
 			}
 			for !ims.IsEmpty() {
 				im := ims.Head()
-				if _, _, errno := unix.RawSyscall6(unix.SYS_MREMAP, im.Addr(), 0 /* old_size */, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
+				if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_MREMAP, im.Addr(), 0 /* old_size */, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
 					return appMirror{}, 0, errno
 				}
 				sentryAddr += uintptr(im.Len())
@@ -838,11 +838,11 @@ func mirrorAppRange(ctx context.Context, t *kernel.Task, ar hostarch.AddrRange, 
 		// MADV_POPULATE_WRITE, matching the access type of the pin;
 		// mm/madvise.c:madvise_populate() => mm/gup.c:faultin_page_range()
 		// does pass FOLL_UNLOCKABLE to __get_user_pages_locked().
-		advice := unix.MADV_POPULATE_READ
+		advice := hostunix.MADV_POPULATE_READ
 		if at.Write {
-			advice = unix.MADV_POPULATE_WRITE
+			advice = hostunix.MADV_POPULATE_WRITE
 		}
-		if _, _, errno := unix.Syscall(unix.SYS_MADVISE, m, uintptr(ar.Length()), uintptr(advice)); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_MADVISE, m, uintptr(ar.Length()), uintptr(advice)); errno != 0 {
 			if !madvPopulateDisabled.Swap(true) {
 				log.Infof("PERF: nvproxy: disabling MADV_POPULATE_READ/WRITE before host driver pinning: %s", errno)
 			}

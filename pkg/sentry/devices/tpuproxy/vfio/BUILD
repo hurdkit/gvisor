@@ -23,6 +23,7 @@ go_library(
         "//pkg/sentry:internal",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/cleanup",
         "//pkg/context",

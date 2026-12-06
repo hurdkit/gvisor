@@ -17,7 +17,7 @@ package systrap
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -58,15 +58,15 @@ func (p *sysmsgThread) sysmsgPerThreadMemAddr() uintptr {
 
 // mapStack maps a sysmsg stack into the thread address space.
 func (p *sysmsgThread) mapStack(addr uintptr, readOnly bool) error {
-	prot := uintptr(unix.PROT_READ)
+	prot := uintptr(hostunix.PROT_READ)
 	if !readOnly {
-		prot |= unix.PROT_WRITE
+		prot |= hostunix.PROT_WRITE
 	}
-	_, err := p.thread.syscallIgnoreInterrupt(&p.thread.initRegs, unix.SYS_MMAP,
+	_, err := p.thread.syscallIgnoreInterrupt(&p.thread.initRegs, hostunix.SYS_MMAP,
 		arch.SyscallArgument{Value: addr},
 		arch.SyscallArgument{Value: uintptr(p.stackRange.Length())},
 		arch.SyscallArgument{Value: prot},
-		arch.SyscallArgument{Value: unix.MAP_SHARED | unix.MAP_FILE | unix.MAP_FIXED},
+		arch.SyscallArgument{Value: hostunix.MAP_SHARED | hostunix.MAP_FILE | hostunix.MAP_FIXED},
 		arch.SyscallArgument{Value: uintptr(p.subproc.memoryFile.FD())},
 		arch.SyscallArgument{Value: uintptr(p.stackRange.Start)})
 	return err
@@ -74,12 +74,12 @@ func (p *sysmsgThread) mapStack(addr uintptr, readOnly bool) error {
 
 // mapPrivateStack maps a private stack into the thread address space.
 func (p *sysmsgThread) mapPrivateStack(addr uintptr, size uintptr) error {
-	prot := uintptr(unix.PROT_READ | unix.PROT_WRITE)
-	_, err := p.thread.syscallIgnoreInterrupt(&p.thread.initRegs, unix.SYS_MMAP,
+	prot := uintptr(hostunix.PROT_READ | hostunix.PROT_WRITE)
+	_, err := p.thread.syscallIgnoreInterrupt(&p.thread.initRegs, hostunix.SYS_MMAP,
 		arch.SyscallArgument{Value: addr},
 		arch.SyscallArgument{Value: size},
 		arch.SyscallArgument{Value: prot},
-		arch.SyscallArgument{Value: unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_FIXED},
+		arch.SyscallArgument{Value: hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_FIXED},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0})
 	return err

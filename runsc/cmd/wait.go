@@ -22,7 +22,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
@@ -141,7 +141,7 @@ func (wt *Wait) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		return subcommands.ExitSuccess
 	}
 
-	var waitStatus unix.WaitStatus
+	var waitStatus hostunix.WaitStatus
 	switch {
 	// Wait on the whole container.
 	case wt.rootPID == unsetPID && wt.pid == unsetPID:
@@ -183,7 +183,7 @@ type waitResult struct {
 
 // exitStatus returns the correct exit status for a process based on if it
 // was signaled or exited cleanly.
-func exitStatus(status unix.WaitStatus) int {
+func exitStatus(status hostunix.WaitStatus) int {
 	if status.Signaled() {
 		return 128 + int(status.Signal())
 	}

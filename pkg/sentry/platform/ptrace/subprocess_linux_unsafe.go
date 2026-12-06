@@ -21,16 +21,16 @@ package ptrace
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // unmaskAllSignals unmasks all signals on the current thread.
 //
 //go:norace
 //go:nosplit
-func unmaskAllSignals() unix.Errno {
+func unmaskAllSignals() hostunix.Errno {
 	var set linux.SignalSet
-	_, _, errno := unix.RawSyscall6(unix.SYS_RT_SIGPROCMASK, linux.SIG_SETMASK, uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
+	_, _, errno := hostunix.RawSyscall6(hostunix.SYS_RT_SIGPROCMASK, linux.SIG_SETMASK, uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
 	return errno
 }

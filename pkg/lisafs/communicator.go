@@ -17,7 +17,7 @@ package lisafs
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -66,10 +66,10 @@ type fdTracker struct {
 // DonateFD implements Communicator.DonateFD.
 func (d *fdTracker) DonateFD(fd int) {
 	// Try to make the FD non-blocking.
-	if err := unix.SetNonblock(fd, true); err != nil && err != unix.EBADF {
+	if err := hostunix.SetNonblock(fd, true); err != nil && err != hostunix.EBADF {
 		// This may fail if fd was opened with O_PATH, because fcntl(F_SETFL) fails
 		// with EBADF on O_PATH FDs.
-		log.Warningf("DonateFD: unix.SetNonblock() failed on FD %d: %v", fd, err)
+		log.Warningf("DonateFD: hostunix.SetNonblock() failed on FD %d: %v", fd, err)
 	}
 	d.TrackFD(fd)
 }

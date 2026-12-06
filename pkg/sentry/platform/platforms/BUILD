@@ -11,6 +11,7 @@ package(
 exempt_go_library(
     name = "platforms",
     srcs = [
+        "platforms_hurd.go",
         "platforms.go",
         "platforms_amd64.go",
         "platforms_darwin.go",
@@ -41,6 +42,7 @@ go_test(
     srcs = ["platforms_test.go"],
     embed = [":platforms"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sentry/platform",
         "//pkg/sentry/platform/platformdesc",
     ],

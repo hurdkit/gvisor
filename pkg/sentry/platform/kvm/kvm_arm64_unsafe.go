@@ -21,9 +21,9 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostos"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -35,7 +35,7 @@ var (
 
 func updateSystemValues(fd int) error {
 	// Extract the mmap size.
-	sz, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(fd), KVM_GET_VCPU_MMAP_SIZE, 0)
+	sz, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(fd), KVM_GET_VCPU_MMAP_SIZE, 0)
 	if errno != 0 {
 		return fmt.Errorf("getting VCPU mmap size: %v", errno)
 	}
@@ -47,9 +47,9 @@ func updateSystemValues(fd int) error {
 	// generic vCPU features to be enabled together, so require both
 	// capabilities.
 	pacAddress, addressErrno := hostsyscall.RawSyscall(
-		unix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_PTRAUTH_ADDRESS)
+		hostunix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_PTRAUTH_ADDRESS)
 	pacGeneric, genericErrno := hostsyscall.RawSyscall(
-		unix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_PTRAUTH_GENERIC)
+		hostunix.SYS_IOCTL, uintptr(fd), KVM_CHECK_EXTENSION, _KVM_CAP_ARM_PTRAUTH_GENERIC)
 	hasPtrauth = addressErrno == 0 && genericErrno == 0 && pacAddress > 0 && pacGeneric > 0
 
 	// Success.
@@ -78,12 +78,12 @@ func vvarMemslotUnusable(kvmFd int) bool {
 		return false
 	}
 
-	vmFd, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(kvmFd), KVM_CREATE_VM, 0)
+	vmFd, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(kvmFd), KVM_CREATE_VM, 0)
 	if errno != 0 {
 		// We will re-fail on the actual VM creation.
 		return false
 	}
-	defer hostsyscall.RawSyscall(unix.SYS_CLOSE, vmFd, 0, 0)
+	defer hostsyscall.RawSyscall(hostunix.SYS_CLOSE, vmFd, 0, 0)
 
 	userRegion := userMemoryRegion{
 		slot:          0,
@@ -92,6 +92,6 @@ func vvarMemslotUnusable(kvmFd int) bool {
 		memorySize:    uint64(vvar.length),
 		userspaceAddr: uint64(uintptr(vvar.virtual)),
 	}
-	_, errno = hostsyscall.RawSyscall(unix.SYS_IOCTL, vmFd, KVM_SET_USER_MEMORY_REGION, uintptr(unsafe.Pointer(&userRegion)))
+	_, errno = hostsyscall.RawSyscall(hostunix.SYS_IOCTL, vmFd, KVM_SET_USER_MEMORY_REGION, uintptr(unsafe.Pointer(&userRegion)))
 	return errno != 0
 }

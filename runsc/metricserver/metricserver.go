@@ -390,7 +390,7 @@ func sufficientlyEqualStats(s1, s2 os.FileInfo) bool {
 		return false
 	}
 	if ok1 && ok2 {
-		if statT1.Dev != statT2.Dev {
+		if !sameDevice(statT1, statT2) {
 			return false
 		}
 		if statT1.Ino != statT2.Ino {
@@ -997,7 +997,7 @@ func (s *Server) Run(ctx context.Context) error {
 			if beforeBindSt.Sys() != nil && afterBindSt.Sys() != nil {
 				beforeSt, beforeStOk := beforeBindSt.Sys().(*syscall.Stat_t)
 				afterSt, afterStOk := beforeBindSt.Sys().(*syscall.Stat_t)
-				if beforeStOk && afterStOk && beforeSt.Dev == afterSt.Dev && beforeSt.Ino == afterSt.Ino {
+				if beforeStOk && afterStOk && sameDevice(beforeSt, afterSt) && beforeSt.Ino == afterSt.Ino {
 					// Socket file is the same before and after binding, so we should not consider ourselves
 					// the owner of it.
 					ownUDS = false

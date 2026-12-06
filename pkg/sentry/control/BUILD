@@ -10,6 +10,7 @@ proto_library(
     srcs = ["control.proto"],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "@com_google_protobuf//:timestamp_proto",
     ],
 )

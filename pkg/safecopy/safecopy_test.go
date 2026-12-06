@@ -22,7 +22,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // Size of a page in bytes. Cloned from hostarch.PageSize to avoid a circular
@@ -223,12 +223,12 @@ func TestCompareAndSwapUint32AlignmentError(t *testing.T) {
 // withSegvErrorTestMapping calls fn with a two-page mapping. The first page
 // contains random data, and the second page generates SIGSEGV when accessed.
 func withSegvErrorTestMapping(t *testing.T, fn func(m []byte)) {
-	mapping, err := unix.Mmap(-1, 0, 2*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANONYMOUS|unix.MAP_PRIVATE)
+	mapping, err := hostunix.MmapN(-1, 0, 2*pageSize, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 	}
-	defer unix.Munmap(mapping)
-	if err := unix.Mprotect(mapping[pageSize:], unix.PROT_NONE); err != nil {
+	defer hostunix.Munmap(mapping)
+	if err := hostunix.Mprotect(mapping[pageSize:], hostunix.PROT_NONE); err != nil {
 		t.Fatalf("Mprotect failed: %v", err)
 	}
 	initRandom(mapping[:pageSize])
@@ -247,11 +247,11 @@ func withBusErrorTestMapping(t *testing.T, fn func(m []byte)) {
 	if err := f.Truncate(pageSize); err != nil {
 		t.Fatalf("Truncate failed: %v", err)
 	}
-	mapping, err := unix.Mmap(int(f.Fd()), 0, 2*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	mapping, err := hostunix.MmapN(int(f.Fd()), 0, 2*pageSize, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 	}
-	defer unix.Munmap(mapping)
+	defer hostunix.Munmap(mapping)
 	initRandom(mapping[:pageSize])
 
 	fn(mapping)
@@ -536,12 +536,12 @@ func TestZeroOutLengths(t *testing.T) {
 func TestZeroOutLengthsFault(t *testing.T) {
 	// Test that ZeroOut zeroes everything before a SIGSEGV or SIGBUS at
 	// various points in a range.
-	ps := unix.Getpagesize()
+	ps := hostunix.Getpagesize()
 	for _, c := range zeroOutCases {
 		size := (2*ps + c.length + ps - 1) &^ (ps - 1)
 		ones := bytes.Repeat([]byte{0xff}, size)
 		zeros := make([]byte, size)
-		for _, sig := range []unix.Signal{unix.SIGSEGV, unix.SIGBUS} {
+		for _, sig := range []hostunix.Signal{hostunix.SIGSEGV, hostunix.SIGBUS} {
 			for _, off := range c.faultOffs {
 				faultOff := (off + ps - 1) &^ (ps - 1)
 				for _, start := range []int{0, 1, 15, ps - 1500, ps - 16, ps - 15, ps - 1, ps + 1} {
@@ -552,32 +552,32 @@ func TestZeroOutLengthsFault(t *testing.T) {
 					t.Run(fmt.Sprintf("%v at %#x from %#x in %#x", sig, faultOff, start, c.length), func(t *testing.T) {
 						var m []byte
 						var err error
-						if sig == unix.SIGSEGV {
-							m, err = unix.Mmap(-1, 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANONYMOUS|unix.MAP_PRIVATE)
+						if sig == hostunix.SIGSEGV {
+							m, err = hostunix.MmapN(-1, 0, size, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE)
 							if err != nil {
 								t.Fatalf("Mmap failed: %v", err)
 							}
-							defer unix.Munmap(m)
-							if err := unix.Mprotect(m[faultOff:], unix.PROT_NONE); err != nil {
+							defer hostunix.Munmap(m)
+							if err := hostunix.Mprotect(m[faultOff:], hostunix.PROT_NONE); err != nil {
 								t.Fatalf("Mprotect failed: %v", err)
 							}
 						} else {
-							fd, err := unix.MemfdCreate("safecopy_test", 0)
+							fd, err := hostunix.MemfdCreate("safecopy_test", 0)
 							if err != nil {
 								t.Fatalf("MemfdCreate failed: %v", err)
 							}
-							defer unix.Close(fd)
-							if err := unix.Ftruncate(fd, int64(faultOff)); err != nil {
+							defer hostunix.Close(fd)
+							if err := hostunix.Ftruncate(fd, int64(faultOff)); err != nil {
 								t.Fatalf("Ftruncate failed: %v", err)
 							}
-							m, err = unix.Mmap(fd, 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+							m, err = hostunix.MmapN(fd, 0, size, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 							if err != nil {
 								t.Fatalf("Mmap failed: %v", err)
 							}
-							defer unix.Munmap(m)
+							defer hostunix.Munmap(m)
 							// A huge page could extend past EOF. Kernels
 							// without THP reject this advice.
-							if err := unix.Madvise(m, unix.MADV_NOHUGEPAGE); err != nil && err != unix.EINVAL {
+							if err := hostunix.Madvise(m, hostunix.MADV_NOHUGEPAGE); err != nil && err != hostunix.EINVAL {
 								t.Fatalf("Madvise failed: %v", err)
 							}
 						}
@@ -592,7 +592,7 @@ func TestZeroOutLengthsFault(t *testing.T) {
 							t.Errorf("Unexpected write length: got %v, want %v", n, want)
 						}
 						var want error = SegvError{fault}
-						if sig == unix.SIGBUS {
+						if sig == hostunix.SIGBUS {
 							want = BusError{fault}
 						}
 						if err != want {

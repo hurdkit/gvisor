@@ -15,45 +15,45 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 // allowedSyscalls is the set of syscalls that the filter allows in all modes.
 // A syscall that only one mode needs belongs in the filters of that mode.
 var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-	unix.SYS_CLOCK_GETTIME: seccomp.MatchAll{},
-	unix.SYS_CLOSE:         seccomp.MatchAll{},
-	unix.SYS_EPOLL_CREATE1: seccomp.MatchAll{},
-	unix.SYS_EPOLL_CTL:     seccomp.MatchAll{},
-	unix.SYS_EPOLL_PWAIT: seccomp.PerArg{
+	hostunix.SYS_CLOCK_GETTIME: seccomp.MatchAll{},
+	hostunix.SYS_CLOSE:         seccomp.MatchAll{},
+	hostunix.SYS_EPOLL_CREATE1: seccomp.MatchAll{},
+	hostunix.SYS_EPOLL_CTL:     seccomp.MatchAll{},
+	hostunix.SYS_EPOLL_PWAIT: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_EVENTFD2: seccomp.PerArg{
+	hostunix.SYS_EVENTFD2: seccomp.PerArg{
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_EXIT:       seccomp.MatchAll{},
-	unix.SYS_EXIT_GROUP: seccomp.MatchAll{},
-	unix.SYS_FCNTL: seccomp.Or{
+	hostunix.SYS_EXIT:       seccomp.MatchAll{},
+	hostunix.SYS_EXIT_GROUP: seccomp.MatchAll{},
+	hostunix.SYS_FCNTL: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_GETFL),
+			seccomp.EqualTo(hostunix.F_GETFL),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_SETFL),
+			seccomp.EqualTo(hostunix.F_SETFL),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_GETFD),
+			seccomp.EqualTo(hostunix.F_GETFD),
 		},
 	},
-	unix.SYS_FUTEX: seccomp.Or{
+	hostunix.SYS_FUTEX: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.EqualTo(linux.FUTEX_WAIT | linux.FUTEX_PRIVATE_FLAG),
@@ -71,61 +71,61 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 	},
 	// getcpu is used by some versions of the Go runtime and by the hostcpu
 	// package on arm64.
-	unix.SYS_GETCPU: seccomp.PerArg{
+	hostunix.SYS_GETCPU: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.EqualTo(0),
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_GETPID:       seccomp.MatchAll{},
-	unix.SYS_GETRANDOM:    seccomp.MatchAll{},
-	unix.SYS_GETTID:       seccomp.MatchAll{},
-	unix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
-	unix.SYS_MADVISE:      seccomp.MatchAll{},
-	unix.SYS_MMAP: seccomp.Or{
+	hostunix.SYS_GETPID:       seccomp.MatchAll{},
+	hostunix.SYS_GETRANDOM:    seccomp.MatchAll{},
+	hostunix.SYS_GETTID:       seccomp.MatchAll{},
+	hostunix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
+	hostunix.SYS_MADVISE:      seccomp.MatchAll{},
+	hostunix.SYS_MMAP: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_FIXED),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_FIXED),
 		},
 		seccomp.PerArg{ // Used by vdso getrandom().
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.PROT_WRITE | unix.PROT_READ),
-			seccomp.EqualTo(linux.MAP_DROPPABLE | unix.MAP_ANONYMOUS),
+			seccomp.EqualTo(hostunix.PROT_WRITE | hostunix.PROT_READ),
+			seccomp.EqualTo(linux.MAP_DROPPABLE | hostunix.MAP_ANONYMOUS),
 		},
 	},
-	unix.SYS_MPROTECT:  seccomp.MatchAll{},
-	unix.SYS_MUNMAP:    seccomp.MatchAll{},
-	unix.SYS_NANOSLEEP: seccomp.MatchAll{},
-	unix.SYS_PRCTL: seccomp.PerArg{
-		seccomp.EqualTo(unix.PR_SET_VMA),
-		seccomp.EqualTo(unix.PR_SET_VMA_ANON_NAME),
+	hostunix.SYS_MPROTECT:  seccomp.MatchAll{},
+	hostunix.SYS_MUNMAP:    seccomp.MatchAll{},
+	hostunix.SYS_NANOSLEEP: seccomp.MatchAll{},
+	hostunix.SYS_PRCTL: seccomp.PerArg{
+		seccomp.EqualTo(hostunix.PR_SET_VMA),
+		seccomp.EqualTo(hostunix.PR_SET_VMA_ANON_NAME),
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 	},
 	// Used by Go's automatic GOMAXPROCS updater to read cgroup CPU limits.
-	unix.SYS_PREAD64:         seccomp.MatchAll{},
-	unix.SYS_READ:            seccomp.MatchAll{},
-	unix.SYS_RESTART_SYSCALL: seccomp.MatchAll{},
+	hostunix.SYS_PREAD64:         seccomp.MatchAll{},
+	hostunix.SYS_READ:            seccomp.MatchAll{},
+	hostunix.SYS_RESTART_SYSCALL: seccomp.MatchAll{},
 	// May be used by the runtime during panic().
-	unix.SYS_RT_SIGACTION:   seccomp.MatchAll{},
-	unix.SYS_RT_SIGPROCMASK: seccomp.MatchAll{},
-	unix.SYS_RT_SIGRETURN:   seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGACTION:   seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGPROCMASK: seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGRETURN:   seccomp.MatchAll{},
 	// Used by Go's automatic GOMAXPROCS updater.
-	unix.SYS_SCHED_GETAFFINITY: seccomp.PerArg{
+	hostunix.SYS_SCHED_GETAFFINITY: seccomp.PerArg{
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_SCHED_YIELD: seccomp.MatchAll{},
-	unix.SYS_SIGALTSTACK: seccomp.MatchAll{},
-	unix.SYS_WRITE:       seccomp.MatchAll{},
+	hostunix.SYS_SCHED_YIELD: seccomp.MatchAll{},
+	hostunix.SYS_SIGALTSTACK: seccomp.MatchAll{},
+	hostunix.SYS_WRITE:       seccomp.MatchAll{},
 })
 
 // proxyModeFilters returns the syscalls that the filter allows only in proxy
@@ -134,108 +134,108 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 func proxyModeFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 		// connect does not constrain the destination address since it is dynamic. Address filtering is handled in Go.
-		unix.SYS_CONNECT:     seccomp.MatchAll{},
-		unix.SYS_GETPEERNAME: seccomp.MatchAll{},
-		unix.SYS_GETSOCKNAME: seccomp.MatchAll{},
-		unix.SYS_GETSOCKOPT: seccomp.PerArg{
+		hostunix.SYS_CONNECT:     seccomp.MatchAll{},
+		hostunix.SYS_GETPEERNAME: seccomp.MatchAll{},
+		hostunix.SYS_GETSOCKNAME: seccomp.MatchAll{},
+		hostunix.SYS_GETSOCKOPT: seccomp.PerArg{
 			seccomp.AnyValue{}, // fd
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_ERROR),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_ERROR),
 		},
-		unix.SYS_PPOLL: seccomp.MatchAll{},
-		unix.SYS_READV: seccomp.MatchAll{},
-		unix.SYS_RECVMMSG: seccomp.PerArg{
+		hostunix.SYS_PPOLL: seccomp.MatchAll{},
+		hostunix.SYS_READV: seccomp.MatchAll{},
+		hostunix.SYS_RECVMMSG: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MSG_DONTWAIT),
+			seccomp.EqualTo(hostunix.MSG_DONTWAIT),
 		},
-		unix.SYS_SENDMMSG: seccomp.PerArg{
+		hostunix.SYS_SENDMMSG: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MSG_DONTWAIT),
+			seccomp.EqualTo(hostunix.MSG_DONTWAIT),
 		},
-		unix.SYS_SETSOCKOPT: seccomp.Or{
+		hostunix.SYS_SETSOCKOPT: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.SOL_SOCKET),
-				seccomp.EqualTo(unix.SO_BROADCAST),
+				seccomp.EqualTo(hostunix.SOL_SOCKET),
+				seccomp.EqualTo(hostunix.SO_BROADCAST),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.SOL_SOCKET),
-				seccomp.EqualTo(unix.SO_KEEPALIVE),
+				seccomp.EqualTo(hostunix.SOL_SOCKET),
+				seccomp.EqualTo(hostunix.SO_KEEPALIVE),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.IPPROTO_IPV6),
-				seccomp.EqualTo(unix.IPV6_V6ONLY),
+				seccomp.EqualTo(hostunix.IPPROTO_IPV6),
+				seccomp.EqualTo(hostunix.IPV6_V6ONLY),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.IPPROTO_TCP),
-				seccomp.EqualTo(unix.TCP_KEEPINTVL),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.TCP_KEEPINTVL),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.IPPROTO_TCP),
-				seccomp.EqualTo(unix.TCP_KEEPIDLE),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.TCP_KEEPIDLE),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.IPPROTO_TCP),
-				seccomp.EqualTo(unix.TCP_KEEPCNT),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.TCP_KEEPCNT),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{}, // fd
-				seccomp.EqualTo(unix.IPPROTO_TCP),
-				seccomp.EqualTo(unix.TCP_NODELAY),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.TCP_NODELAY),
 			},
 		},
-		unix.SYS_SHUTDOWN: seccomp.MatchAll{},
-		unix.SYS_SOCKET: seccomp.Or{
+		hostunix.SYS_SHUTDOWN: seccomp.MatchAll{},
+		hostunix.SYS_SOCKET: seccomp.Or{
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET),
-				seccomp.EqualTo(unix.SOCK_STREAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.AF_INET),
+				seccomp.EqualTo(hostunix.SOCK_STREAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET),
-				seccomp.EqualTo(unix.SOCK_STREAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
-				seccomp.EqualTo(unix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.AF_INET),
+				seccomp.EqualTo(hostunix.SOCK_STREAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET),
-				seccomp.EqualTo(unix.SOCK_DGRAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.AF_INET),
+				seccomp.EqualTo(hostunix.SOCK_DGRAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET),
-				seccomp.EqualTo(unix.SOCK_DGRAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
-				seccomp.EqualTo(unix.IPPROTO_UDP),
+				seccomp.EqualTo(hostunix.AF_INET),
+				seccomp.EqualTo(hostunix.SOCK_DGRAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.IPPROTO_UDP),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET6),
-				seccomp.EqualTo(unix.SOCK_STREAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.AF_INET6),
+				seccomp.EqualTo(hostunix.SOCK_STREAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET6),
-				seccomp.EqualTo(unix.SOCK_STREAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
-				seccomp.EqualTo(unix.IPPROTO_TCP),
+				seccomp.EqualTo(hostunix.AF_INET6),
+				seccomp.EqualTo(hostunix.SOCK_STREAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.IPPROTO_TCP),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET6),
-				seccomp.EqualTo(unix.SOCK_DGRAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.AF_INET6),
+				seccomp.EqualTo(hostunix.SOCK_DGRAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.AF_INET6),
-				seccomp.EqualTo(unix.SOCK_DGRAM | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC),
-				seccomp.EqualTo(unix.IPPROTO_UDP),
+				seccomp.EqualTo(hostunix.AF_INET6),
+				seccomp.EqualTo(hostunix.SOCK_DGRAM | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC),
+				seccomp.EqualTo(hostunix.IPPROTO_UDP),
 			},
 		},
-		unix.SYS_WRITEV: seccomp.MatchAll{},
+		hostunix.SYS_WRITEV: seccomp.MatchAll{},
 	})
 }

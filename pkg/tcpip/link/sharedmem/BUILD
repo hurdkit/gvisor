@@ -23,6 +23,7 @@ declare_rwmutex(
 go_library(
     name = "sharedmem",
     srcs = [
+        "sharedmem_hurd.go",
         "endpoint_mutex.go",
         "queuepair.go",
         "rx.go",
@@ -38,6 +39,7 @@ go_library(
         "//visibility:public",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/buffer",
         "//pkg/cleanup",

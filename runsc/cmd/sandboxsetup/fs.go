@@ -23,7 +23,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/config"
 )
@@ -43,11 +43,11 @@ func PivotRoot(root string) error {
 	// will be moved to "/" too. The parent mount of the old_root will be
 	// new_root, so after umounting the old_root, we will see only
 	// the new_root in "/".
-	if err := unix.PivotRoot(".", "."); err != nil {
+	if err := hostunix.PivotRoot(".", "."); err != nil {
 		return fmt.Errorf("pivot_root failed, make sure that the root mount has a parent: %v", err)
 	}
 
-	if err := unix.Unmount(".", unix.MNT_DETACH); err != nil {
+	if err := hostunix.Unmount(".", hostunix.MNT_DETACH); err != nil {
 		return fmt.Errorf("error umounting the old root file system: %v", err)
 	}
 	return nil
@@ -145,15 +145,15 @@ func AdjustMountOptions(conf *config.Config, path string, opts []string) ([]stri
 	rv := make([]string, len(opts))
 	copy(rv, opts)
 
-	statfs := unix.Statfs_t{}
-	if err := unix.Statfs(path, &statfs); err != nil {
+	statfs := hostunix.Statfs_t{}
+	if err := hostunix.Statfs(path, &statfs); err != nil {
 		return nil, err
 	}
 	log.Debugf("Mount %q is on filesystem type %#x", path, statfs.Type)
 	switch statfs.Type {
-	case unix.OVERLAYFS_SUPER_MAGIC:
+	case hostunix.OVERLAYFS_SUPER_MAGIC:
 		rv = appendMountOption(rv, "overlayfs_stale_read")
-	case unix.NFS_SUPER_MAGIC, unix.FUSE_SUPER_MAGIC:
+	case hostunix.NFS_SUPER_MAGIC, hostunix.FUSE_SUPER_MAGIC:
 		// The gofer client implements remote file handle sharing for
 		// performance. However, remote filesystems like NFS and FUSE
 		// rely on close(2) syscall for flushing file data to the

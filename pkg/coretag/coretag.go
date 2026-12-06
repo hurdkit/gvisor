@@ -18,10 +18,9 @@ package coretag
 import (
 	"fmt"
 	"runtime"
-	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // Enable core tagging and returns the created core tag. If this returns with
@@ -35,19 +34,19 @@ func Enable() (uint64, error) {
 
 	// Get the exact OS Thread ID of that pinned thread. Do not use Getpid(), as
 	// the goroutine may be pinned to a worker thread rather than the main thread.
-	tid := unix.Gettid()
+	tid := hostunix.Gettid()
 
 	// Create the cookie on that single thread.
-	if _, _, errno := unix.Syscall6(unix.SYS_PRCTL, unix.PR_SCHED_CORE,
-		unix.PR_SCHED_CORE_CREATE, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD, 0, 0); errno != 0 {
+	if _, _, errno := hostunix.Syscall6(hostunix.SYS_PRCTL, hostunix.PR_SCHED_CORE,
+		hostunix.PR_SCHED_CORE_CREATE, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD, 0, 0); errno != 0 {
 		return 0, fmt.Errorf("failed to create core tag on thread %d: %w", tid, errno)
 	}
 
 	// Broadcast PR_SCHED_CORE_SHARE_FROM via AllThreadsSyscall6 referencing tid.
 	// This stops the world, halts Go thread creation, and forces every existing
 	// OS thread to pull the cookie from tid.
-	if _, _, errno := syscall.AllThreadsSyscall6(unix.SYS_PRCTL, unix.PR_SCHED_CORE,
-		unix.PR_SCHED_CORE_SHARE_FROM, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD, 0, 0); errno != 0 {
+	if _, _, errno := hostunix.AllThreadsSyscall6(hostunix.SYS_PRCTL, hostunix.PR_SCHED_CORE,
+		hostunix.PR_SCHED_CORE_SHARE_FROM, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD, 0, 0); errno != 0 {
 		return 0, fmt.Errorf("failed to share core tag from thread %d: %w", tid, errno)
 	}
 	return getCoreTag(tid)

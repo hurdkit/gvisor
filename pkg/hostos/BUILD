@@ -11,6 +11,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/hostos",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "@org_golang_x_mod//semver:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],

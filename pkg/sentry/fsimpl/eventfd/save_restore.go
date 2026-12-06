@@ -17,7 +17,7 @@ package eventfd
 import (
 	"context"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -34,7 +34,7 @@ func (efd *EventFileDescription) beforeSave() {
 		panic("EventFileDescription.beforeSave: hostfd is not owned by the sentry")
 	}
 	var buf [8]byte
-	if _, err := unix.Read(efd.hostfd, buf[:]); err != nil {
+	if _, err := hostunix.Read(efd.hostfd, buf[:]); err != nil {
 		log.Warningf("Failed to read host fd for eventfd: %v", err)
 		return
 	}
@@ -56,7 +56,7 @@ func (efd *EventFileDescription) afterLoad(ctx context.Context) {
 		log.Warningf("Failed to create host fd for eventfd: %v", err)
 		return
 	}
-	if _, err := unix.Write(hostfd, efd.hostfdState[:]); err != nil {
+	if _, err := hostunix.Write(hostfd, efd.hostfdState[:]); err != nil {
 		log.Warningf("Failed to write host fd for eventfd: %v", err)
 	}
 }

@@ -27,7 +27,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -135,7 +135,7 @@ func (ex *Exec) FetchSpec(conf *config.Config, f *flag.FlagSet) (string, *specs.
 // already created container.
 func (ex *Exec) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcommands.ExitStatus {
 	conf := args[0].(*config.Config)
-	waitStatus := args[1].(*unix.WaitStatus)
+	waitStatus := args[1].(*hostunix.WaitStatus)
 
 	c, err := ex.loadContainer(conf, f, container.LoadOpts{ReadOnly: true})
 	if err != nil {
@@ -202,7 +202,7 @@ func (ex *Exec) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	return ex.exec(conf, c, e, waitStatus)
 }
 
-func (ex *Exec) exec(conf *config.Config, c *container.Container, e *controlapi.ExecArgs, waitStatus *unix.WaitStatus) subcommands.ExitStatus {
+func (ex *Exec) exec(conf *config.Config, c *container.Container, e *controlapi.ExecArgs, waitStatus *hostunix.WaitStatus) subcommands.ExitStatus {
 	// Start the new process and get its pid.
 	pid, err := c.Execute(conf, e)
 	if err != nil {
@@ -241,7 +241,7 @@ func (ex *Exec) exec(conf *config.Config, c *container.Container, e *controlapi.
 	return subcommands.ExitSuccess
 }
 
-func (ex *Exec) execChildAndWait(waitStatus *unix.WaitStatus) subcommands.ExitStatus {
+func (ex *Exec) execChildAndWait(waitStatus *hostunix.WaitStatus) subcommands.ExitStatus {
 	var args []string
 	var pidFileArg string
 
@@ -291,7 +291,7 @@ func (ex *Exec) execChildAndWait(waitStatus *unix.WaitStatus) subcommands.ExitSt
 		cmd.Stdin = tty
 		cmd.Stdout = tty
 		cmd.Stderr = tty
-		cmd.SysProcAttr = &unix.SysProcAttr{
+		cmd.SysProcAttr = &hostunix.SysProcAttr{
 			Setsid:  true,
 			Setctty: true,
 			// The Ctty FD must be the FD in the child process's FD
@@ -321,7 +321,7 @@ func (ex *Exec) execChildAndWait(waitStatus *unix.WaitStatus) subcommands.ExitSt
 			}
 			return pid == cmd.Process.Pid, nil
 		}
-		if pe, ok := err.(*os.PathError); !ok || pe.Err != unix.ENOENT {
+		if pe, ok := err.(*os.PathError); !ok || pe.Err != hostunix.ENOENT {
 			return false, err
 		}
 		// No file yet, continue to wait...

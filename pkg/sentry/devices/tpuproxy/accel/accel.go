@@ -18,12 +18,12 @@ package accel
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -76,7 +76,7 @@ func (dev *accelDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dent
 		writable: writable,
 	}
 	if err := fdnotifier.AddFD(int32(hostFD), &fd.queue); err != nil {
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, vfsd, &vfs.FileDescriptionOptions{
@@ -84,7 +84,7 @@ func (dev *accelDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dent
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(int32(hostFD))
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	fd.memmapFile.SetFD(hostFD)

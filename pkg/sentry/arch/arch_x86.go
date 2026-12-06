@@ -21,10 +21,10 @@ import (
 	"fmt"
 	"io"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch/fpu"
 	rpb "gvisor.dev/gvisor/pkg/sentry/arch/registers_go_proto"
 )
@@ -263,28 +263,28 @@ func (s *State) PtraceSetRegs(src io.Reader) (int, error) {
 	regs.Ss = uint64(uint16(regs.Ss))
 	// In Linux this validation is via arch/x86/kernel/ptrace.c:putreg().
 	if !isUserSegmentSelector(regs.Cs) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if regs.Ds != 0 && !isUserSegmentSelector(regs.Ds) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if regs.Es != 0 && !isUserSegmentSelector(regs.Es) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if regs.Fs != 0 && !isUserSegmentSelector(regs.Fs) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if regs.Gs != 0 && !isUserSegmentSelector(regs.Gs) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if !isUserSegmentSelector(regs.Ss) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if !isValidSegmentBase(regs.Fs_base) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	if !isValidSegmentBase(regs.Gs_base) {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 	// CS and SS are validated, but changes to them are otherwise silently
 	// ignored on amd64.

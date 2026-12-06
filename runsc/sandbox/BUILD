@@ -8,6 +8,11 @@ package(
 go_library(
     name = "sandbox",
     srcs = [
+        "network_hurd.go",
+        "usercreds_hurd.go",
+        "usercreds_linux.go",
+        "cgroupfd_hurd.go",
+        "cgroupfd_linux.go",
         "cpulimits.go",
         "network.go",
         "network_unsafe.go",
@@ -20,6 +25,7 @@ go_library(
         "//test:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/cleanup",

@@ -20,8 +20,8 @@ package stubfilter
 import (
 	"slices"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -29,9 +29,9 @@ func archRules(defaultAction seccomp.Action) []seccomp.RuleSet {
 	// Rules for trapping vsyscall access.
 	rules := []seccomp.RuleSet{{
 		Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
-			unix.SYS_TIME:         seccomp.MatchAll{},
-			unix.SYS_GETCPU:       seccomp.MatchAll{}, // SYS_GETCPU was not defined in package syscall on amd64.
+			hostunix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
+			hostunix.SYS_TIME:         seccomp.MatchAll{},
+			hostunix.SYS_GETCPU:       seccomp.MatchAll{}, // SYS_GETCPU was not defined in package syscall on amd64.
 		}),
 		Action:   seccomp.Trap,
 		Vsyscall: true,
@@ -41,7 +41,7 @@ func archRules(defaultAction seccomp.Action) []seccomp.RuleSet {
 	}
 	return slices.Concat(rules, []seccomp.RuleSet{{
 		Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_ARCH_PRCTL: seccomp.PerArg{
+			hostunix.SYS_ARCH_PRCTL: seccomp.PerArg{
 				seccomp.EqualTo(linux.ARCH_SET_CPUID),
 				seccomp.EqualTo(0),
 			},

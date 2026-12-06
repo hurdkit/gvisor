@@ -21,12 +21,12 @@ import (
 	"path"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/control/api"
 	"gvisor.dev/gvisor/pkg/fspath"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -246,7 +246,7 @@ func (f *Fs) Mount(o *MountOpts, _ *struct{}) error {
 
 	supportedFlags := uint64(linux.MS_RDONLY | linux.MS_NOEXEC | linux.MS_NODEV | linux.MS_NOSUID | linux.MS_NOATIME)
 	if (o.Flags & ^supportedFlags) != 0 {
-		return unix.EINVAL
+		return hostunix.EINVAL
 	}
 
 	// Close all payload files upon return.
@@ -291,12 +291,12 @@ func (f *Fs) Mount(o *MountOpts, _ *struct{}) error {
 	// the connection open.
 	if len(o.FilePayload.Files) > 0 && fsType == "9p" {
 		fd := int(o.FilePayload.Files[0].Fd())
-		dupFD, err := unix.Dup(fd)
+		dupFD, err := hostunix.Dup(fd)
 		if err != nil {
 			return fmt.Errorf("failed to dup gofer FD: %v", err)
 		}
 		goferFD = dupFD
-		cu.Add(func() { _ = unix.Close(goferFD) })
+		cu.Add(func() { _ = hostunix.Close(goferFD) })
 		// Append the duped FD to mount options if not already specified.
 		if !strings.Contains(data, "trans=fd") {
 			if len(data) > 0 {

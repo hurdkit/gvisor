@@ -16,6 +16,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/tcpip",
         "//pkg/tcpip/adapters/gonet",

@@ -15,7 +15,7 @@
 package fsutil
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
@@ -48,7 +48,7 @@ func (f *MmapNoInternalFile) SetFD(fd int) {
 func (f *MmapNoInternalFile) Close() error {
 	var err error
 	if f.fd >= 0 {
-		err = unix.Close(f.fd)
+		err = hostunix.Close(f.fd)
 		f.fd = -1
 	}
 	return err

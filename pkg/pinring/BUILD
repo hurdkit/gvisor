@@ -8,12 +8,14 @@ package(
 go_library(
     name = "pinring",
     srcs = [
+        "pinring_hurd_unsafe.go",
         "pinring.go",
         "pinring_unsafe.go",
     ],
     importpath = "gvisor.dev/gvisor/pkg/pinring",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/log",
         "@org_golang_x_sys//unix:go_default_library",

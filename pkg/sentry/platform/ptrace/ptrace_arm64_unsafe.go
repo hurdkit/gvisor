@@ -20,19 +20,19 @@ package ptrace
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // getTLS gets the thread local storage register.
 func (t *thread) getTLS(tls *uint64) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(tls)),
 		Len:  uint64(unsafe.Sizeof(*tls)),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETREGSET,
 		uintptr(t.tid),
 		linux.NT_ARM_TLS,
 		uintptr(unsafe.Pointer(&iovec)),
@@ -45,13 +45,13 @@ func (t *thread) getTLS(tls *uint64) error {
 
 // setTLS sets the thread local storage register.
 func (t *thread) setTLS(tls *uint64) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(tls)),
 		Len:  uint64(unsafe.Sizeof(*tls)),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_SETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_SETREGSET,
 		uintptr(t.tid),
 		linux.NT_ARM_TLS,
 		uintptr(unsafe.Pointer(&iovec)),

@@ -17,9 +17,9 @@ package stateio
 import (
 	"io"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/aio"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/hostfd"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
@@ -78,7 +78,7 @@ func NewFDReader(fd int32, maxReadBytes uint64, maxRanges, maxParallel int) *FDR
 // Close implements AsyncReader.Close.
 func (r *FDReader) Close() error {
 	r.q.Destroy()
-	return unix.Close(int(r.fd))
+	return hostunix.Close(int(r.fd))
 }
 
 // MaxReadBytes implements AsyncReader.MaxReadBytes.
@@ -107,7 +107,7 @@ func (r *FDReader) AddRead(id int, off int64, _ DestinationFile, _ memmap.FileRa
 }
 
 // AddReadv implements AsyncReader.AddReadv.
-func (r *FDReader) AddReadv(id int, off int64, total uint64, _ DestinationFile, _ []memmap.FileRange, dstMaps []unix.Iovec) {
+func (r *FDReader) AddReadv(id int, off int64, total uint64, _ DestinationFile, _ []memmap.FileRange, dstMaps []hostunix.Iovec) {
 	aio.Readv(r.q, uint64(id), r.fd, off, dstMaps)
 	r.inflight[id] = fdRead{
 		off:   off,

@@ -1,0 +1,1784 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build hurd
+
+package hostunix
+
+import (
+	"errors"
+	"os"
+	"syscall"
+	"unsafe"
+)
+
+// ErrNotSupported is returned by operations with no Hurd substrate.
+// It aliases syscall.ENOSYS so callers comparing against ENOSYS
+// (or testing IsValid-style fallbacks) behave consistently.
+var ErrNotSupported = syscall.ENOSYS
+
+// Errno mirrors golang.org/x/sys/unix.Errno.
+type Errno = syscall.Errno
+
+// Signal mirrors golang.org/x/sys/unix.Signal.
+type Signal = syscall.Signal
+
+// WaitStatus mirrors golang.org/x/sys/unix.WaitStatus.
+type WaitStatus = syscall.WaitStatus
+
+// Iovec mirrors golang.org/x/sys/unix.Iovec.
+type Iovec = syscall.Iovec
+
+// Msghdr mirrors golang.org/x/sys/unix.Msghdr.
+type Msghdr = syscall.Msghdr
+
+// Cmsghdr mirrors golang.org/x/sys/unix.Cmsghdr.
+type Cmsghdr = syscall.Cmsghdr
+
+// Stat_t mirrors golang.org/x/sys/unix.Stat_t.
+type Stat_t = syscall.Stat_t
+
+// Statfs_t mirrors golang.org/x/sys/unix.Statfs_t.
+type Statfs_t = syscall.Statfs_t
+
+// Timespec mirrors golang.org/x/sys/unix.Timespec.
+type Timespec = syscall.Timespec
+
+// Timeval mirrors golang.org/x/sys/unix.Timeval.
+type Timeval = syscall.Timeval
+
+// Winsize mirrors golang.org/x/sys/unix.Winsize.
+type Winsize = syscall.Winsize
+
+// Termios mirrors golang.org/x/sys/unix.Termios.
+type Termios = syscall.Termios
+
+// PollFd mirrors golang.org/x/sys/unix.PollFd where the stdlib
+// exposes it; otherwise defined locally.
+type PollFd = syscall.PollFd
+
+// Sockaddr mirrors golang.org/x/sys/unix.Sockaddr.
+type Sockaddr = syscall.Sockaddr
+
+// SockaddrUnix mirrors golang.org/x/sys/unix.SockaddrUnix.
+type SockaddrUnix = syscall.SockaddrUnix
+
+// SockaddrInet4 mirrors golang.org/x/sys/unix.SockaddrInet4.
+type SockaddrInet4 = syscall.SockaddrInet4
+
+// SockaddrInet6 mirrors golang.org/x/sys/unix.SockaddrInet6.
+type SockaddrInet6 = syscall.SockaddrInet6
+
+// SockaddrLinklayer is AF_PACKET-only; Hurd has no AF_PACKET.
+// Stub struct so callers that only mention the type still compile;
+// any actual AF_PACKET use fails at socket creation.
+type SockaddrLinklayer struct {
+	Family  uint16
+	Proto   uint16
+	Ifindex int32
+	Hatyp   uint16
+	Pkttype uint8
+	Addr    [8]byte
+}
+
+// Utsname mirrors golang.org/x/sys/unix.Utsname.
+type Utsname = syscall.Utsname
+
+// FileStat mirrors golang.org/x/sys/unix.FileStat helpers where needed.
+
+// --- Errno constants (POSIX subset present on Hurd) ---
+
+const (
+	EPERM           = syscall.EPERM
+	ENOENT          = syscall.ENOENT
+	ESRCH           = syscall.ESRCH
+	EINTR           = syscall.EINTR
+	EIO             = syscall.EIO
+	ENXIO           = syscall.ENXIO
+	E2BIG           = syscall.E2BIG
+	ENOEXEC         = syscall.ENOEXEC
+	EBADF           = syscall.EBADF
+	ECHILD          = syscall.ECHILD
+	EAGAIN          = syscall.EAGAIN
+	ENOMEM          = syscall.ENOMEM
+	EACCES          = syscall.EACCES
+	EFAULT          = syscall.EFAULT
+	EBUSY           = syscall.EBUSY
+	EEXIST          = syscall.EEXIST
+	ENOTBLK         = syscall.ENOTBLK
+	ENOLINK         = syscall.ENOLINK
+	EXDEV           = syscall.EXDEV
+	ENODEV          = syscall.ENODEV
+	ENOTDIR         = syscall.ENOTDIR
+	EISDIR          = syscall.EISDIR
+	EINVAL          = syscall.EINVAL
+	ENFILE          = syscall.ENFILE
+	EMFILE          = syscall.EMFILE
+	ENOTTY          = syscall.ENOTTY
+	ETXTBSY         = syscall.ETXTBSY
+	EFBIG           = syscall.EFBIG
+	ENOSPC          = syscall.ENOSPC
+	ESPIPE          = syscall.ESPIPE
+	EROFS           = syscall.EROFS
+	EMLINK          = syscall.EMLINK
+	EPIPE           = syscall.EPIPE
+	EDOM            = syscall.EDOM
+	ERANGE          = syscall.ERANGE
+	ENAMETOOLONG    = syscall.ENAMETOOLONG
+	ENOLCK          = syscall.ENOLCK
+	ENOSYS          = syscall.ENOSYS
+	ENOTEMPTY       = syscall.ENOTEMPTY
+	ELOOP           = syscall.ELOOP
+	ENOMSG          = syscall.ENOMSG
+	EIDRM           = syscall.EIDRM
+	ENOSTR          = syscall.ENOSTR
+	ENODATA         = syscall.ENODATA
+	ETIME           = syscall.ETIME
+	ENOSR           = syscall.ENOSR
+	EREMOTE         = syscall.EREMOTE
+	EREMOTEIO       = syscall.EREMOTE // Hurd: no distinct EREMOTEIO; alias EREMOTE
+	EPROTO          = syscall.EPROTO
+	EMULTIHOP       = syscall.EMULTIHOP
+	EBADMSG         = syscall.EBADMSG
+	EOVERFLOW       = syscall.EOVERFLOW
+	EILSEQ          = syscall.EILSEQ
+	EUSERS          = syscall.EUSERS
+	ENOTSOCK        = syscall.ENOTSOCK
+	EDESTADDRREQ    = syscall.EDESTADDRREQ
+	EMSGSIZE        = syscall.EMSGSIZE
+	EPROTOTYPE      = syscall.EPROTOTYPE
+	ENOPROTOOPT     = syscall.ENOPROTOOPT
+	EPROTONOSUPPORT = syscall.EPROTONOSUPPORT
+	ESOCKTNOSUPPORT = syscall.ESOCKTNOSUPPORT
+	EOPNOTSUPP      = syscall.EOPNOTSUPP
+	EPFNOSUPPORT    = syscall.EPFNOSUPPORT
+	EAFNOSUPPORT    = syscall.EAFNOSUPPORT
+	EADDRINUSE      = syscall.EADDRINUSE
+	EADDRNOTAVAIL   = syscall.EADDRNOTAVAIL
+	ENETDOWN        = syscall.ENETDOWN
+	ENETUNREACH     = syscall.ENETUNREACH
+	ENETRESET       = syscall.ENETRESET
+	ECONNABORTED    = syscall.ECONNABORTED
+	ECONNRESET      = syscall.ECONNRESET
+	ENOBUFS         = syscall.ENOBUFS
+	EISCONN         = syscall.EISCONN
+	ENOTCONN        = syscall.ENOTCONN
+	ESHUTDOWN       = syscall.ESHUTDOWN
+	ETOOMANYREFS    = syscall.ETOOMANYREFS
+	ETIMEDOUT       = syscall.ETIMEDOUT
+	ECONNREFUSED    = syscall.ECONNREFUSED
+	EHOSTDOWN       = syscall.EHOSTDOWN
+	EHOSTUNREACH    = syscall.EHOSTUNREACH
+	EALREADY        = syscall.EALREADY
+	EINPROGRESS     = syscall.EINPROGRESS
+	ESTALE          = syscall.ESTALE
+	EDQUOT          = syscall.EDQUOT
+	ECANCELED       = syscall.ECANCELED
+	EOWNERDEAD      = syscall.EOWNERDEAD
+	ENOTRECOVERABLE = syscall.ENOTRECOVERABLE
+	EWOULDBLOCK     = syscall.EWOULDBLOCK
+	// EDEADLOCK intentionally absent: Hurd has no distinct deadlock errno;
+	// syserr hurd file translates EDEADLOCK only if present.
+)
+
+// --- Open flags ---
+
+const (
+	O_RDONLY       = syscall.O_RDONLY
+	O_WRONLY       = syscall.O_WRONLY
+	O_RDWR         = syscall.O_RDWR
+	O_ACCMODE      = 0x3
+	O_APPEND       = syscall.O_APPEND
+	O_CREATE       = syscall.O_CREAT
+	O_CREAT        = syscall.O_CREAT
+	O_EXCL         = syscall.O_EXCL
+	O_SYNC         = syscall.O_SYNC
+	O_TRUNC        = syscall.O_TRUNC
+	O_NONBLOCK     = syscall.O_NONBLOCK
+	O_CLOEXEC      = syscall.O_CLOEXEC
+	O_NOFOLLOW     = syscall.O_NOFOLLOW
+	O_DIRECTORY    = syscall.O_DIRECTORY
+	O_NOFOLLOW_ANY = syscall.O_NOFOLLOW // Hurd has no NOFOLLOW_ANY; approximate loudly via flag value
+	O_PATH         = 1 << 30            // Hurd shim sentinel: no O_PATH in Hurd; Open/Openat strip it and add O_NOFOLLOW|O_RDONLY (path-only semantics approximated, see Open)
+	O_TMPFILE      = 0                  // Hurd has no O_TMPFILE
+	O_NOCTTY       = syscall.O_NOCTTY
+	O_LARGEFILE    = 0 // Hurd: no largefile split; always 64-bit off_t
+	O_DIRECT       = 0 // Hurd: no O_DIRECT flag (treated as unset)
+)
+
+// --- File mode / type ---
+
+const (
+	S_IFMT   = syscall.S_IFMT
+	S_IFSOCK = syscall.S_IFSOCK
+	S_IFLNK  = syscall.S_IFLNK
+	S_IFREG  = syscall.S_IFREG
+	S_IFBLK  = syscall.S_IFBLK
+	S_IFDIR  = syscall.S_IFDIR
+	S_IFCHR  = syscall.S_IFCHR
+	S_IFIFO  = syscall.S_IFIFO
+	S_ISUID  = syscall.S_ISUID
+	S_ISGID  = syscall.S_ISGID
+	S_ISVTX  = syscall.S_ISVTX
+	S_IRWXU  = syscall.S_IRWXU
+	S_IRUSR  = syscall.S_IRUSR
+	S_IWUSR  = syscall.S_IWUSR
+	S_IXUSR  = syscall.S_IXUSR
+	S_IRWXG  = syscall.S_IRWXG
+	S_IRGRP  = syscall.S_IRGRP
+	S_IWGRP  = syscall.S_IWGRP
+	S_IXGRP  = syscall.S_IXGRP
+	S_IRWXO  = syscall.S_IRWXO
+	S_IROTH  = syscall.S_IROTH
+	S_IWOTH  = syscall.S_IWOTH
+	S_IXOTH  = syscall.S_IXOTH
+)
+
+// --- mmap ---
+
+const (
+	PROT_NONE        = syscall.PROT_NONE
+	PROT_READ        = syscall.PROT_READ
+	PROT_WRITE       = syscall.PROT_WRITE
+	PROT_EXEC        = syscall.PROT_EXEC
+	PROT_GROWSDOWN   = 0
+	PROT_GROWSUP     = 0
+	MAP_SHARED       = syscall.MAP_SHARED
+	MAP_PRIVATE      = syscall.MAP_PRIVATE
+	MAP_FIXED        = syscall.MAP_FIXED
+	MAP_ANONYMOUS    = syscall.MAP_ANONYMOUS
+	MAP_32BIT        = 0
+	MAP_POPULATE     = 0
+	MAP_STACK        = 0 // Hurd: absent (stub)
+	MAP_LOCKED       = 0 // Hurd: absent (stub)
+	MAP_NORESERVE    = 0 // Hurd: absent (stub)
+	MAP_GROWSDOWN    = 0 // Hurd: absent (stub)
+	MAP_DENYWRITE    = 0 // Hurd: absent (stub)
+	MAP_EXECUTABLE   = 0 // Hurd: absent (stub)
+	MS_ASYNC         = syscall.MS_ASYNC
+	MS_SYNC          = syscall.MS_SYNC
+	MS_INVALIDATE    = syscall.MS_INVALIDATE
+	MADV_NORMAL      = syscall.MADV_NORMAL
+	MADV_RANDOM      = syscall.MADV_RANDOM
+	MADV_SEQUENTIAL  = syscall.MADV_SEQUENTIAL
+	MADV_WILLNEED    = syscall.MADV_WILLNEED
+	MADV_DONTNEED    = syscall.MADV_DONTNEED
+	MADV_FREE        = 0 // Hurd: absent (stub)
+	MADV_REMOVE      = 0 // Hurd: absent (stub)
+	MADV_DONTFORK    = 0 // Hurd: absent (stub)
+	MADV_DOFORK      = 0 // Hurd: absent (stub)
+	MADV_MERGEABLE   = 0 // Hurd: absent (stub)
+	MADV_UNMERGEABLE = 0 // Hurd: absent (stub)
+)
+
+// --- sockets ---
+
+const (
+	AF_UNSPEC        = syscall.AF_UNSPEC
+	AF_UNIX          = syscall.AF_UNIX
+	AF_INET          = syscall.AF_INET
+	AF_INET6         = syscall.AF_INET6
+	AF_NETLINK       = 0  // Hurd: no netlink (stub)
+	AF_PACKET        = 17 // Linux value; Hurd socket() with it fails (no AF_PACKET)
+	SOCK_STREAM      = syscall.SOCK_STREAM
+	SOCK_DGRAM       = syscall.SOCK_DGRAM
+	SOCK_SEQPACKET   = syscall.SOCK_SEQPACKET
+	SOCK_RAW         = syscall.SOCK_RAW
+	SOCK_NONBLOCK    = syscall.SOCK_NONBLOCK
+	SOCK_CLOEXEC     = syscall.SOCK_CLOEXEC
+	SOL_SOCKET       = syscall.SOL_SOCKET
+	SO_REUSEADDR     = syscall.SO_REUSEADDR
+	SO_BROADCAST     = syscall.SO_BROADCAST
+	SO_SNDBUF        = syscall.SO_SNDBUF
+	SO_RCVBUF        = syscall.SO_RCVBUF
+	SO_SNDTIMEO      = syscall.SO_SNDTIMEO
+	SO_RCVTIMEO      = syscall.SO_RCVTIMEO
+	SO_ERROR         = syscall.SO_ERROR
+	SO_TYPE          = syscall.SO_TYPE
+	SO_PEERCRED      = 0 // Hurd: absent (stub)
+	MSG_OOB          = syscall.MSG_OOB
+	MSG_PEEK         = syscall.MSG_PEEK
+	MSG_DONTWAIT     = syscall.MSG_DONTWAIT
+	MSG_WAITALL      = syscall.MSG_WAITALL
+	MSG_CMSG_CLOEXEC = syscall.MSG_CMSG_CLOEXEC
+	MSG_NOSIGNAL     = syscall.MSG_NOSIGNAL
+	SCM_RIGHTS       = syscall.SCM_RIGHTS
+	SHUT_RD          = syscall.SHUT_RD
+	SHUT_WR          = syscall.SHUT_WR
+	SHUT_RDWR        = syscall.SHUT_RDWR
+	SCM_CREDENTIALS  = 0 // Hurd: absent (stub)
+)
+
+// --- signals ---
+
+const (
+	SIGHUP    = syscall.SIGHUP
+	SIGINT    = syscall.SIGINT
+	SIGQUIT   = syscall.SIGQUIT
+	SIGILL    = syscall.SIGILL
+	SIGTRAP   = syscall.SIGTRAP
+	SIGABRT   = syscall.SIGABRT
+	SIGBUS    = syscall.SIGBUS
+	SIGFPE    = syscall.SIGFPE
+	SIGKILL   = syscall.SIGKILL
+	SIGUSR1   = syscall.SIGUSR1
+	SIGSEGV   = syscall.SIGSEGV
+	SIGUSR2   = syscall.SIGUSR2
+	SIGPIPE   = syscall.SIGPIPE
+	SIGALRM   = syscall.SIGALRM
+	SIGTERM   = syscall.SIGTERM
+	SIGCHLD   = syscall.SIGCHLD
+	SIGCONT   = syscall.SIGCONT
+	SIGSTOP   = syscall.SIGSTOP
+	SIGTSTP   = syscall.SIGTSTP
+	SIGTTIN   = syscall.SIGTTIN
+	SIGTTOU   = syscall.SIGTTOU
+	SIGURG    = syscall.SIGURG
+	SIGXCPU   = syscall.SIGXCPU
+	SIGXFSZ   = syscall.SIGXFSZ
+	SIGVTALRM = syscall.SIGVTALRM
+	SIGPROF   = syscall.SIGPROF
+	SIGWINCH  = syscall.SIGWINCH
+	SIGIO     = syscall.SIGIO
+	SIGSYS    = syscall.SIGSYS
+	SIGRTMIN  = Signal(34) // Hurd RT signals follow POSIX numbering; std omits them
+	SIGRTMAX  = Signal(64)
+)
+
+// --- poll ---
+
+const (
+	POLLIN     = 0x1  // Hurd poll.h value (std syscall omits POLL*)
+	POLLPRI    = 0x2  // Hurd poll.h value (std syscall omits POLL*)
+	POLLOUT    = 0x4  // Hurd poll.h value (std syscall omits POLL*)
+	POLLERR    = 0x8  // Hurd poll.h value (std syscall omits POLL*)
+	POLLHUP    = 0x10 // Hurd poll.h value (std syscall omits POLL*)
+	POLLNVAL   = 0x20 // Hurd poll.h value (std syscall omits POLL*)
+	POLLRDNORM = 0x1  // Hurd poll.h: POLLRDNORM aliases POLLIN
+	POLLRDBAND = 0x2  // Hurd poll.h: POLLRDBAND aliases POLLPRI
+	POLLWRNORM = 0x4  // Hurd poll.h: POLLWRNORM aliases POLLOUT
+	POLLWRBAND = 0x4  // Hurd poll.h: POLLWRBAND aliases POLLOUT
+)
+
+// --- at flags / misc ---
+
+const (
+	AT_FDCWD            = syscall.AT_FDCWD
+	AT_SYMLINK_NOFOLLOW = 0 // Hurd: absent (stub)
+	AT_SYMLINK_FOLLOW   = 0 // Hurd: absent (stub)
+	AT_REMOVEDIR        = 0 // Hurd: absent (stub)
+	AT_EACCESS          = 0 // Hurd: absent (stub)
+	AT_EMPTY_PATH       = 0 // Hurd: absent (stub)
+	F_GETFD             = syscall.F_GETFD
+	F_SETFD             = syscall.F_SETFD
+	F_GETFL             = syscall.F_GETFL
+	F_SETFL             = syscall.F_SETFL
+	F_DUPFD             = syscall.F_DUPFD
+	F_DUPFD_CLOEXEC     = syscall.F_DUPFD_CLOEXEC
+	FD_CLOEXEC          = syscall.FD_CLOEXEC
+	WALL                = 0 // Hurd: absent (stub)
+	WUNTRACED           = syscall.WUNTRACED
+	WCONTINUED          = syscall.WCONTINUED
+	WNOHANG             = syscall.WNOHANG
+	AI_PASSIVE          = 0 // Hurd: absent (stub)
+	AI_CANONNAME        = 0 // Hurd: absent (stub)
+	AI_NUMERICHOST      = 0 // Hurd: absent (stub)
+	AI_ADDRCONFIG       = 0 // Hurd: absent (stub)
+	NI_MAXHOST          = 0 // Hurd: absent (stub)
+	NI_MAXSERV          = 0 // Hurd: absent (stub)
+	RUSAGE_SELF         = syscall.RUSAGE_SELF
+	RUSAGE_CHILDREN     = syscall.RUSAGE_CHILDREN
+	RLIMIT_CPU          = syscall.RLIMIT_CPU
+	RLIMIT_FSIZE        = syscall.RLIMIT_FSIZE
+	RLIMIT_DATA         = syscall.RLIMIT_DATA
+	RLIMIT_STACK        = syscall.RLIMIT_STACK
+	RLIMIT_CORE         = syscall.RLIMIT_CORE
+	RLIMIT_NOFILE       = syscall.RLIMIT_NOFILE
+	RLIMIT_AS           = syscall.RLIMIT_AS
+	RLIMIT_NPROC        = 0 // Hurd: absent (stub)
+	HOST_NAME_MAX       = 0 // Hurd: absent (stub)
+	PATH_MAX            = 0 // Hurd: absent (stub)
+	UIO_MAXIOV          = 0 // Hurd: absent (stub)
+	NAME_MAX            = syscall.NAME_MAX
+	ICANON              = syscall.ICANON
+	ECHO                = 0 // Hurd: absent (stub)
+	ECHOE               = 0 // Hurd: absent (stub)
+	TCGETS              = 0 // Hurd: absent (stub)
+	TCSETS              = 0 // Hurd: absent (stub)
+	TIOCGWINSZ          = syscall.TIOCGWINSZ
+	SEEK_SET            = 0
+	SEEK_CUR            = 1
+	SEEK_END            = 2
+	SEEK_DATA           = 3 // Hurd: lseek SEEK_DATA unsupported (EINVAL); pgalloc disables seeker via Fstatfs ENOSYS
+	SEEK_HOLE           = 4
+	SIOCGIFMTU          = syscall.SIOCGIFMTU
+)
+
+// Syscall numbers: Hurd has no trap numbers. These exist only so
+// truncated call sites compile; any code path that reaches a
+// RawSyscall with one of these fails loudly (ENOSYS). Real ports
+// must re-express the operation over named wrappers below, not
+// renumber. See stuff/runsc_plan.md §3.
+const (
+	SYS_MMAP                    = 9          // Hurd: no trap numbers (stub)
+	SYS_MUNMAP                  = 11         // Hurd: no trap numbers (stub)
+	SYS_READ                    = 0          // Hurd: no trap numbers (stub)
+	SYS_WRITE                   = 1          // Hurd: no trap numbers (stub)
+	SYS_IOCTL                   = 16         // Hurd: no trap numbers (stub)
+	SYS_FUTEX                   = 202        // Hurd: no trap numbers (stub)
+	SYS_EVENTFD                 = 284        // Hurd: no trap numbers (stub)
+	SYS_EVENTFD2                = 290        // Hurd: no trap numbers (stub)
+	SYS_MEMFD_CREATE            = 319        // Hurd: no trap numbers (stub)
+	SYS_PPOLL                   = 271        // Hurd: no trap numbers (stub)
+	SYS_EPOLL_PWAIT             = 281        // Hurd: no trap numbers (stub)
+	SYS_EPOLL_CREATE            = 213        // Hurd: no trap numbers (stub)
+	SYS_EPOLL_CREATE1           = 291        // Hurd: no trap numbers (stub)
+	SYS_EPOLL_CTL               = 233        // Hurd: no trap numbers (stub)
+	SYS_EPOLL_WAIT              = 232        // Hurd: no trap numbers (stub)
+	SYS_MPROTECT                = 10         // Hurd: no trap numbers (stub)
+	SYS_MREMAP                  = 25         // Hurd: no trap numbers (stub)
+	SYS_MADVISE                 = 28         // Hurd: no trap numbers (stub)
+	SYS_MSYNC                   = 26         // Hurd: no trap numbers (stub)
+	SYS_MINCORE                 = 27         // Hurd: no trap numbers (stub)
+	SYS_MLOCK                   = 149        // Hurd: no trap numbers (stub)
+	SYS_MUNLOCK                 = 150        // Hurd: no trap numbers (stub)
+	SYS_MLOCKALL                = 151        // Hurd: no trap numbers (stub)
+	SYS_MUNLOCKALL              = 152        // Hurd: no trap numbers (stub)
+	SYS_PREAD                   = 2130706821 // Hurd stub (unique placeholder)
+	SYS_PREADV                  = 295        // Hurd: no trap numbers (stub)
+	SYS_PWRITE                  = 2130706849 // Hurd stub (unique placeholder)
+	SYS_PWRITEV                 = 296        // Hurd: no trap numbers (stub)
+	SYS_READV                   = 19         // Hurd: no trap numbers (stub)
+	SYS_WRITEV                  = 20         // Hurd: no trap numbers (stub)
+	SYS_SENDMSG                 = 46         // Hurd: no trap numbers (stub)
+	SYS_RECVMSG                 = 47         // Hurd: no trap numbers (stub)
+	SYS_SENDMMSG                = 307        // Hurd: no trap numbers (stub)
+	SYS_RECVMMSG                = 299        // Hurd: no trap numbers (stub)
+	SYS_SENDTO                  = 44         // Hurd: no trap numbers (stub)
+	SYS_RECVFROM                = 45         // Hurd: no trap numbers (stub)
+	SYS_EVENTFD2_               = 2130707014 // Hurd stub (unique placeholder)
+	SYS_FCNTL                   = 72         // Hurd: no trap numbers (stub)
+	SYS_OPENAT                  = 257        // Hurd: no trap numbers (stub)
+	SYS_OPENAT2                 = 437        // Hurd: no trap numbers (stub)
+	SYS_NEWFSTATAT              = 262        // Hurd: no trap numbers (stub)
+	SYS_FSTAT                   = 5          // Hurd: no trap numbers (stub)
+	SYS_STAT                    = 4          // Hurd: no trap numbers (stub)
+	SYS_LSTAT                   = 6          // Hurd: no trap numbers (stub)
+	SYS_GETPID                  = 39         // Hurd: no trap numbers (stub)
+	SYS_GETTID                  = 186        // Hurd: no trap numbers (stub)
+	SYS_GETUID                  = 102        // Hurd: no trap numbers (stub)
+	SYS_GETEUID                 = 107        // Hurd: no trap numbers (stub)
+	SYS_GETGID                  = 104        // Hurd: no trap numbers (stub)
+	SYS_GETEGID                 = 108        // Hurd: no trap numbers (stub)
+	SYS_GETPPID                 = 110        // Hurd: no trap numbers (stub)
+	SYS_SETSOCKOPT              = 54         // Hurd: no trap numbers (stub)
+	SYS_GETSOCKOPT              = 55         // Hurd: no trap numbers (stub)
+	SYS_SOCKET                  = 41         // Hurd: no trap numbers (stub)
+	SYS_SOCKETPAIR              = 53         // Hurd: no trap numbers (stub)
+	SYS_BIND                    = 49         // Hurd: no trap numbers (stub)
+	SYS_LISTEN                  = 50         // Hurd: no trap numbers (stub)
+	SYS_ACCEPT                  = 43         // Hurd: no trap numbers (stub)
+	SYS_ACCEPT4                 = 288        // Hurd: no trap numbers (stub)
+	SYS_CONNECT                 = 42         // Hurd: no trap numbers (stub)
+	SYS_SHUTDOWN                = 48         // Hurd: no trap numbers (stub)
+	SYS_GETSOCKNAME             = 51         // Hurd: no trap numbers (stub)
+	SYS_GETPEERNAME             = 52         // Hurd: no trap numbers (stub)
+	SYS_CLOSE                   = 3          // Hurd: no trap numbers (stub)
+	SYS_DUP                     = 32         // Hurd: no trap numbers (stub)
+	SYS_DUP2                    = 33         // Hurd: no trap numbers (stub)
+	SYS_DUP3                    = 292        // Hurd: no trap numbers (stub)
+	SYS_PIPE                    = 22         // Hurd: no trap numbers (stub)
+	SYS_PIPE2                   = 293        // Hurd: no trap numbers (stub)
+	SYS_KILL                    = 62         // Hurd: no trap numbers (stub)
+	SYS_TGKILL                  = 234        // Hurd: no trap numbers (stub)
+	SYS_RT_SIGACTION            = 13         // Hurd: no trap numbers (stub)
+	SYS_RT_SIGPROCMASK          = 14         // Hurd: no trap numbers (stub)
+	SYS_RT_SIGRETURN            = 15         // Hurd: no trap numbers (stub)
+	SYS_RT_SIGSUSPEND           = 130        // Hurd: no trap numbers (stub)
+	SYS_RT_SIGTIMEDWAIT         = 128        // Hurd: no trap numbers (stub)
+	SYS_RT_SIGQUEUEINFO         = 129        // Hurd: no trap numbers (stub)
+	SYS_RT_TGSIGQUEUEINFO       = 297        // Hurd: no trap numbers (stub)
+	SYS_SET_ROBUST_LIST         = 273        // Hurd: no trap numbers (stub)
+	SYS_GET_ROBUST_LIST         = 274        // Hurd: no trap numbers (stub)
+	SYS_SCHED_YIELD             = 24         // Hurd: no trap numbers (stub)
+	SYS_PTHREAD_CREATE          = 2130707737 // Hurd stub (unique placeholder)
+	SYS_PTHREAD_JOIN            = 2130707745 // Hurd stub (unique placeholder)
+	SYS_WAIT4                   = 61         // Hurd: no trap numbers (stub)
+	SYS_WAITID                  = 247        // Hurd: no trap numbers (stub)
+	SYS_EXECVE                  = 59         // Hurd: no trap numbers (stub)
+	SYS_EXECVEAT                = 322        // Hurd: no trap numbers (stub)
+	SYS_FORK                    = 57         // Hurd: no trap numbers (stub)
+	SYS_VFORK                   = 58         // Hurd: no trap numbers (stub)
+	SYS_CLONE                   = 56         // Hurd: no trap numbers (stub)
+	SYS_CLONE3                  = 435        // Hurd: no trap numbers (stub)
+	SYS_PTRACE                  = 101        // Hurd: no trap numbers (stub)
+	SYS_SECCOMP                 = 317        // Hurd: no trap numbers (stub)
+	SYS_PRCTL                   = 157        // Hurd: no trap numbers (stub)
+	SYS_CAPSET                  = 126        // Hurd: no trap numbers (stub)
+	SYS_GETCWD                  = 79         // Hurd: no trap numbers (stub)
+	SYS_CHDIR                   = 80         // Hurd: no trap numbers (stub)
+	SYS_FCHDIR                  = 81         // Hurd: no trap numbers (stub)
+	SYS_CHROOT                  = 161        // Hurd: no trap numbers (stub)
+	SYS_RENAME                  = 82         // Hurd: no trap numbers (stub)
+	SYS_RENAMEAT                = 264        // Hurd: no trap numbers (stub)
+	SYS_RENAMEAT2               = 316        // Hurd: no trap numbers (stub)
+	SYS_LINK                    = 86         // Hurd: no trap numbers (stub)
+	SYS_LINKAT                  = 265        // Hurd: no trap numbers (stub)
+	SYS_UNLINK                  = 87         // Hurd: no trap numbers (stub)
+	SYS_UNLINKAT                = 263        // Hurd: no trap numbers (stub)
+	SYS_SYMLINK                 = 88         // Hurd: no trap numbers (stub)
+	SYS_SYMLINKAT               = 266        // Hurd: no trap numbers (stub)
+	SYS_READLINK                = 89         // Hurd: no trap numbers (stub)
+	SYS_READLINKAT              = 267        // Hurd: no trap numbers (stub)
+	SYS_MKDIR                   = 83         // Hurd: no trap numbers (stub)
+	SYS_MKDIRAT                 = 258        // Hurd: no trap numbers (stub)
+	SYS_RMDIR                   = 84         // Hurd: no trap numbers (stub)
+	SYS_MKNOD                   = 133        // Hurd: no trap numbers (stub)
+	SYS_MKNODAT                 = 259        // Hurd: no trap numbers (stub)
+	SYS_MKFIFO                  = 2130708277 // Hurd stub (unique placeholder)
+	SYS_MKFIFOAT                = 2130708290 // Hurd stub (unique placeholder)
+	SYS_CHMOD                   = 90         // Hurd: no trap numbers (stub)
+	SYS_FCHMOD                  = 91         // Hurd: no trap numbers (stub)
+	SYS_CHMODAT                 = 2130708347 // Hurd stub (unique placeholder)
+	SYS_CHOWN                   = 92         // Hurd: no trap numbers (stub)
+	SYS_FCHOWN                  = 93         // Hurd: no trap numbers (stub)
+	SYS_LCHOWN                  = 94         // Hurd: no trap numbers (stub)
+	SYS_FCHOWNAT                = 260        // Hurd: no trap numbers (stub)
+	SYS_UTIME                   = 132        // Hurd: no trap numbers (stub)
+	SYS_UTIMES                  = 235        // Hurd: no trap numbers (stub)
+	SYS_FUTIMESAT               = 261        // Hurd: no trap numbers (stub)
+	SYS_UTIMENSAT               = 280        // Hurd: no trap numbers (stub)
+	SYS_TRUNCATE                = 76         // Hurd: no trap numbers (stub)
+	SYS_FTRUNCATE               = 77         // Hurd: no trap numbers (stub)
+	SYS_LSEEK                   = 8          // Hurd: no trap numbers (stub)
+	SYS_SYNC                    = 162        // Hurd: no trap numbers (stub)
+	SYS_FSYNC                   = 74         // Hurd: no trap numbers (stub)
+	SYS_FDATASYNC               = 75         // Hurd: no trap numbers (stub)
+	SYS_READAHEAD               = 187        // Hurd: no trap numbers (stub)
+	SYS_FADVISE64               = 221        // Hurd: no trap numbers (stub)
+	SYS_IO_SETUP                = 206        // Hurd: no trap numbers (stub)
+	SYS_IO_DESTROY              = 207        // Hurd: no trap numbers (stub)
+	SYS_IO_SUBMIT               = 209        // Hurd: no trap numbers (stub)
+	SYS_IO_GETEVENTS            = 208        // Hurd: no trap numbers (stub)
+	SYS_IO_CANCEL               = 210        // Hurd: no trap numbers (stub)
+	SYS_TIMERFD_CREATE          = 283        // Hurd: no trap numbers (stub)
+	SYS_TIMERFD_SETTIME         = 286        // Hurd: no trap numbers (stub)
+	SYS_TIMERFD_GETTIME         = 287        // Hurd: no trap numbers (stub)
+	SYS_SIGNALFD                = 282        // Hurd: no trap numbers (stub)
+	SYS_SIGNALFD4               = 289        // Hurd: no trap numbers (stub)
+	SYS_SPLICE                  = 275        // Hurd: no trap numbers (stub)
+	SYS_TEE                     = 276        // Hurd: no trap numbers (stub)
+	SYS_VMSPLICE                = 278        // Hurd: no trap numbers (stub)
+	SYS_SENDSFILE               = 2130708826 // Hurd stub (unique placeholder)
+	SYS_SENDFILE                = 40         // Hurd: no trap numbers (stub)
+	SYS_PERF_EVENT_OPEN         = 298        // Hurd: no trap numbers (stub)
+	SYS_LANDLOCK_CREATE_RULESET = 444        // Hurd: no trap numbers (stub)
+	SYS_LANDLOCK_ADD_RULE       = 445        // Hurd: no trap numbers (stub)
+	SYS_LANDLOCK_RESTRICT_SELF  = 446        // Hurd: no trap numbers (stub)
+	SYS_MEMBARRIER              = 324        // Hurd: no trap numbers (stub)
+	SYS_RSEQ                    = 334        // Hurd: no trap numbers (stub)
+	SYS_CLOSE_RANGE             = 436        // Hurd: no trap numbers (stub)
+	SYS_OPEN_TREE               = 428        // Hurd: no trap numbers (stub)
+	SYS_MOVE_MOUNT              = 429        // Hurd: no trap numbers (stub)
+	SYS_FSOPEN                  = 430        // Hurd: no trap numbers (stub)
+	SYS_FSMOUNT                 = 432        // Hurd: no trap numbers (stub)
+	SYS_MOUNT                   = 165        // Hurd: no trap numbers (stub)
+	SYS_UMOUNT2                 = 166        // Hurd: no trap numbers (stub)
+	SYS_PIVOT_ROOT              = 155        // Hurd: no trap numbers (stub)
+	SYS_SETNS                   = 308        // Hurd: no trap numbers (stub)
+	SYS_UNSHARE                 = 272        // Hurd: no trap numbers (stub)
+	SYS_BPF                     = 321        // Hurd: no trap numbers (stub)
+	SYS_IO_URING_SETUP          = 425        // Hurd: no trap numbers (stub)
+	SYS_IO_URING_ENTER          = 426        // Hurd: no trap numbers (stub)
+	SYS_IO_URING_REGISTER       = 427        // Hurd: no trap numbers (stub)
+	SYS_PIDFD_OPEN              = 434        // Hurd: no trap numbers (stub)
+	SYS_PIDFD_SEND_SIGNAL       = 424        // Hurd: no trap numbers (stub)
+	SYS_CLONE_ARG               = 2130709206 // Hurd stub (unique placeholder)
+	SYS_ARCH_PRCTL              = 158        // Hurd: no trap numbers (stub)
+	SYS_SET_TID_ADDRESS         = 218        // Hurd: no trap numbers (stub)
+	SYS_GETDENTS64              = 217        // Hurd: no trap numbers (stub)
+	SYS_GETDENTS                = 78         // Hurd: no trap numbers (stub)
+	SYS_UNAME                   = 63         // Hurd: no trap numbers (stub)
+	SYS_SYSINFO                 = 99         // Hurd: no trap numbers (stub)
+	SYS_TIMES                   = 100        // Hurd: no trap numbers (stub)
+	SYS_GETTIMEOFDAY            = 96         // Hurd: no trap numbers (stub)
+	SYS_CLOCK_GETTIME           = 228        // Hurd: no trap numbers (stub)
+	SYS_CLOCK_GETRES            = 229        // Hurd: no trap numbers (stub)
+	SYS_NANOSLEEP               = 35         // Hurd: no trap numbers (stub)
+	SYS_GETRUSAGE               = 98         // Hurd: no trap numbers (stub)
+	SYS_SCHED_GETAFFINITY       = 204        // Hurd: no trap numbers (stub)
+	SYS_SCHED_SETAFFINITY       = 203        // Hurd: no trap numbers (stub)
+	SYS_GETCPU                  = 309        // Hurd: no trap numbers (stub)
+)
+
+// RawSyscall family: Hurd std syscall has no trap interface.
+// Everything returns ENOSYS loudly. Ports must use named wrappers.
+func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+func RawSyscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+func RawSyscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+// --- Named wrappers over std syscall (Hurd) ---
+
+func Close(fd int) error { return syscall.Close(fd) }
+
+func Read(fd int, p []byte) (int, error) { return syscall.Read(fd, p) }
+
+func Write(fd int, p []byte) (int, error) { return syscall.Write(fd, p) }
+
+func Pread(fd int, p []byte, off int64) (int, error) { return syscall.Pread(fd, p, off) }
+
+func Pwrite(fd int, p []byte, off int64) (int, error) { return syscall.Pwrite(fd, p, off) }
+
+func Readv(fd int, iovs []Iovec) (int, error) {
+	// Std hurd syscall exposes no Readv. Loop singular reads.
+	total := 0
+	for i := range iovs {
+		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
+		n, err := syscall.Read(fd, b)
+		total += n
+		if err != nil || n < len(b) {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func Writev(fd int, iovs []Iovec) (int, error) {
+	// Std hurd syscall has an unexported writev; loop singular writes.
+	total := 0
+	for i := range iovs {
+		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
+		n, err := syscall.Write(fd, b)
+		total += n
+		if err != nil || n < len(b) {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func Seek(fd int, offset int64, whence int) (int64, error) { return syscall.Seek(fd, offset, whence) }
+
+func Dup(oldfd int) (int, error) { return syscall.Dup(oldfd) }
+
+func Dup2(oldfd, newfd int) error { return syscall.Dup2(oldfd, newfd) }
+
+func Dup3(oldfd, newfd int, flags int) error { return syscall.Dup3(oldfd, newfd, flags) }
+
+func Fcntl(fd int, cmd int, arg int) (int, error) { return syscall.Fcntl(fd, cmd, arg) }
+
+func FcntlFlock(fd int, cmd int, flock *Flock_t) error {
+	return syscall.FcntlFlock(uintptr(fd), cmd, flock)
+}
+
+type Flock_t = syscall.Flock_t
+
+func Mmap(b []byte, fd int, prot int, flags int) ([]byte, error) {
+	return syscall.Mmap(fd, 0, len(b), prot, flags)
+}
+
+func MmapN(fd int, offset int64, length int, prot int, flags int) ([]byte, error) {
+	return syscall.Mmap(fd, offset, length, prot, flags)
+}
+
+func Munmap(b []byte) error { return syscall.Munmap(b) }
+
+func Open(path string, mode int, perm uint32) (int, error) {
+	mode = stripOPathSentinel(mode)
+	return syscall.Open(path, mode, perm)
+}
+
+func stripOPathSentinel(flags int) int {
+	if flags&O_PATH == 0 {
+		return flags
+	}
+	// Hurd has no O_PATH: approximate with O_RDONLY|O_NOFOLLOW.
+	// The fd is readable (unlike Linux O_PATH) — callers must not
+	// rely on write-protection; no-follow safety is preserved.
+	flags &^= O_PATH
+	flags |= syscall.O_NOFOLLOW
+	if flags&0x3 == 0 {
+		flags |= syscall.O_RDONLY
+	}
+	return flags
+}
+
+func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
+	mode = stripOPathSentinel(mode)
+	return syscall.Openat(dirfd, path, mode, perm)
+}
+
+func Socket(domain int, typ int, proto int) (int, error) {
+	if domain == AF_PACKET || domain == AF_NETLINK {
+		return -1, EAFNOSUPPORT
+	}
+	return syscall.Socket(domain, typ, proto)
+}
+
+func Socketpair(domain int, typ int, proto int) (int, int, error) {
+	p, err := syscall.Socketpair(domain, typ, proto)
+	if err != nil {
+		return -1, -1, err
+	}
+	return p[0], p[1], nil
+}
+
+func Bind(fd int, sockaddr Sockaddr) error { return syscall.Bind(fd, sockaddr) }
+
+func Listen(fd int, backlog int) error { return syscall.Listen(fd, backlog) }
+
+func Accept(fd int, sockaddr Sockaddr) (int, error) {
+	nfd, _, err := syscall.Accept(fd)
+	return nfd, err
+}
+
+func Connect(fd int, sockaddr Sockaddr) error { return syscall.Connect(fd, sockaddr) }
+
+func Setsockopt(fd int, level int, optname int, optval []byte) error {
+	// Std hurd syscall exports no byte-slice Setsockopt (libc helper
+	// is unexported). Fail loudly; audit callers in Phase 1.
+	return ENOSYS
+}
+
+func Getsockopt(fd int, level int, optname int) ([]byte, error) {
+	return nil, ENOSYS
+}
+
+func SetsockoptInt(fd int, level int, optname int, value int) error {
+	return syscall.SetsockoptInt(fd, level, optname, value)
+}
+
+func GetsockoptInt(fd int, level int, optname int) (int, error) {
+	if level == SOL_SOCKET && (optname == SO_DOMAIN || optname == SO_PASSCRED) {
+		return 0, ENOSYS
+	}
+	return syscall.GetsockoptInt(fd, level, optname)
+}
+
+func Getpeername(fd int) (Sockaddr, error) { return syscall.Getpeername(fd) }
+
+func Getsockname(fd int) (Sockaddr, error) { return syscall.Getsockname(fd) }
+
+func Sendmsg(fd int, p, oob []byte, to Sockaddr, flags int) error {
+	return syscall.Sendmsg(fd, p, oob, to, flags)
+}
+
+func Recvmsg(fd int, p, oob []byte, flags int) (int, int, int, Sockaddr, error) {
+	return syscall.Recvmsg(fd, p, oob, flags)
+}
+
+func Sendto(fd int, p []byte, flags int, sockaddr Sockaddr) (int, error) {
+	if err := syscall.Sendto(fd, p, flags, sockaddr); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func Recvfrom(fd int, p []byte, flags int) (int, Sockaddr, error) {
+	return syscall.Recvfrom(fd, p, flags)
+}
+
+func Shutdown(fd int, how int) error { return syscall.Shutdown(fd, how) }
+
+func Getpid() int { return syscall.Getpid() }
+
+func Getuid() int { return syscall.Getuid() }
+
+func Geteuid() int { return syscall.Geteuid() }
+
+func Getgid() int { return syscall.Getgid() }
+
+func Getegid() int { return syscall.Getegid() }
+
+func Getppid() int { return syscall.Getppid() }
+
+func Gettid() int {
+	// Std hurd syscall exports no Gettid and Hurd has no Linux TID
+	// concept at this layer. Return -1 (callers must handle); sighandling
+	// hurd stub does not use it.
+	return -1
+}
+
+func Kill(pid int, sig Signal) error { return syscall.Kill(pid, sig) }
+
+func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (int, error) {
+	return syscall.Wait4(pid, wstatus, options, rusage)
+}
+
+type Rusage = syscall.Rusage
+
+func Getrusage(who int, rusage *Rusage) error { return syscall.Getrusage(who, rusage) }
+
+func Fstat(fd int, stat *Stat_t) error { return syscall.Fstat(fd, stat) }
+
+func Stat(path string, stat *Stat_t) error { return syscall.Stat(path, stat) }
+
+func Lstat(path string, stat *Stat_t) error { return syscall.Lstat(path, stat) }
+
+func Fstatat(dirfd int, path string, stat *Stat_t, flags int) error {
+	return syscall.Fstatat(dirfd, path, stat, flags)
+}
+
+func Chdir(path string) error { return syscall.Chdir(path) }
+
+func Fchdir(fd int) error { return syscall.Fchdir(fd) }
+
+func Mkdir(path string, perm uint32) error { return syscall.Mkdir(path, perm) }
+
+func Rename(oldpath string, newpath string) error { return syscall.Rename(oldpath, newpath) }
+
+func Rmdir(path string) error { return syscall.Rmdir(path) }
+
+func Unlink(path string) error { return syscall.Unlink(path) }
+
+func Symlink(oldname string, newname string) error { return syscall.Symlink(oldname, newname) }
+
+func Link(oldname string, newname string) error { return syscall.Link(oldname, newname) }
+
+func Readlink(path string) (string, error) {
+	buf := make([]byte, 4096)
+	n, err := syscall.Readlink(path, buf)
+	if err != nil {
+		return "", err
+	}
+	return string(buf[:n]), nil
+}
+
+func Chmod(path string, mode uint32) error { return syscall.Chmod(path, mode) }
+
+func Fchmod(fd int, mode uint32) error { return syscall.Fchmod(fd, mode) }
+
+func Chown(path string, uid int, gid int) error { return syscall.Chown(path, uid, gid) }
+
+func Fchown(fd int, uid int, gid int) error { return syscall.Fchown(fd, uid, gid) }
+
+func Lchown(path string, uid int, gid int) error { return syscall.Lchown(path, uid, gid) }
+
+func Truncate(path string, length int64) error { return syscall.Truncate(path, length) }
+
+func Ftruncate(fd int, length int64) error { return syscall.Ftruncate(fd, length) }
+
+func Sync() error { return ENOSYS }
+
+func Fsync(fd int) error { return syscall.Fsync(fd) }
+
+func Fdatasync(fd int) error { return Fsync(fd) }
+
+func Pipe(fds []int) error { return syscall.Pipe(fds) }
+
+func Pipe2(fds []int, flags int) error {
+	// std hurd syscall has no Pipe2; emulate cloexec/nonblock via Pipe+Fcntl.
+	if err := syscall.Pipe(fds); err != nil {
+		return err
+	}
+	if flags&O_CLOEXEC != 0 {
+		syscall.Fcntl(fds[0], F_SETFD, FD_CLOEXEC)
+		syscall.Fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+	}
+	if flags&O_NONBLOCK != 0 {
+		syscall.Fcntl(fds[0], F_SETFL, O_NONBLOCK)
+		syscall.Fcntl(fds[1], F_SETFL, O_NONBLOCK)
+	}
+	return nil
+}
+
+func Killpg(pgid int, sig Signal) error {
+	// No std export; negative-pid kill via Kill is equivalent for pgid>0.
+	if pgid > 0 {
+		return syscall.Kill(-pgid, sig)
+	}
+	return ENOSYS
+}
+
+func Uname(uname *Utsname) error { return syscall.Uname(uname) }
+
+func Getcwd(buf []byte) (int, error) {
+	s, err := syscall.Getwd()
+	if err != nil {
+		return 0, err
+	}
+	if len(s)+1 > len(buf) {
+		return 0, ERANGE
+	}
+	copy(buf, s+"\x00")
+	return len(s) + 1, nil
+}
+
+func Getdents(fd int, buf []byte) (int, error) {
+	// Hurd getdirentries is a failing stub (GOHURD E18); stdlib
+	// works around it via readdir. Raw Getdents callers must not
+	// use this on Hurd — return ENOSYS loudly.
+	return 0, ENOSYS
+}
+
+func Ioctl(fd int, req uint, arg uintptr) error { return syscall.Ioctl(fd, req, arg) }
+
+func IoctlGetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
+
+func IoctGetTermios(fd int, req uint) (*Termios, error) { return nil, ENOSYS }
+
+func IoctlGetTermios(fd int, req uint) (*Termios, error) {
+	return IoctGetTermios(fd, req)
+}
+
+func IoctlGetWinsize(fd int) (*Winsize, error) {
+	ws := new(Winsize)
+	if err := syscall.Ioctl(fd, TIOCGWINSZ, uintptr(unsafe.Pointer(ws))); err != nil {
+		return nil, err
+	}
+	return ws, nil
+}
+
+func IoctlSetWinsize(fd int, ws *Winsize) error {
+	return syscall.Ioctl(fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(ws)))
+}
+
+// SocketControlMessage mirrors syscall.SocketControlMessage.
+type SocketControlMessage = syscall.SocketControlMessage
+
+func ParseSocketControlMessage(b []byte) ([]SocketControlMessage, error) {
+	return syscall.ParseSocketControlMessage(b)
+}
+
+func UnixRights(fds ...int) []byte { return syscall.UnixRights(fds...) }
+
+func ParseUnixRights(cmsg *SocketControlMessage) ([]int, error) {
+	return syscall.ParseUnixRights(cmsg)
+}
+
+func CmsgSpace(length int) int { return syscall.CmsgSpace(length) }
+
+func CmsgLen(length int) int { return syscall.CmsgLen(length) }
+
+func Sendfile(outFd int, inFd int, offset *int64, count int) (int, error) {
+	return syscall.Sendfile(outFd, inFd, offset, count)
+}
+
+func Splice(dstFd int, srcFd int, srcOff *int64, dstOff *int64, length int, flags int) (int, error) {
+	return 0, ENOSYS
+}
+
+func Tee(fd1 int, fd2 int, n int, flags int) (int, error) { return 0, ENOSYS }
+
+func Eventfd(initval uint, flags int) (int, error) { return 0, ENOSYS }
+
+func EpollCreate(size int) (int, error) { return 0, ENOSYS }
+
+func EpollCreate1(flags int) (int, error) { return 0, ENOSYS }
+
+func EpollCtl(epfd int, op int, fd int, e *EpollEvent) error { return ENOSYS }
+
+func EpollWait(fd int, events []EpollEvent, timeout int) (int, error) { return 0, ENOSYS }
+
+func EpollPwait(fd int, events []EpollEvent, timeout int, sigmask []byte) (int, error) {
+	return 0, ENOSYS
+}
+
+type EpollEvent struct {
+	Events uint32
+	Fd     int32
+	Pad    int32
+}
+
+func Signalfd(sigmask []byte, flags int) (int, error) { return 0, ENOSYS }
+
+func TimerfdCreate(clockid int, flags int) (int, error) { return 0, ENOSYS }
+
+// MemfdCreate emulates memfd_create with an unlinked tmpfile.
+// MFD_CLOEXEC is honoured (FD_CLOEXEC set); MFD_ALLOW_SEALING
+// is accepted but sealing via F_ADD_SEALS is unsupported on
+// Hurd (ENOSYS) — see Fcntl handling in callers.
+func MemfdCreate(name string, flags int) (int, error) {
+	f, err := os.CreateTemp("", "gvisor-memfd-*")
+	if err != nil {
+		return -1, err
+	}
+	path := f.Name()
+	f.Close()
+	fd, err := os.OpenFile(path, os.O_RDWR, 0600)
+	if err != nil {
+		os.Remove(path)
+		return -1, err
+	}
+	os.Remove(path)
+	if flags&MFD_CLOEXEC != 0 {
+		syscall.Fcntl(int(fd.Fd()), F_SETFD, FD_CLOEXEC)
+	}
+	return int(fd.Fd()), nil
+}
+
+func Mknod(path string, mode uint32, dev uint64) error { return ENOSYS }
+
+func Mkfifo(path string, perm uint32) error { return syscall.Mkfifo(path, perm) }
+
+func Utimes(path string, atime int64, mtime int64) error {
+	ts := []Timespec{{Sec: atime, Nsec: 0}, {Sec: mtime, Nsec: 0}}
+	return syscall.UtimesNano(path, ts)
+}
+
+func UtimesNano(path string, times []Timespec) error { return syscall.UtimesNano(path, times) }
+
+func Futimens(fd int, times []Timespec) error { return ENOSYS }
+
+func Gettimeofday(tv *Timeval) error { return syscall.Gettimeofday(tv) }
+
+func Settimeofday(tv *Timeval) error { return ENOSYS }
+
+func Nanosleep(ns *Timespec, rem *Timespec) error { return ENOSYS }
+
+func Getrandom(buf []byte, flags int) (int, error) { return syscall.GetRandom(buf, flags) }
+
+func SchedYield() error { return ENOSYS }
+
+func Getcpu(cpu *uint, node *uint, cache *uintptr) error { return ENOSYS }
+
+func Mount(source string, target string, filesystem string, flags uintptr, data string) error {
+	return ENOSYS
+}
+
+func Unmount(target string, flags int) error { return ENOSYS }
+
+func PivotRoot(newRoot string, putOld string) error { return ENOSYS }
+
+func Unshare(flags int) error { return ENOSYS }
+
+func Setns(fd int, nstype int) error { return ENOSYS }
+
+func Clone(flags uintptr, stack uintptr, parent_tid *int, tls *byte, child_tid *int) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+func ForkExec(path string, args []string, attr *ProcAttr) (int, error) { return 0, ENOSYS }
+
+type ProcAttr = syscall.ProcAttr
+
+func Execve(argv0 string, argv []string, envv []string) error {
+	return syscall.Exec(argv0, argv, envv)
+}
+
+func SyscallTrap(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+func Ptrace(req int, pid int, addr uintptr, data uintptr) (uintptr, Errno) {
+	return 0, ENOSYS
+}
+
+func Prctl(option int, arg2 uintptr, arg3 uintptr, arg4 uintptr, arg5 uintptr) error {
+	return ENOSYS
+}
+
+func Capset(header *CapUserHeader, data *CapUserData) error { return ENOSYS }
+
+type CapUserHeader struct {
+	Version uint32
+	Pid     int32
+}
+
+type CapUserData struct {
+	Effective   uint32
+	Permitted   uint32
+	Inheritable uint32
+}
+
+func Seccomp(filter uintptr) error { return ENOSYS }
+
+func PerfEventOpen(attr *PerfEventAttr, pid int, cpu int, groupFd int, flags int) (int, error) {
+	return 0, ENOSYS
+}
+
+type PerfEventAttr struct{}
+
+func Membarrier(cmd int, flags int) (int, error) { return 0, ENOSYS }
+
+func IOSetup(nrEvents int, ctx **IoContext) error { return ENOSYS }
+
+type IoContext struct{}
+
+func LandlockCreateRuleset(flags int) (int, error) { return 0, ENOSYS }
+
+func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
+	return 0, ENOSYS
+}
+
+type OpenHow struct {
+	Flags   uint64
+	Mode    uint64
+	Resolve uint64
+}
+
+const (
+	RESOLVE_NO_XDEV       = 0x01
+	RESOLVE_NO_MAGICLINKS = 0x02
+	RESOLVE_NO_SYMLINKS   = 0x04
+	RESOLVE_BENEATH       = 0x08
+	RESOLVE_IN_ROOT       = 0x10
+)
+
+// ErrNotImplemented preserved for callers that referenced it.
+var _ = errors.New
+
+func Getpagesize() int { return syscall.Getpagesize() }
+
+func SetNonblock(fd int, nonblocking bool) error { return syscall.SetNonblock(fd, nonblocking) }
+
+// SizeofSockaddrAny mirrors x/sys/unix SizeofSockaddrAny for unet buffers.
+const SizeofSockaddrAny = 110
+
+func FcntlInt(fd uintptr, cmd int, arg int) (int, error) { return syscall.Fcntl(int(fd), cmd, arg) }
+
+// Madvise on Hurd: madvise always fails in glibc-hurd (ENOSYS stub,
+// GOHURD). pgalloc callers log-and-continue or disable the feature.
+
+const (
+	FALLOC_FL_KEEP_SIZE      = 0x01
+	FALLOC_FL_PUNCH_HOLE     = 0x02
+	FALLOC_FL_NO_HIDE_STALE  = 0x04
+	FALLOC_FL_COLLAPSE_RANGE = 0x08
+	FALLOC_FL_ZERO_RANGE     = 0x10
+	FALLOC_FL_INSERT_RANGE   = 0x20
+	FALLOC_FL_UNSHARE_RANGE  = 0x40
+	MADV_POPULATE_READ       = 22
+	MADV_POPULATE_WRITE      = 23
+	MADV_HUGEPAGE            = 14
+	MADV_NOHUGEPAGE          = 15
+)
+
+// Additional constants used by lisafs/transport.
+const (
+	SO_DOMAIN           = 0x7f01 // Hurd shim sentinel: no SO_DOMAIN sockopt
+	SO_PASSCRED         = 0x7f02 // Hurd shim sentinel: no SO_PASSCRED sockopt
+	MSG_TRUNC           = syscall.MSG_TRUNC
+	POLLRDHUP           = 0x10 // Hurd has no POLLRDHUP; peer-close surfaces as POLLHUP
+	STATX_MODE          = 0x00000008
+	STATX_UID           = 0x00000020
+	STATX_GID           = 0x00000040
+	STATX_SIZE          = 0x00000200
+	STATX_ATIME         = 0x00000800
+	STATX_MTIME         = 0x00001000
+	MAP_FIXED_NOREPLACE = 0x100000
+)
+
+// BPF constants (Linux values; Hurd has no BPF loader — bpf()
+// above always fails, these exist so filter-building code in
+// runsc/cgroup compiles).
+const (
+	BPF_LDX                     = 0x01
+	BPF_MEM                     = 0x60
+	BPF_W                       = 0x00
+	BPF_X                       = 0x08
+	BPF_ALU                     = 0x04
+	BPF_JMP                     = 0x05
+	BPF_EXIT                    = 0x90
+	BPF_MOV                     = 0xB0
+	BPF_AND                     = 0x54
+	BPF_RSH                     = 0xC4
+	BPF_K                       = 0x00
+	BPF_JNE                     = 0x50
+	BPF_PROG_TYPE_CGROUP_DEVICE = 10
+	BPF_DEVCG_ACC_READ          = 2
+	BPF_DEVCG_ACC_WRITE         = 1
+	BPF_DEVCG_ACC_MKNOD         = 4
+	BPF_DEVCG_DEV_CHAR          = 1
+	BPF_DEVCG_DEV_BLOCK         = 2
+	CGROUP2_SUPER_MAGIC         = 0x63677230
+	LOCK_SH                     = 1
+	LOCK_EX                     = 2
+	LOCK_NB                     = 4
+	LOCK_UN                     = 8
+)
+
+func Flock(fd int, how int) error { return ENOSYS }
+
+func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, ENOSYS }
+
+func Fsetxattr(fd int, attr string, data []byte, flags int) error { return ENOSYS }
+
+const (
+	PR_SCHED_CORE                     = 62
+	PR_SCHED_CORE_CREATE              = 1
+	PR_SCHED_CORE_SCOPE_THREAD        = 0
+	PR_SCHED_CORE_SCOPE_PROCESS_GROUP = 1
+	PR_SET_NO_NEW_PRIVS               = 38
+)
+
+func SendmsgBuffers(fd int, bufs [][]byte, oob []byte, to Sockaddr, flags int) (int, error) {
+	if len(bufs) == 0 {
+		return 0, Sendmsg(fd, nil, oob, to, flags)
+	}
+	if len(bufs) == 1 {
+		if err := Sendmsg(fd, bufs[0], oob, to, flags); err != nil {
+			return 0, err
+		}
+		return len(bufs[0]), nil
+	}
+	// Loop singular sends (SEQPACKET boundaries differ; buffers here are header+payload of one datagram — flatten first two).
+	// Flatten all buffers into one send to preserve datagram semantics.
+	n := 0
+	for _, b := range bufs {
+		n += len(b)
+	}
+	flat := make([]byte, 0, n)
+	for _, b := range bufs {
+		flat = append(flat, b...)
+	}
+	if err := Sendmsg(fd, flat, oob, to, flags); err != nil {
+		return 0, err
+	}
+	return len(flat), nil
+}
+
+// Linux-valued constants used by host code that compiles on
+// Hurd but whose operations fail loudly (mount/clone/caps/BPF/
+// pidfd have no Hurd substrate). Values match Linux so spec
+// parsing and comparisons behave identically.
+const (
+	AF_XDP                   = 0x2c
+	AT_RECURSIVE             = 0x8000
+	CAP_CHOWN                = 0x0
+	CAP_DAC_OVERRIDE         = 0x1
+	CAP_DAC_READ_SEARCH      = 0x2
+	CAP_FOWNER               = 0x3
+	CAP_FSETID               = 0x4
+	CAP_SETGID               = 0x6
+	CAP_SETPCAP              = 0x8
+	CAP_SETUID               = 0x7
+	CAP_SYS_ADMIN            = 0x15
+	CAP_SYS_CHROOT           = 0x12
+	CLONE_FS                 = 0x200
+	CLONE_NEWCGROUP          = 0x2000000
+	CLONE_NEWIPC             = 0x8000000
+	CLONE_NEWNET             = 0x40000000
+	CLONE_NEWNS              = 0x20000
+	CLONE_NEWPID             = 0x20000000
+	CLONE_NEWUSER            = 0x10000000
+	CLONE_NEWUTS             = 0x4000000
+	FUSE_SUPER_MAGIC         = 0x65735546
+	F_ADD_SEALS              = 0x409
+	F_OK                     = 0x0
+	F_SEAL_GROW              = 0x4
+	F_SEAL_SEAL              = 0x1
+	F_SEAL_SHRINK            = 0x2
+	F_SEAL_WRITE             = 0x8
+	IFNAMSIZ                 = 0x10
+	IPPROTO_ICMP             = 0x1
+	MFD_ALLOW_SEALING        = 0x2
+	MFD_CLOEXEC              = 0x1
+	MNT_DETACH               = 0x2
+	MOUNT_ATTR_IDMAP         = 0x100000
+	MOUNT_ATTR_NOATIME       = 0x10
+	MOUNT_ATTR_NODEV         = 0x4
+	MOUNT_ATTR_NODIRATIME    = 0x80
+	MOUNT_ATTR_NOEXEC        = 0x8
+	MOUNT_ATTR_NOSUID        = 0x2
+	MOUNT_ATTR_RDONLY        = 0x1
+	MOUNT_ATTR_RELATIME      = 0x0
+	MOUNT_ATTR_STRICTATIME   = 0x20
+	MOUNT_ATTR__ATIME        = 0x70
+	MOVE_MOUNT_F_EMPTY_PATH  = 0x00000004
+	MOVE_MOUNT_T_EMPTY_PATH  = 0x00000040
+	MSG_CTRUNC               = 0x8
+	MS_BIND                  = 0x1000
+	MS_DIRSYNC               = 0x80
+	MS_I_VERSION             = 0x800000
+	MS_MANDLOCK              = 0x40
+	MS_NOATIME               = 0x400
+	MS_NODEV                 = 0x4
+	MS_NODIRATIME            = 0x800
+	MS_NOEXEC                = 0x8
+	MS_NOSUID                = 0x2
+	MS_POSIXACL              = 0x10000
+	MS_PRIVATE               = 0x40000
+	MS_RDONLY                = 0x1
+	MS_REC                   = 0x4000
+	MS_RELATIME              = 0x200000
+	MS_REMOUNT               = 0x20
+	MS_SHARED                = 0x100000
+	MS_SILENT                = 0x8000
+	MS_SLAVE                 = 0x80000
+	MS_STRICTATIME           = 0x1000000
+	MS_SYNCHRONOUS           = 0x10
+	MS_UNBINDABLE            = 0x20000
+	NETLINK_RDMA             = 0x14
+	NFS_SUPER_MAGIC          = 0x6969
+	NLM_F_ACK                = 0x4
+	NLM_F_DUMP               = 0x300
+	NSFS_MAGIC               = 0x6e736673
+	NS_GET_NSTYPE            = 0xb703
+	OPEN_TREE_CLOEXEC        = 0x20000000
+	OPEN_TREE_CLONE          = 0x00000001
+	OVERLAYFS_SUPER_MAGIC    = 0x794c7630
+	PACKET_VNET_HDR          = 0xf
+	PROC_SUPER_MAGIC         = 0x9fa0
+	PR_CAPBSET_DROP          = 0x18
+	PR_CAP_AMBIENT           = 0x2f
+	PR_CAP_AMBIENT_CLEAR_ALL = 0x4
+	PR_CAP_AMBIENT_RAISE     = 0x2
+	PR_SET_PDEATHSIG         = 0x1
+	P_PID                    = 0x1
+	RENAME_NOREPLACE         = 0x1
+	RLIMIT_MEMLOCK           = 0x8
+	RLIM_INFINITY            = 0xffffffffffffffff
+	R_OK                     = 4
+	SIGCLD                   = 17
+	SIGIOT                   = 6
+	SIGPOLL                  = 29
+	SIGPWR                   = 30
+	SIGSTKFLT                = 16
+	SIOCETHTOOL              = 0x8946
+	SOL_IP                   = 0x0
+	SOL_PACKET               = 0x107
+	SO_RCVBUFFORCE           = 0x21
+	SO_SNDBUFFORCE           = 0x20
+	ST_NOATIME               = 0x0800
+	ST_NODEV                 = 0x0004
+	ST_NODIRATIME            = 0x1000
+	ST_NOEXEC                = 0x0008
+	ST_RDONLY                = 0x0001
+	ST_RELATIME              = 0x2000
+	SYS_PREADV2              = 327
+	SYS_PWRITEV2             = 328
+	SYS_SETGID               = 106
+	SYS_SETUID               = 105
+	SizeofUcred              = 12
+	WEXITED                  = 0x4
+	WNOWAIT                  = 0x1000000
+)
+
+// --- Stub functions/types for Linux-only operations ---
+
+type MountAttr struct {
+	Attr_set    uint64
+	Attr_clr    uint64
+	Propagation uint64
+	Userns_fd   uint64
+}
+
+type Ucred struct {
+	Pid int32
+	Uid uint32
+	Gid uint32
+}
+
+type Siginfo struct {
+	_ [128]byte
+}
+
+type Rlimit = syscall.Rlimit
+
+type Dirent struct {
+	Ino    uint64
+	Off    int64
+	Reclen uint16
+	Type   uint8
+	Name   [256]byte
+}
+
+func Chroot(path string) error { return ENOSYS }
+
+func Access(path string, mode uint32) error { return ENOSYS }
+
+func Exec(argv0 string, argv []string, envv []string) error { return Execve(argv0, argv, envv) }
+
+func Getgroups() ([]int, error) { return syscall.Getgroups() }
+
+func IoctlRetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
+
+func Linkat(olddirfd int, oldname string, newdirfd int, newname string, flags int) error {
+	return ENOSYS
+}
+
+func MountSetattr(dirfd int, pathname string, flags uint, attr *MountAttr) error { return ENOSYS }
+
+func MoveMount(fromDirfd int, fromPath string, toDirfd int, toPath string, flags uint) error {
+	return ENOSYS
+}
+
+func OpenTree(dfd int, path string, flags uint) (int, error) { return 0, ENOSYS }
+
+func PidfdOpen(pid int, flags uint) (int, error) { return 0, ENOSYS }
+
+func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error { return ENOSYS }
+
+func Readlinkat(dirfd int, path string, buf []byte) (int, error) { return 0, ENOSYS }
+
+func Renameat(olddirfd int, oldname string, newdirfd int, newname string) error { return ENOSYS }
+
+func Renameat2(olddirfd int, oldname string, newdirfd int, newname string, flags uint) error {
+	return ENOSYS
+}
+
+func SetsockoptTimeval(fd int, level int, optname int, tv *Timeval) error { return ENOSYS }
+
+func Umask(newmask int) int { return syscall.Umask(newmask) }
+
+func Unlinkat(dirfd int, path string, flags int) error { return ENOSYS }
+
+func Waitid(idtype int, id int, infop *Siginfo, options int, rusage *Rusage) error { return ENOSYS }
+
+func Major(dev uint64) uint64 { return (dev >> 8) & 0xfff }
+
+func Minor(dev uint64) uint64 { return (dev & 0xff) | ((dev >> 12) & 0xfff00) }
+
+// SysProcAttr mirrors syscall.SysProcAttr (exec.Cmd field type).
+type SysProcAttr = syscall.SysProcAttr
+
+// StatDev returns the device/filesystem id for same-file comparison.
+func StatDev(st *Stat_t) uint64 { return st.Fsid }
+
+func AllThreadsSyscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
+	return 0, 0, ENOSYS
+}
+
+// StatfsFlags returns mount flags; Hurd statfs has none (0).
+func StatfsFlags(st *Statfs_t) uint64 { return 0 }
+
+// Linux-valued constants (filter configs).
+const (
+	AT_NO_AUTOMOUNT         = 0x800
+	CLOCK_THREAD_CPUTIME_ID = 0x3
+	CLONE_CHILD_CLEARTID    = 0x200000
+	CLONE_DETACHED          = 0x400000
+	CLONE_FILES             = 0x400
+	CLONE_PARENT_SETTID     = 0x100000
+	CLONE_SETTLS            = 0x80000
+	CLONE_SIGHAND           = 0x800
+	CLONE_SYSVSEM           = 0x40000
+	CLONE_THREAD            = 0x10000
+	CLONE_VM                = 0x100
+	EFD_CLOEXEC             = 0x80000
+	EFD_NONBLOCK            = 0x800
+	IPPROTO_IPV6            = 0x29
+	IPPROTO_TCP             = 0x6
+	IPPROTO_UDP             = 0x11
+	IPV6_V6ONLY             = 0x1a
+	NETLINK_ROUTE           = 0x0
+	PR_SET_VMA              = 0x53564d41
+	PR_SET_VMA_ANON_NAME    = 0x0
+	SIOCGIFCONF             = 0x8912
+	SIOCGIFFLAGS            = 0x8913
+	SIOCGIFHWADDR           = 0x8927
+	SIOCGIFINDEX            = 0x8933
+	SIOCGIFNAME             = 0x8910
+	SIOCGIFNETMASK          = 0x891b
+	SIOCGIFTXQLEN           = 0x8942
+	SO_KEEPALIVE            = 0x9
+	SPLICE_F_NONBLOCK       = 0x2
+	SYS_BRK                 = 214
+	SYS_CLOCK_NANOSLEEP     = 115
+	SYS_EXIT                = 2130756547 // Hurd stub (unique)
+	SYS_EXIT_GROUP          = 2130756804 // Hurd stub (unique)
+	SYS_FALLOCATE           = 2130757061 // Hurd stub (unique)
+	SYS_FCHMODAT            = 2130757318 // Hurd stub (unique)
+	SYS_FGETXATTR           = 2130757575 // Hurd stub (unique)
+	SYS_FLISTXATTR          = 2130757832 // Hurd stub (unique)
+	SYS_FREMOVEXATTR        = 2130758089 // Hurd stub (unique)
+	SYS_FSETXATTR           = 7
+	SYS_FSTATAT             = 2130758603 // Hurd stub (unique)
+	SYS_FSTATFS             = 2130758860 // Hurd stub (unique)
+	SYS_GETRANDOM           = 2130759117 // Hurd stub (unique)
+	SYS_LGETXATTR           = 2130759374 // Hurd stub (unique)
+	SYS_LLISTXATTR          = 12
+	SYS_LREMOVEXATTR        = 2130759888 // Hurd stub (unique)
+	SYS_LSETXATTR           = 2130760145 // Hurd stub (unique)
+	SYS_OPEN                = 2130760402 // Hurd stub (unique)
+	SYS_PREAD64             = 67
+	SYS_PWRITE64            = 68
+	SYS_RESTART_SYSCALL     = 2130761173 // Hurd stub (unique)
+	SYS_SETGROUPS           = 159
+	SYS_SETITIMER           = 103
+	SYS_SETREGID            = 143
+	SYS_SETREUID            = 145
+	SYS_SIGALTSTACK         = 2130762458 // Hurd stub (unique)
+	SYS_STATX               = 2130762715 // Hurd stub (unique)
+	SYS_TIME                = 2130762972 // Hurd stub (unique)
+	SYS_TIMER_CREATE        = 2130763229 // Hurd stub (unique)
+	SYS_TIMER_DELETE        = 111
+	SYS_TIMER_SETTIME       = 2130763743 // Hurd stub (unique)
+	SizeofOpenHow           = 24
+	TCP_KEEPCNT             = 0x6
+	TCP_KEEPIDLE            = 0x4
+	TCP_KEEPINTVL           = 0x5
+	TCP_NODELAY             = 0x1
+	TIOCINQ                 = 0x541b
+	TIOCOUTQ                = 0x5411
+)
+
+const UTIME_OMIT = 0x3fffffff
+
+func Fchmodat(dirfd int, path string, mode uint32, flags int) error { return ENOSYS }
+
+func Mkdirat(dirfd int, path string, perm uint32) error { return ENOSYS }
+
+func Mknodat(dirfd int, path string, mode uint32, dev uint64) error { return ENOSYS }
+
+func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, ENOSYS }
+
+func Lsetxattr(path string, attr string, data []byte, flags int) error { return ENOSYS }
+
+func Lremovexattr(path string, attr string) error { return ENOSYS }
+
+func Fremovexattr(fd int, attr string) error { return ENOSYS }
+
+func Symlinkat(target string, newdirfd int, linkpath string) error { return ENOSYS }
+
+func Setgroups(gids []int) error { return ENOSYS }
+
+func Llistxattr(path string, list []byte) (int, error) { return 0, ENOSYS }
+
+func Flistxattr(fd int, list []byte) (int, error) { return 0, ENOSYS }
+
+func Accept4(fd int, flags int) (int, Sockaddr, error) {
+	nfd, _, err := syscall.Accept(fd)
+	return nfd, nil, err
+}
+
+func Fchownat(dirfd int, path string, uid int, gid int, flags int) error { return ENOSYS }
+
+// Statx_t mirrors Linux struct statx (Hurd has no statx; Statx fails).
+type Statx_t struct {
+	Mask             uint32
+	Blksize          uint32
+	Attributes       uint64
+	Nlink            uint32
+	Uid              uint32
+	Gid              uint32
+	Mode             uint16
+	_                [1]byte
+	Ino              uint64
+	Size             uint64
+	Blocks           uint64
+	Attributes_mask  uint64
+	Atime            StatxTimestamp
+	Btime            StatxTimestamp
+	Ctime            StatxTimestamp
+	Mtime            StatxTimestamp
+	Rdev_major       uint32
+	Rdev_minor       uint32
+	Dev_major        uint32
+	Dev_minor        uint32
+	Mnt_id           uint64
+	Dio_mem_align    uint32
+	Dio_offset_align uint32
+	_                [12]uint64
+}
+
+type StatxTimestamp struct {
+	Sec  int64
+	Nsec uint32
+	_    int32
+}
+
+func Statx(dirfd int, path string, flags int, mask int, statx *Statx_t) error { return ENOSYS }
+
+const (
+	STATX_BASIC_STATS = 0x000007ff
+	STATX_BTIME       = 0x00000800
+)
+
+const PR_SET_NAME = 15
+
+// Additional Linux-valued constants for sentry/device code.
+const (
+	IPPROTO_ICMPV6           = 58
+	IPPROTO_RAW              = 255
+	MSG_EOR                  = 0x80
+	MSG_ERRQUEUE             = 0x2000
+	MSG_FASTOPEN             = 0x20000000
+	MSG_MORE                 = 0x8000
+	PR_SCHED_CORE_GET        = 0
+	PR_SCHED_CORE_SHARE_FROM = 3
+	SizeofSockaddrInet6      = 28
+)
+
+func ByteSliceFromString(s string) ([]byte, error) {
+	b, err := syscall.ByteSliceFromString(s)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// NetlinkMessage mirrors syscall.NetlinkMessage wire format
+// (Hurd stdlib lacks it; hostinet route parsing only).
+type NetlinkMessage struct {
+	Header NetlinkHeader
+	Data   []byte
+}
+
+type NetlinkHeader struct {
+	Length   uint32
+	Type     uint16
+	Flags    uint16
+	Sequence uint32
+	Pid      uint32
+}
+
+const SizeofCmsghdr = syscall.SizeofCmsghdr
+
+const (
+	SO_ACCEPTCONN   = 0x7f03 // Hurd shim sentinel
+	SO_REUSEPORT    = 0x7f04 // Hurd shim sentinel
+	SO_BINDTODEVICE = 0x7f05 // Hurd shim sentinel
+	SOL_TCP         = 6
+	EPOLLIN         = 0x001
+	EPOLLOUT        = 0x004
+	EPOLLERR        = 0x008
+	EPOLLHUP        = 0x010
+	EPOLL_CTL_ADD   = 1
+	EPOLL_CTL_DEL   = 2
+	EPOLL_CTL_MOD   = 3
+	O_DSYNC         = 0x10000 // Hurd: approximated; Open strips unknown? Hurd oflags: O_DSYNC bit may collide; defined for compile, Open passes through (glibc ignores unknown high bits? verify: Hurd open validates flags?).
+)
+
+func GetsockoptString(fd int, level int, optname int) (string, error) {
+	b, err := Getsockopt(fd, level, optname)
+	if err != nil {
+		return "", err
+	}
+	// Trim trailing NULs.
+	for len(b) > 0 && b[len(b)-1] == 0 {
+		b = b[:len(b)-1]
+	}
+	return string(b), nil
+}
+
+func SetsockoptString(fd int, level int, optname int, val string) error {
+	return Setsockopt(fd, level, optname, []byte(val+"\x00"))
+}
+
+// SetMsgIovlen sets Msghdr.Iovlen (field type differs per OS).
+func SetMsgIovlen(m *Msghdr, n int) { m.Iovlen = int32(n) }
+
+// SetMsgControllen sets Msghdr.Controllen (field type differs per OS).
+func SetMsgControllen(m *Msghdr, n int) { m.SetControllen(n) }
+
+const (
+	IP_RECVERR   = 11
+	IPV6_RECVERR = 25
+	TCP_INFO     = 11
+)
+
+// Mkdev encodes major/minor (Linux encoding; Hurd inoKey only).
+func Mkdev(major, minor uint32) uint64 {
+	return (uint64(major) << 8) | uint64(minor)
+}
+
+// ErrnoLow returns the low errno number (Hurd Mach errnos are
+// 0x40000000|n; Linux errnos are n). For seccomp RET_ERRNO data
+// which must be a Linux errno number < 65536.
+func ErrnoLow(e Errno) uint16 { return uint16(uintptr(e) & 0xffff) }
+
+const (
+	SYS_SHMCTL = 31
+	SYS_SEMCTL = 66
+)
+
+func ParseDirent(buf []byte, max int, names []string) (int, int, []string) {
+	return syscall.ParseDirent(buf, max, names)
+}
+
+const (
+	Stderr                       = 2
+	Stdin                        = 0
+	Stdout                       = 1
+	CLONE_PTRACE                 = 0x00002000
+	CLONE_PARENT                 = 0x00008000
+	PR_SET_SYSCALL_USER_DISPATCH = 59
+	PR_SYS_DISPATCH_ON           = 1
+	PR_SYS_DISPATCH_OFF          = 0
+)
+
+func Tgkill(tgid int, tid int, sig Signal) error { return ENOSYS }
+
+// Ptrace/netlink constants (Linux values; operations ENOSYS on Hurd).
+const (
+	IFLA_ADDRESS          = 13
+	IFLA_IFNAME           = 3
+	IFLA_LINK             = 5
+	IFLA_MASTER           = 10
+	IFLA_MTU              = 4
+	PTRACE_ATTACH         = 0x10
+	PTRACE_CONT           = 0x7
+	PTRACE_DETACH         = 0x11
+	PTRACE_EVENT_EXIT     = 0x6
+	PTRACE_GETEVENTMSG    = 0x4201
+	PTRACE_GETREGSET      = 0x4204
+	PTRACE_GETSIGINFO     = 0x4202
+	PTRACE_O_EXITKILL     = 0x100000
+	PTRACE_O_TRACEEXIT    = 0x40
+	PTRACE_O_TRACEFORK    = 0x2
+	PTRACE_O_TRACESYSGOOD = 0x1
+	PTRACE_SETOPTIONS     = 0x4200
+	PTRACE_SETREGSET      = 0x4205
+	RTM_DELROUTE          = 0x19
+	RTM_GETADDR           = 0x16
+	RTM_GETLINK           = 0x12
+	RTM_GETNEIGH          = 0x1e
+	RTM_GETROUTE          = 0x1a
+	RTM_NEWADDR           = 0x14
+	RTM_NEWLINK           = 0x10
+	RTM_NEWNEIGH          = 0x1c
+	RTM_NEWROUTE          = 0x18
+	SizeofIfAddrmsg       = 8
+	SizeofIfInfomsg       = 16
+	SizeofIfa             = 8
+	SizeofNfGenMsg        = 4
+	SizeofRtAttr          = 4
+	SizeofRtNexthop       = 8
+	SizeofRtmsg           = 12
+)
+
+const (
+	IFA_ADDRESS              = 2
+	RTA_DST                  = 1
+	RTA_SRC                  = 2
+	RTA_GATEWAY              = 5
+	RTA_OIF                  = 4
+	MAP_FILE                 = 0
+	PRIO_PROCESS             = 0
+	PR_PAC_APIAKEY           = 40
+	PR_PAC_APIBKEY           = 41
+	PR_PAC_APDAKEY           = 42
+	PR_PAC_APDBKEY           = 43
+	PR_PAC_SET_ENABLED_KEYS  = 60
+	PTRACE_EVENT_FORK        = 1
+	PTRACE_SYSEMU            = 31
+	PTRACE_SYSEMU_SINGLESTEP = 32
+	SYS_SETPRIORITY          = 117
+	SYS_SETSID               = 112
+	SYS_MSEAL                = 462
+)
+
+func Getpriority(which int, who int) (int, error) { return syscall.Getpriority(which, who) }
+
+func Setpriority(which int, who int, prio int) error {
+	return syscall.Setpriority(which, who, prio)
+}
+
+func NsecToTimespec(nsec int64) Timespec {
+	return Timespec{Sec: nsec / 1e9, Nsec: nsec % 1e9}
+}

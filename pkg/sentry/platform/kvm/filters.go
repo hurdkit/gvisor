@@ -15,8 +15,8 @@
 package kvm
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
@@ -26,7 +26,7 @@ func (k *KVM) SeccompInfo() platform.SeccompInfo {
 	return platform.StaticSeccompInfo{
 		PlatformName: "kvm",
 		Filters: k.archSyscallFilters().Merge(seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_IOCTL: seccomp.Or{
+			hostunix.SYS_IOCTL: seccomp.Or{
 				seccomp.PerArg{
 					seccomp.NonNegativeFD{},
 					seccomp.EqualTo(KVM_RUN),
@@ -48,14 +48,14 @@ func (k *KVM) SeccompInfo() platform.SeccompInfo {
 					seccomp.EqualTo(KVM_SET_REGS),
 				},
 			},
-			unix.SYS_MEMBARRIER: seccomp.PerArg{
+			hostunix.SYS_MEMBARRIER: seccomp.PerArg{
 				seccomp.EqualTo(linux.MEMBARRIER_CMD_PRIVATE_EXPEDITED),
 				seccomp.EqualTo(0),
 			},
-			unix.SYS_MMAP:            seccomp.MatchAll{},
-			unix.SYS_RT_SIGSUSPEND:   seccomp.MatchAll{},
-			unix.SYS_RT_SIGTIMEDWAIT: seccomp.MatchAll{},
-			_SYS_KVM_RETURN_TO_HOST:  seccomp.MatchAll{},
+			hostunix.SYS_MMAP:            seccomp.MatchAll{},
+			hostunix.SYS_RT_SIGSUSPEND:   seccomp.MatchAll{},
+			hostunix.SYS_RT_SIGTIMEDWAIT: seccomp.MatchAll{},
+			_SYS_KVM_RETURN_TO_HOST:      seccomp.MatchAll{},
 		})),
 		HotSyscalls: hottestSyscalls(),
 	}

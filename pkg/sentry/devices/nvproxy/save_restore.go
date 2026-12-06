@@ -19,11 +19,11 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
@@ -370,7 +370,7 @@ func openHostDevFileForRestore(ctx goContext.Context, relpath string, useDevGofe
 		return int32(hostFD)
 	}
 	abspath := filepath.Join("/dev", relpath)
-	hostFD, err := unix.Openat(-1, abspath, int(openFlags&unix.O_ACCMODE|unix.O_NOFOLLOW), 0)
+	hostFD, err := hostunix.Openat(-1, abspath, int(openFlags&hostunix.O_ACCMODE|hostunix.O_NOFOLLOW), 0)
 	if err != nil {
 		panic(fmt.Sprintf("failed to open host %s: %v", abspath, err))
 	}

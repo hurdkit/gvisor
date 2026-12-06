@@ -15,6 +15,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/runsc/specutils/seccomp",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/sentry",
         "//pkg/bpf",

@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package hostinet
 
 import (
@@ -19,11 +21,11 @@ import (
 	"fmt"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/binary"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
@@ -32,7 +34,7 @@ import (
 )
 
 func getInterfaces() (map[int32]inet.Interface, error) {
-	data, err := syscall.NetlinkRIB(unix.RTM_GETLINK, syscall.AF_UNSPEC)
+	data, err := syscall.NetlinkRIB(hostunix.RTM_GETLINK, syscall.AF_UNSPEC)
 	if err != nil {
 		return nil, err
 	}
@@ -42,11 +44,11 @@ func getInterfaces() (map[int32]inet.Interface, error) {
 	}
 	ifs := make(map[int32]inet.Interface, len(msgs))
 	for _, msg := range msgs {
-		if msg.Header.Type != unix.RTM_NEWLINK {
+		if msg.Header.Type != hostunix.RTM_NEWLINK {
 			continue
 		}
-		if len(msg.Data) < unix.SizeofIfInfomsg {
-			return nil, fmt.Errorf("RTM_GETLINK returned RTM_NEWLINK message with invalid data length (%d bytes, expected at least %d bytes)", len(msg.Data), unix.SizeofIfInfomsg)
+		if len(msg.Data) < hostunix.SizeofIfInfomsg {
+			return nil, fmt.Errorf("RTM_GETLINK returned RTM_NEWLINK message with invalid data length (%d bytes, expected at least %d bytes)", len(msg.Data), hostunix.SizeofIfInfomsg)
 		}
 		var ifinfo linux.InterfaceInfoMessage
 		ifinfo.UnmarshalUnsafe(msg.Data)
@@ -63,9 +65,9 @@ func getInterfaces() (map[int32]inet.Interface, error) {
 		}
 		for _, attr := range attrs {
 			switch attr.Attr.Type {
-			case unix.IFLA_ADDRESS:
+			case hostunix.IFLA_ADDRESS:
 				inetIF.Addr = attr.Value
-			case unix.IFLA_IFNAME:
+			case hostunix.IFLA_IFNAME:
 				inetIF.Name = string(attr.Value[:len(attr.Value)-1])
 			}
 		}
@@ -75,7 +77,7 @@ func getInterfaces() (map[int32]inet.Interface, error) {
 }
 
 func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
-	data, err := syscall.NetlinkRIB(unix.RTM_GETADDR, syscall.AF_UNSPEC)
+	data, err := syscall.NetlinkRIB(hostunix.RTM_GETADDR, syscall.AF_UNSPEC)
 	if err != nil {
 		return nil, err
 	}
@@ -85,11 +87,11 @@ func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
 	}
 	addrs := make(map[int32][]inet.InterfaceAddr, len(msgs))
 	for _, msg := range msgs {
-		if msg.Header.Type != unix.RTM_NEWADDR {
+		if msg.Header.Type != hostunix.RTM_NEWADDR {
 			continue
 		}
-		if len(msg.Data) < unix.SizeofIfAddrmsg {
-			return nil, fmt.Errorf("RTM_GETADDR returned RTM_NEWADDR message with invalid data length (%d bytes, expected at least %d bytes)", len(msg.Data), unix.SizeofIfAddrmsg)
+		if len(msg.Data) < hostunix.SizeofIfAddrmsg {
+			return nil, fmt.Errorf("RTM_GETADDR returned RTM_NEWADDR message with invalid data length (%d bytes, expected at least %d bytes)", len(msg.Data), hostunix.SizeofIfAddrmsg)
 		}
 		var ifaddr linux.InterfaceAddrMessage
 		ifaddr.UnmarshalUnsafe(msg.Data)
@@ -104,7 +106,7 @@ func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
 		}
 		for _, attr := range attrs {
 			switch attr.Attr.Type {
-			case unix.IFA_ADDRESS:
+			case hostunix.IFA_ADDRESS:
 				inetAddr.Addr = attr.Value
 			}
 		}
@@ -115,7 +117,7 @@ func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
 }
 
 func getRoutes() ([]inet.Route, error) {
-	data, err := syscall.NetlinkRIB(unix.RTM_GETROUTE, syscall.AF_UNSPEC)
+	data, err := syscall.NetlinkRIB(hostunix.RTM_GETROUTE, syscall.AF_UNSPEC)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +135,10 @@ func getRoutes() ([]inet.Route, error) {
 
 // extractRoutes populates the given routes slice with the data from the host
 // route table.
-func extractRoutes(routeMsgs []syscall.NetlinkMessage) ([]inet.Route, error) {
+func extractRoutes(routeMsgs []hostunix.NetlinkMessage) ([]inet.Route, error) {
 	var routes []inet.Route
 	for _, routeMsg := range routeMsgs {
-		if routeMsg.Header.Type != unix.RTM_NEWROUTE {
+		if routeMsg.Header.Type != hostunix.RTM_NEWROUTE {
 			continue
 		}
 
@@ -164,13 +166,13 @@ func extractRoutes(routeMsgs []syscall.NetlinkMessage) ([]inet.Route, error) {
 
 		for _, attr := range attrs {
 			switch attr.Attr.Type {
-			case unix.RTA_DST:
+			case hostunix.RTA_DST:
 				inetRoute.DstAddr = attr.Value
-			case unix.RTA_SRC:
+			case hostunix.RTA_SRC:
 				inetRoute.SrcAddr = attr.Value
-			case unix.RTA_GATEWAY:
+			case hostunix.RTA_GATEWAY:
 				inetRoute.GatewayAddr = attr.Value
-			case unix.RTA_OIF:
+			case hostunix.RTA_OIF:
 				expected := int(binary.Size(inetRoute.OutputInterface))
 				if len(attr.Value) != expected {
 					return nil, fmt.Errorf("RTM_GETROUTE returned RTM_NEWROUTE message with invalid attribute data length (%d bytes, expected %d bytes)", len(attr.Value), expected)
@@ -190,12 +192,12 @@ func extractRoutes(routeMsgs []syscall.NetlinkMessage) ([]inet.Route, error) {
 // doNetlinkRouteRequest is a more general form of syscall.NetlinkRIB that
 // allows sending arbitrary (marshallable) structs to the netlink socket.
 func doNetlinkRouteRequest(msgs []marshal.Marshallable) error {
-	s, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	s, err := hostunix.Socket(hostunix.AF_NETLINK, hostunix.SOCK_RAW|hostunix.SOCK_CLOEXEC, hostunix.NETLINK_ROUTE)
 	if err != nil {
 		return err
 	}
 	defer syscall.Close(s)
-	sa := syscall.SockaddrNetlink{Family: unix.AF_NETLINK}
+	sa := syscall.SockaddrNetlink{Family: hostunix.AF_NETLINK}
 	if err := syscall.Bind(s, &sa); err != nil {
 		return err
 	}
@@ -244,7 +246,7 @@ done:
 				if errno == 0 {
 					break done
 				}
-				return linuxerr.ErrorFromUnix(unix.Errno(-errno))
+				return linuxerr.ErrorFromUnix(hostunix.Errno(-errno))
 			}
 		}
 	}

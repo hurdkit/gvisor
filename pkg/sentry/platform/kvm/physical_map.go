@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"sort"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 )
@@ -129,14 +129,14 @@ func fillAddressSpace() (specialRegions []specialVirtualRegion) {
 		// not support 5-level paging for the underlying CPU uarch i.e. arm64.
 		suggestedAddr = ring0.UserspaceSize - hostarch.PageSize
 	}
-	var lastMmapErrno unix.Errno
+	var lastMmapErrno hostunix.Errno
 	for filled < required && current > 0 {
 		addr, errno := hostsyscall.RawSyscall6(
-			unix.SYS_MMAP,
+			hostunix.SYS_MMAP,
 			suggestedAddr,
 			current,
-			unix.PROT_NONE,
-			unix.MAP_ANONYMOUS|unix.MAP_PRIVATE|unix.MAP_NORESERVE,
+			hostunix.PROT_NONE,
+			hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE|hostunix.MAP_NORESERVE,
 			0, 0)
 		// If we ran out of memory, try a smaller mapping.
 		if errno != 0 {

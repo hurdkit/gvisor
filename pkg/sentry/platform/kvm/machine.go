@@ -21,11 +21,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
 	"gvisor.dev/gvisor/pkg/hosttid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/metric"
 	"gvisor.dev/gvisor/pkg/ring0"
@@ -259,7 +259,7 @@ type dieState struct {
 // Precondition: mu must be held.
 func (m *machine) createVCPU(id int) (*vCPU, error) {
 	// Create the vCPU.
-	fd, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CREATE_VCPU, uintptr(id))
+	fd, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(m.fd), KVM_CREATE_VCPU, uintptr(id))
 	if errno != 0 {
 		return nil, fmt.Errorf("error creating new vCPU(id=%d): %w", id, errno)
 	}
@@ -319,7 +319,7 @@ func newMachine(vm int, config *Config) (*machine, error) {
 	m.kernel.Init(m.maxVCPUs)
 
 	// Pull the maximum slots.
-	maxSlots, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_MAX_MEMSLOTS)
+	maxSlots, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_MAX_MEMSLOTS)
 	if errno != 0 {
 		m.maxSlots = _KVM_NR_MEMSLOTS
 	} else {
@@ -329,21 +329,21 @@ func newMachine(vm int, config *Config) (*machine, error) {
 	m.usedSlots = make([]uintptr, m.maxSlots)
 
 	// Check TSC Scaling
-	hasTSCControl, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_TSC_CONTROL)
+	hasTSCControl, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_TSC_CONTROL)
 	m.tscControl = errno == 0 && hasTSCControl == 1
 	log.Debugf("TSC scaling support: %t.", m.tscControl)
 
 	// Destroy cannot be used on the error paths below: the machine is not
 	// registered in machinePool yet, so release what was acquired directly.
 	if err := m.initShadowVDSO(); err != nil {
-		unix.Close(m.fd)
+		hostunix.Close(m.fd)
 		return nil, err
 	}
 	if m.tscOffset != 0 {
 		hostVA, guestVA, err := ktime.EnableGuestAliasedOffset()
 		if err != nil {
 			m.destroyShadowVDSO()
-			unix.Close(m.fd)
+			hostunix.Close(m.fd)
 			return nil, err
 		}
 		m.tscOffsetHostVA = hostVA
@@ -569,7 +569,7 @@ func (m *machine) Destroy() {
 				panic(fmt.Sprintf("error unmapping rundata: %v", err))
 			}
 		}
-		if err := unix.Close(int(c.fd)); err != nil {
+		if err := hostunix.Close(int(c.fd)); err != nil {
 			panic(fmt.Sprintf("error closing vCPU fd: %v", err))
 		}
 	}
@@ -579,7 +579,7 @@ func (m *machine) Destroy() {
 	m.destroyShadowVDSO()
 
 	// vCPUs are gone: teardown machine state.
-	if err := unix.Close(m.fd); err != nil {
+	if err := hostunix.Close(m.fd); err != nil {
 		panic(fmt.Sprintf("error closing VM fd: %v", err))
 	}
 }
@@ -777,7 +777,7 @@ func (c *vCPU) NotifyInterrupt() {
 }
 
 // pid is used below in bounce.
-var pid = unix.Getpid()
+var pid = hostunix.Getpid()
 
 // bounce forces a return to the kernel or to host mode.
 //
@@ -819,9 +819,9 @@ func (c *vCPU) bounce(forceGuestExit bool) {
 				// under memory pressure. Since we already
 				// marked ourselves as a waiter, we need to
 				// ensure that a signal is actually delivered.
-				if err := unix.Tgkill(pid, int(c.tid.Load()), bounceSignal); err == nil {
+				if err := hostunix.Tgkill(pid, int(c.tid.Load()), bounceSignal); err == nil {
 					break
-				} else if err.(unix.Errno) == unix.EAGAIN {
+				} else if err.(hostunix.Errno) == hostunix.EAGAIN {
 					continue
 				} else {
 					// Nothing else should be returned by tgkill.
@@ -915,8 +915,8 @@ func addrOfSigsysHandler() uintptr
 func seccompMmapRules(m *machine) {
 	seccompMmapRulesOnce.Do(func() {
 		// Install the handler.
-		if err := sighandling.ReplaceSignalHandler(unix.SIGSYS, addrOfSigsysHandler(), &savedSigsysHandler); err != nil {
-			panic(fmt.Sprintf("Unable to set handler for signal %d: %v", unix.SIGSYS, err))
+		if err := sighandling.ReplaceSignalHandler(hostunix.SIGSYS, addrOfSigsysHandler(), &savedSigsysHandler); err != nil {
+			panic(fmt.Sprintf("Unable to set handler for signal %d: %v", hostunix.SIGSYS, err))
 		}
 		program, ok := GetPrecompiled(mmapfilter.ProgramName)
 		if !ok {

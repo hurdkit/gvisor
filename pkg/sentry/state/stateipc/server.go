@@ -20,9 +20,9 @@ import (
 	"math/bits"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/flipcall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
@@ -156,7 +156,7 @@ func (s *AsyncFileServer) Open(req *OpenRequest, resp *OpenResponse) error {
 	}
 	resp.PacketWindowOffset = pwd.Offset
 	resp.PacketWindowLength = pwd.Length
-	dupFD, err := unix.Dup(pwd.FD)
+	dupFD, err := hostunix.Dup(pwd.FD)
 	if err != nil {
 		return fmt.Errorf("failed to dup flipcall packet window FD: %w", err)
 	}
@@ -225,28 +225,28 @@ func (s *AsyncFileServer) RegisterClientFile(req *RegisterClientFileRequest, res
 	)
 	defer cu.Clean()
 	if req.Size > 0 {
-		prot := unix.PROT_READ
+		prot := hostunix.PROT_READ
 		if req.Writable {
-			prot |= unix.PROT_WRITE
+			prot |= hostunix.PROT_WRITE
 		}
 		var err error
-		mapping, err = unix.Mmap(int(fd), 0 /* offset */, int(req.Size), prot, unix.MAP_SHARED)
+		mapping, err = hostunix.MmapN(int(fd), 0 /* offset */, int(req.Size), prot, hostunix.MAP_SHARED)
 		if err != nil {
 			return fmt.Errorf("failed to map file: %w", err)
 		}
-		cu.Add(func() { unix.Munmap(mapping) })
+		cu.Add(func() { hostunix.Munmap(mapping) })
 		for _, setting := range req.Settings {
 			if !isValidFileRange(setting.FileRange, len(mapping)) {
 				return fmt.Errorf("invalid FileRange: %v", setting.FileRange)
 			}
 			switch setting.Property {
 			case stateio.PropertyHugepage:
-				if err := unix.Madvise(mapping[setting.FileRange.Start:setting.FileRange.End], unix.MADV_HUGEPAGE); err != nil {
+				if err := hostunix.Madvise(mapping[setting.FileRange.Start:setting.FileRange.End], hostunix.MADV_HUGEPAGE); err != nil {
 					// Log this failure but continue.
 					log.Warningf("PERF: stateipc.FileServer(%p): madvise(MADV_HUGEPAGE) failed: %v", s, err)
 				}
 			case stateio.PropertyNoHugepage:
-				if err := unix.Madvise(mapping[setting.FileRange.Start:setting.FileRange.End], unix.MADV_NOHUGEPAGE); err != nil {
+				if err := hostunix.Madvise(mapping[setting.FileRange.Start:setting.FileRange.End], hostunix.MADV_NOHUGEPAGE); err != nil {
 					// Log this failure but continue.
 					log.Warningf("stateipc.FileServer(%p): madvise(MADV_NOHUGEPAGE) failed: %v", s, err)
 				}
@@ -396,33 +396,33 @@ func (f *readFile) handleReadSubmission(cs []stateio.Completion) []stateio.Compl
 	id := subHdr.ID
 	if id >= f.maxParallel {
 		log.Warningf("stateipc.readFile(%s): invalid ID %d", f.path, id)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	if f.ids.isSet(id) {
 		log.Warningf("stateipc.readFile(%s): reuse of inflight ID %d", f.path, id)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	dfh := subHdr.DstHandle
 	df := f.dstFiles.Load(dfh)
 	if df == nil {
 		log.Warningf("stateipc.readFile(%s): invalid destination file handle %d", f.path, dfh)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	numRanges := subHdr.NumRanges
 	if numRanges == 0 || numRanges > f.maxRanges {
 		log.Warningf("stateipc.readFile(%s): invalid NumRanges %d (max %d)", f.path, numRanges, f.maxRanges)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 
 	if numRanges == 1 {
 		fr := f.ioep.scanFileRanges(1)[0]
 		if !isValidFileRange(fr, len(df.mapping)) {
 			log.Warningf("stateipc.readFile(%s): invalid destination file range %v for destination handle %d, file size %d", f.path, fr, dfh, len(df.mapping))
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		if fr.Length() > uint64(f.maxIOBytes) {
 			log.Warningf("stateipc.readFile(%s): oversize read (%d bytes) after destination file range %v", f.path, fr.Length(), fr)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		f.ar.AddRead(int(id), subHdr.Offset, df.df, fr, df.mapping[fr.Start:fr.End])
 		f.ids.set(id)
@@ -437,16 +437,16 @@ func (f *readFile) handleReadSubmission(cs []stateio.Completion) []stateio.Compl
 		if !isValidFileRange(fr, len(df.mapping)) {
 			log.Warningf("stateipc.readFile(%s): invalid destination file range %v for destination file size %d", f.path, fr, len(df.mapping))
 			f.putSlices(slices)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		newTotal := total + fr.Length()
 		if newTotal > uint64(f.maxIOBytes) || newTotal < total {
 			log.Warningf("stateipc.readFile(%s): oversize read (%d bytes or overflow) after destination file range %v", f.path, newTotal, fr)
 			f.putSlices(slices)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		total = newTotal
-		slices.iovecs[i] = unix.Iovec{
+		slices.iovecs[i] = hostunix.Iovec{
 			Base: &df.mapping[fr.Start],
 			Len:  fr.Length(),
 		}
@@ -490,7 +490,7 @@ type destinationFile struct {
 
 func (df *destinationFile) destroy() {
 	if df.mapping != nil {
-		unix.Munmap(df.mapping)
+		hostunix.Munmap(df.mapping)
 	}
 }
 
@@ -538,10 +538,10 @@ func (f *writeFile) writerMain() {
 			switch {
 			case numSubmissions != 0:
 				log.Warningf("stateipc.writeFile(%s): Finalize called with %d write submissions", f.path, numSubmissions)
-				err = unix.EINVAL
+				err = hostunix.EINVAL
 			case f.numInflight != 0:
 				log.Warningf("stateipc.writeFile(%s): Finalize called with %d writes inflight", f.path, f.numInflight)
-				err = unix.EINVAL
+				err = hostunix.EINVAL
 			default:
 				err = f.aw.Finalize()
 			}
@@ -604,33 +604,33 @@ func (f *writeFile) handleWriteSubmission(cs []stateio.Completion) []stateio.Com
 	id := subHdr.ID
 	if id >= f.maxParallel {
 		log.Warningf("stateipc.writeFile(%s): invalid ID %d", f.path, id)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	if f.ids.isSet(id) {
 		log.Warningf("stateipc.writeFile(%s): reuse of inflight ID %d", f.path, id)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	sfh := subHdr.SrcHandle
 	sf := f.srcFiles.Load(sfh)
 	if sf == nil {
 		log.Warningf("stateipc.writeFile(%s): invalid source file handle %d", f.path, sfh)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 	numRanges := subHdr.NumRanges
 	if numRanges == 0 || numRanges > f.maxRanges {
 		log.Warningf("stateipc.writeFile(%s): invalid NumRanges %d (max %d)", f.path, numRanges, f.maxRanges)
-		return appendErrnoCompletion(cs, id, unix.EINVAL)
+		return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 	}
 
 	if numRanges == 1 {
 		fr := f.ioep.scanFileRanges(1)[0]
 		if !isValidFileRange(fr, len(sf.mapping)) {
 			log.Warningf("stateipc.writeFile(%s): invalid source file range %v for source handle %d, file size %d", f.path, fr, sfh, len(sf.mapping))
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		if fr.Length() > uint64(f.maxIOBytes) {
 			log.Warningf("stateipc.writeFile(%s): oversize write (%d bytes) after source file range %v", f.path, fr.Length(), fr)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		f.aw.AddWrite(int(id), sf.sf, fr, sf.mapping[fr.Start:fr.End])
 		f.ids.set(id)
@@ -646,16 +646,16 @@ func (f *writeFile) handleWriteSubmission(cs []stateio.Completion) []stateio.Com
 		if !isValidFileRange(fr, len(sf.mapping)) {
 			log.Warningf("stateipc.writeFile(%s): invalid source file range %v for source file size %d", f.path, fr, len(sf.mapping))
 			f.putSlices(slices)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		newTotal := total + fr.Length()
 		if newTotal > uint64(f.maxIOBytes) || newTotal < total {
 			log.Warningf("stateipc.writeFile(%s): oversize write (%d bytes or overflow) after source file range %v", f.path, newTotal, fr)
 			f.putSlices(slices)
-			return appendErrnoCompletion(cs, id, unix.EINVAL)
+			return appendErrnoCompletion(cs, id, hostunix.EINVAL)
 		}
 		total = newTotal
-		slices.iovecs[i] = unix.Iovec{
+		slices.iovecs[i] = hostunix.Iovec{
 			Base: &sf.mapping[fr.Start],
 			Len:  fr.Length(),
 		}
@@ -697,7 +697,7 @@ type sourceFile struct {
 
 func (sf *sourceFile) destroy() {
 	if sf.mapping != nil {
-		unix.Munmap(sf.mapping)
+		hostunix.Munmap(sf.mapping)
 	}
 }
 
@@ -707,7 +707,7 @@ func isValidFileRange(fr memmap.FileRange, mapLen int) bool {
 	return fr.WellFormed() && fr.Length() > 0 && fr.End <= uint64(mapLen)
 }
 
-func appendErrnoCompletion(cs []stateio.Completion, id uint32, errno unix.Errno) []stateio.Completion {
+func appendErrnoCompletion(cs []stateio.Completion, id uint32, errno hostunix.Errno) []stateio.Completion {
 	return append(cs, stateio.Completion{
 		ID:  int(id),
 		Err: errno,
@@ -747,7 +747,7 @@ func (s *idsSet) count() uint32 {
 // AsyncWriter.AddWritev.
 type asyncIOSlices struct {
 	frs    []memmap.FileRange
-	iovecs []unix.Iovec
+	iovecs []hostunix.Iovec
 }
 
 func (f *openFile) getSlices(numRanges uint32) asyncIOSlices {
@@ -760,7 +760,7 @@ func (f *openFile) getSlices(numRanges uint32) asyncIOSlices {
 	}
 	return asyncIOSlices{
 		frs:    make([]memmap.FileRange, numRanges, f.maxRanges),
-		iovecs: make([]unix.Iovec, numRanges, f.maxRanges),
+		iovecs: make([]hostunix.Iovec, numRanges, f.maxRanges),
 	}
 }
 

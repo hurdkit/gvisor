@@ -18,10 +18,10 @@
 package arch
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch/fpu"
 )
@@ -107,7 +107,7 @@ func (c *Context64) SignalSetup(st *Stack, act *linux.SigAction, info *linux.Sig
 	// for the signal stack. This is not allowed, and should immediately
 	// force signal delivery (reverting to the default handler).
 	if act.Flags&linux.SA_ONSTACK != 0 && alt.IsEnabled() && !alt.Contains(frameBottom) {
-		return unix.EFAULT
+		return hostunix.EFAULT
 	}
 
 	// Adjust the code.
@@ -180,7 +180,7 @@ func (c *Context64) SignalRestore(st *Stack, rt bool, featureSet cpuid.FeatureSe
 	c.Regs.Pstate = uc.MContext.Pstate
 
 	if !c.Regs.validRegs() {
-		return 0, linux.SignalStack{}, unix.EFAULT
+		return 0, linux.SignalStack{}, hostunix.EFAULT
 	}
 
 	// Restore floating point state.
@@ -197,7 +197,7 @@ func (c *Context64) SignalRestore(st *Stack, rt bool, featureSet cpuid.FeatureSe
 		// don't bother to do anything fancy with the floating point
 		// state.
 		log.Warningf("sigreturn unable to restore application fpstate")
-		return 0, linux.SignalStack{}, unix.EFAULT
+		return 0, linux.SignalStack{}, hostunix.EFAULT
 	}
 
 	return uc.Sigset, uc.Stack, nil

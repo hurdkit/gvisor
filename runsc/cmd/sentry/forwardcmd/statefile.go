@@ -27,8 +27,8 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cpuid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/state/pretty"
 	"gvisor.dev/gvisor/pkg/state/statefile"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
@@ -103,7 +103,7 @@ func (s *Statefile) Execute(_ context.Context, f *flag.FlagSet, args ...any) sub
 		return util.Errorf("error opening input: %v", err)
 	}
 	defer input.Close()
-	var inStat unix.Stat_t
+	var inStat hostunix.Stat_t
 	if err := fstatEINTR(int(input.Fd()), &inStat); err != nil {
 		return util.Errorf("error statting input: %v", err)
 	}
@@ -125,8 +125,8 @@ func (s *Statefile) Execute(_ context.Context, f *flag.FlagSet, args ...any) sub
 
 const maxSymlinkHops = 40
 
-func sameStat(a, b *unix.Stat_t) bool {
-	return a.Dev == b.Dev && a.Ino == b.Ino
+func sameStat(a, b *hostunix.Stat_t) bool {
+	return hostunix.StatDev(a) == hostunix.StatDev(b) && a.Ino == b.Ino
 }
 
 // splitParentAndBase splits p on its last '/' without lexical '..' cleaning so
@@ -149,49 +149,49 @@ func splitParentAndBase(p string) (parent, base string, hasParent, trailingSlash
 // fs.protected_regular ownership rules on an entry in dirStat: inside a
 // world-writable sticky directory, the entry must be owned by either the
 // effective UID of the caller or the directory owner.
-func checkStickyDirOwnership(dirStat *unix.Stat_t, entryUID uint32, euid int) error {
+func checkStickyDirOwnership(dirStat *hostunix.Stat_t, entryUID uint32, euid int) error {
 	if euid < 0 {
-		return unix.EACCES
+		return hostunix.EACCES
 	}
-	if dirStat.Mode&(unix.S_ISVTX|0002) == (unix.S_ISVTX|0002) &&
+	if dirStat.Mode&(hostunix.S_ISVTX|0002) == (hostunix.S_ISVTX|0002) &&
 		entryUID != uint32(euid) &&
 		entryUID != dirStat.Uid {
-		return unix.EACCES
+		return hostunix.EACCES
 	}
 	return nil
 }
 
 func openatEINTR(dirfd int, path string, flags int, mode uint32) (int, error) {
 	for {
-		fd, err := unix.Openat(dirfd, path, flags, mode)
-		if !errors.Is(err, unix.EINTR) {
+		fd, err := hostunix.Openat(dirfd, path, flags, mode)
+		if !errors.Is(err, hostunix.EINTR) {
 			return fd, err
 		}
 	}
 }
 
-func fstatEINTR(fd int, st *unix.Stat_t) error {
+func fstatEINTR(fd int, st *hostunix.Stat_t) error {
 	for {
-		err := unix.Fstat(fd, st)
-		if !errors.Is(err, unix.EINTR) {
+		err := hostunix.Fstat(fd, st)
+		if !errors.Is(err, hostunix.EINTR) {
 			return err
 		}
 	}
 }
 
-func fstatatEINTR(dirfd int, path string, st *unix.Stat_t, flags int) error {
+func fstatatEINTR(dirfd int, path string, st *hostunix.Stat_t, flags int) error {
 	for {
-		err := unix.Fstatat(dirfd, path, st, flags)
-		if !errors.Is(err, unix.EINTR) {
+		err := hostunix.Fstatat(dirfd, path, st, flags)
+		if !errors.Is(err, hostunix.EINTR) {
 			return err
 		}
 	}
 }
 
-func fstatfsEINTR(fd int, sfs *unix.Statfs_t) error {
+func fstatfsEINTR(fd int, sfs *hostunix.Statfs_t) error {
 	for {
-		err := unix.Fstatfs(fd, sfs)
-		if !errors.Is(err, unix.EINTR) {
+		err := hostunix.Fstatfs(fd, sfs)
+		if !errors.Is(err, hostunix.EINTR) {
 			return err
 		}
 	}
@@ -205,8 +205,8 @@ func readlinkFD(pathFD int) (string, error) {
 			err error
 		)
 		for {
-			n, err = unix.Readlinkat(pathFD, "", buf)
-			if !errors.Is(err, unix.EINTR) {
+			n, err = hostunix.Readlinkat(pathFD, "", buf)
+			if !errors.Is(err, hostunix.EINTR) {
 				break
 			}
 		}
@@ -222,11 +222,11 @@ func readlinkFD(pathFD int) (string, error) {
 // writeOutputFile resolves outPath using pinned directory file descriptors and
 // writes output via writeFn without truncating existing files on error or
 // replacing symlinks.
-func writeOutputFile(outPath string, inStat *unix.Stat_t, writeFn func(*os.File) error) error {
-	dirFD := unix.AT_FDCWD
+func writeOutputFile(outPath string, inStat *hostunix.Stat_t, writeFn func(*os.File) error) error {
+	dirFD := hostunix.AT_FDCWD
 	defer func() {
-		if dirFD != unix.AT_FDCWD {
-			unix.Close(dirFD)
+		if dirFD != hostunix.AT_FDCWD {
+			hostunix.Close(dirFD)
 		}
 	}()
 
@@ -234,76 +234,76 @@ func writeOutputFile(outPath string, inStat *unix.Stat_t, writeFn func(*os.File)
 	for range maxSymlinkHops {
 		parent, base, hasParent, trailingSlash := splitParentAndBase(cur)
 		if trailingSlash || base == "" || base == "." || base == ".." {
-			fd, err := openatEINTR(dirFD, cur, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			fd, err := openatEINTR(dirFD, cur, hostunix.O_WRONLY|hostunix.O_NOFOLLOW|hostunix.O_CLOEXEC, 0)
 			if err != nil {
 				return fmt.Errorf("error opening output: %w", err)
 			}
-			unix.Close(fd)
-			return fmt.Errorf("error opening output: %w", unix.EISDIR)
+			hostunix.Close(fd)
+			return fmt.Errorf("error opening output: %w", hostunix.EISDIR)
 		}
-		if hasParent || dirFD == unix.AT_FDCWD {
+		if hasParent || dirFD == hostunix.AT_FDCWD {
 			lookupDir := parent
 			if !hasParent {
 				lookupDir = "."
 			}
-			nextDirFD, err := openatEINTR(dirFD, lookupDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			nextDirFD, err := openatEINTR(dirFD, lookupDir, hostunix.O_PATH|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC, 0)
 			if err != nil {
 				return fmt.Errorf("error resolving output: %w", err)
 			}
-			if dirFD != unix.AT_FDCWD {
-				unix.Close(dirFD)
+			if dirFD != hostunix.AT_FDCWD {
+				hostunix.Close(dirFD)
 			}
 			dirFD = nextDirFD
 		}
 
-		var dirStat unix.Stat_t
+		var dirStat hostunix.Stat_t
 		if err := fstatEINTR(dirFD, &dirStat); err != nil {
 			return fmt.Errorf("error statting output directory: %w", err)
 		}
 		// Procfs magic links (such as /proc/self/fd/1) cannot be replaced via
 		// rename; open them directly through the pinned procfs directory FD.
-		var sfs unix.Statfs_t
-		if err := fstatfsEINTR(dirFD, &sfs); err == nil && sfs.Type == unix.PROC_SUPER_MAGIC {
+		var sfs hostunix.Statfs_t
+		if err := fstatfsEINTR(dirFD, &sfs); err == nil && sfs.Type == hostunix.PROC_SUPER_MAGIC {
 			return writeDirectOpenat(dirFD, base, 0, outPath, inStat, false, writeFn)
 		}
 
-		pathFD, err := openatEINTR(dirFD, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		pathFD, err := openatEINTR(dirFD, base, hostunix.O_PATH|hostunix.O_NOFOLLOW|hostunix.O_CLOEXEC, 0)
 		if err != nil {
-			if errors.Is(err, unix.ENOENT) {
+			if errors.Is(err, hostunix.ENOENT) {
 				return writeStagedNewFile(dirFD, base, writeFn)
 			}
 			return fmt.Errorf("error opening output: %w", err)
 		}
-		var lst unix.Stat_t
+		var lst hostunix.Stat_t
 		if err := fstatEINTR(pathFD, &lst); err != nil {
-			unix.Close(pathFD)
+			hostunix.Close(pathFD)
 			return fmt.Errorf("error statting output: %w", err)
 		}
 
-		switch lst.Mode & unix.S_IFMT {
-		case unix.S_IFLNK:
+		switch lst.Mode & hostunix.S_IFMT {
+		case hostunix.S_IFLNK:
 			if err := checkStickyDirOwnership(&dirStat, lst.Uid, os.Geteuid()); err != nil {
-				unix.Close(pathFD)
+				hostunix.Close(pathFD)
 				return fmt.Errorf("error resolving output: %w", err)
 			}
-			var followStat unix.Stat_t
-			if err := fstatatEINTR(dirFD, base, &followStat, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-				unix.Close(pathFD)
+			var followStat hostunix.Stat_t
+			if err := fstatatEINTR(dirFD, base, &followStat, 0); err != nil && !errors.Is(err, hostunix.ENOENT) {
+				hostunix.Close(pathFD)
 				return fmt.Errorf("error resolving output: %w", err)
 			}
 			linkDest, err := readlinkFD(pathFD)
-			unix.Close(pathFD)
+			hostunix.Close(pathFD)
 			if err != nil {
 				return fmt.Errorf("error reading output symlink: %w", err)
 			}
 			if linkDest == "" {
-				return fmt.Errorf("error resolving output: %w", unix.ENOENT)
+				return fmt.Errorf("error resolving output: %w", hostunix.ENOENT)
 			}
 			cur = linkDest
 			continue
 
-		case unix.S_IFREG:
-			unix.Close(pathFD)
+		case hostunix.S_IFREG:
+			hostunix.Close(pathFD)
 			if sameStat(inStat, &lst) {
 				return fmt.Errorf("error: input and output refer to the same file: %s", outPath)
 			}
@@ -312,36 +312,36 @@ func writeOutputFile(outPath string, inStat *unix.Stat_t, writeFn func(*os.File)
 			}
 			return writeStagedExistingFile(dirFD, base, outPath, inStat, &lst, writeFn)
 
-		case unix.S_IFDIR:
-			unix.Close(pathFD)
-			return fmt.Errorf("error opening output: %w", unix.EISDIR)
+		case hostunix.S_IFDIR:
+			hostunix.Close(pathFD)
+			return fmt.Errorf("error opening output: %w", hostunix.EISDIR)
 
 		default:
 			// Non-regular targets (such as /dev/null or FIFOs) cannot be replaced
 			// via rename; open them directly with O_NOFOLLOW and without O_TRUNC.
-			unix.Close(pathFD)
-			return writeDirectOpenat(dirFD, base, unix.O_NOFOLLOW, outPath, inStat, true, writeFn)
+			hostunix.Close(pathFD)
+			return writeDirectOpenat(dirFD, base, hostunix.O_NOFOLLOW, outPath, inStat, true, writeFn)
 		}
 	}
-	return fmt.Errorf("error resolving output: %w", unix.ELOOP)
+	return fmt.Errorf("error resolving output: %w", hostunix.ELOOP)
 }
 
-func writeDirectOpenat(dirFD int, base string, extraFlags int, outPath string, inStat *unix.Stat_t, requireNonRegular bool, writeFn func(*os.File) error) error {
-	outFD, err := openatEINTR(dirFD, base, unix.O_WRONLY|unix.O_CLOEXEC|extraFlags, 0)
+func writeDirectOpenat(dirFD int, base string, extraFlags int, outPath string, inStat *hostunix.Stat_t, requireNonRegular bool, writeFn func(*os.File) error) error {
+	outFD, err := openatEINTR(dirFD, base, hostunix.O_WRONLY|hostunix.O_CLOEXEC|extraFlags, 0)
 	if err != nil {
 		return fmt.Errorf("error opening output: %w", err)
 	}
-	var outStat unix.Stat_t
+	var outStat hostunix.Stat_t
 	if err := fstatEINTR(outFD, &outStat); err != nil {
-		unix.Close(outFD)
+		hostunix.Close(outFD)
 		return fmt.Errorf("error statting output: %w", err)
 	}
 	if sameStat(inStat, &outStat) {
-		unix.Close(outFD)
+		hostunix.Close(outFD)
 		return fmt.Errorf("error: input and output refer to the same file: %s", outPath)
 	}
-	if requireNonRegular && outStat.Mode&unix.S_IFMT == unix.S_IFREG {
-		unix.Close(outFD)
+	if requireNonRegular && outStat.Mode&hostunix.S_IFMT == hostunix.S_IFREG {
+		hostunix.Close(outFD)
 		return fmt.Errorf("error: output changed file type during open: %s", outPath)
 	}
 	outFile := os.NewFile(uintptr(outFD), outPath)
@@ -363,8 +363,8 @@ func createTempOutputAt(dirFD int, mode uint32) (*os.File, string, error) {
 			return nil, "", err
 		}
 		tmpName := ".statefile-" + hex.EncodeToString(rnd[:])
-		fd, err := openatEINTR(dirFD, tmpName, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
-		if errors.Is(err, unix.EEXIST) {
+		fd, err := openatEINTR(dirFD, tmpName, hostunix.O_CREAT|hostunix.O_EXCL|hostunix.O_WRONLY|hostunix.O_NOFOLLOW|hostunix.O_CLOEXEC, mode)
+		if errors.Is(err, hostunix.EEXIST) {
 			continue
 		}
 		if err != nil {
@@ -384,7 +384,7 @@ func writeStagedNewFile(dirFD int, base string, writeFn func(*os.File) error) er
 	keepTemp := false
 	defer func() {
 		if !keepTemp {
-			unix.Unlinkat(dirFD, tmpName, 0)
+			hostunix.Unlinkat(dirFD, tmpName, 0)
 		}
 	}()
 	writeErr := writeFn(tmpFile)
@@ -403,45 +403,45 @@ func writeStagedNewFile(dirFD int, base string, writeFn func(*os.File) error) er
 }
 
 func commitNewFileNoReplace(dirFD int, tmpName, base string) error {
-	err := unix.Renameat2(dirFD, tmpName, dirFD, base, unix.RENAME_NOREPLACE)
+	err := hostunix.Renameat2(dirFD, tmpName, dirFD, base, hostunix.RENAME_NOREPLACE)
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) {
+	if !errors.Is(err, hostunix.ENOSYS) && !errors.Is(err, hostunix.EINVAL) {
 		return err
 	}
 	// Fall back to linkat (which never overwrites or follows symlinks at base)
 	// followed by unlinkat of tmpName on filesystems without RENAME_NOREPLACE.
-	if linkErr := unix.Linkat(dirFD, tmpName, dirFD, base, 0); linkErr == nil {
-		unix.Unlinkat(dirFD, tmpName, 0)
+	if linkErr := hostunix.Linkat(dirFD, tmpName, dirFD, base, 0); linkErr == nil {
+		hostunix.Unlinkat(dirFD, tmpName, 0)
 		return nil
-	} else if !errors.Is(linkErr, unix.EPERM) && !errors.Is(linkErr, unix.EOPNOTSUPP) && !errors.Is(linkErr, unix.EXDEV) {
+	} else if !errors.Is(linkErr, hostunix.EPERM) && !errors.Is(linkErr, hostunix.EOPNOTSUPP) && !errors.Is(linkErr, hostunix.EXDEV) {
 		return linkErr
 	}
-	var st unix.Stat_t
-	if statErr := fstatatEINTR(dirFD, base, &st, unix.AT_SYMLINK_NOFOLLOW); statErr == nil {
-		return unix.EEXIST
-	} else if !errors.Is(statErr, unix.ENOENT) {
+	var st hostunix.Stat_t
+	if statErr := fstatatEINTR(dirFD, base, &st, hostunix.AT_SYMLINK_NOFOLLOW); statErr == nil {
+		return hostunix.EEXIST
+	} else if !errors.Is(statErr, hostunix.ENOENT) {
 		return statErr
 	}
-	return unix.Renameat(dirFD, tmpName, dirFD, base)
+	return hostunix.Renameat(dirFD, tmpName, dirFD, base)
 }
 
-func writeStagedExistingFile(dirFD int, base, outPath string, inStat, origStat *unix.Stat_t, writeFn func(*os.File) error) error {
+func writeStagedExistingFile(dirFD int, base, outPath string, inStat, origStat *hostunix.Stat_t, writeFn func(*os.File) error) error {
 	// Open the existing regular file with O_WRONLY|O_CREAT|O_NOFOLLOW (without
 	// O_TRUNC) so the kernel enforces DAC write permissions, LSM checks, and
 	// fs.protected_regular before staging output.
-	probeFD, err := openatEINTR(dirFD, base, unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0644)
+	probeFD, err := openatEINTR(dirFD, base, hostunix.O_WRONLY|hostunix.O_CREAT|hostunix.O_NOFOLLOW|hostunix.O_CLOEXEC, 0644)
 	if err != nil {
 		return fmt.Errorf("error opening output: %w", err)
 	}
-	defer unix.Close(probeFD)
+	defer hostunix.Close(probeFD)
 
-	var probeStat unix.Stat_t
+	var probeStat hostunix.Stat_t
 	if err := fstatEINTR(probeFD, &probeStat); err != nil {
 		return fmt.Errorf("error statting output: %w", err)
 	}
-	if probeStat.Mode&unix.S_IFMT != unix.S_IFREG || !sameStat(origStat, &probeStat) {
+	if probeStat.Mode&hostunix.S_IFMT != hostunix.S_IFREG || !sameStat(origStat, &probeStat) {
 		return fmt.Errorf("error: output changed during open: %s", outPath)
 	}
 	if sameStat(inStat, &probeStat) {
@@ -455,10 +455,10 @@ func writeStagedExistingFile(dirFD int, base, outPath string, inStat, origStat *
 	keepTemp := false
 	defer func() {
 		if !keepTemp {
-			unix.Unlinkat(dirFD, tmpName, 0)
+			hostunix.Unlinkat(dirFD, tmpName, 0)
 		}
 	}()
-	if err := unix.Fchmod(int(tmpFile.Fd()), uint32(probeStat.Mode&0777)); err != nil {
+	if err := hostunix.Fchmod(int(tmpFile.Fd()), uint32(probeStat.Mode&0777)); err != nil {
 		tmpFile.Close()
 		return fmt.Errorf("error setting temporary output permissions: %w", err)
 	}
@@ -471,14 +471,14 @@ func writeStagedExistingFile(dirFD int, base, outPath string, inStat, origStat *
 		return fmt.Errorf("error flushing output: %w", closeErr)
 	}
 
-	var curStat unix.Stat_t
-	if err := fstatatEINTR(dirFD, base, &curStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	var curStat hostunix.Stat_t
+	if err := fstatatEINTR(dirFD, base, &curStat, hostunix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return fmt.Errorf("error verifying output before rename: %w", err)
 	}
 	if !sameStat(&probeStat, &curStat) {
 		return fmt.Errorf("error: output changed before commit: %s", outPath)
 	}
-	if err := unix.Renameat(dirFD, tmpName, dirFD, base); err != nil {
+	if err := hostunix.Renameat(dirFD, tmpName, dirFD, base); err != nil {
 		return fmt.Errorf("error renaming output: %w", err)
 	}
 	keepTemp = true

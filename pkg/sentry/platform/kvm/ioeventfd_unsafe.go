@@ -17,10 +17,10 @@ package kvm
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
-func kvmIoeventfdIoctl(vmfd int, ioeventfd *kvmIoeventfd) unix.Errno {
-	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(vmfd), KVM_IOEVENTFD, uintptr(unsafe.Pointer(ioeventfd)))
+func kvmIoeventfdIoctl(vmfd int, ioeventfd *kvmIoeventfd) hostunix.Errno {
+	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(vmfd), KVM_IOEVENTFD, uintptr(unsafe.Pointer(ioeventfd)))
 	return errno
 }

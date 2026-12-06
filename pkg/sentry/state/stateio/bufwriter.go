@@ -18,7 +18,7 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
@@ -88,10 +88,10 @@ func NewBufWriter(aw AsyncWriter, size int) (*BufWriter, error) {
 		aw.Close()
 		return nil, err
 	}
-	defer unix.Close(int(memfd))
+	defer hostunix.Close(int(memfd))
 	sf, err := aw.RegisterSourceFD(memfd, uint64(bufSize), nil)
 	if err != nil {
-		unix.Munmap(buf)
+		hostunix.Munmap(buf)
 		aw.Close()
 		return nil, fmt.Errorf("failed to register memfd of size %d bytes: %w", bufSize, err)
 	}
@@ -115,7 +115,7 @@ func (w *BufWriter) Close() error {
 	if w.err != nil {
 		// w.err was already returned by the last call to Write; we don't need
 		// to return it again.
-		return errors.Join(w.aw.Close(), unix.Munmap(w.buf))
+		return errors.Join(w.aw.Close(), hostunix.Munmap(w.buf))
 	}
 
 	// Flush current chunk if non-empty.
@@ -141,8 +141,8 @@ func (w *BufWriter) Close() error {
 	if err := w.aw.Close(); err != nil {
 		log.Infof("stateio.BufWriter: stateio.AsyncWriter.Close failed: %v", err)
 	}
-	if err := unix.Munmap(w.buf); err != nil {
-		log.Infof("stateio.BufWriter: unix.Munmap failed: %v", err)
+	if err := hostunix.Munmap(w.buf); err != nil {
+		log.Infof("stateio.BufWriter: hostunix.Munmap failed: %v", err)
 	}
 	return errors.Join(waitErr, finalizeErr)
 }

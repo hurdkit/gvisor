@@ -30,13 +30,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
@@ -525,9 +526,8 @@ func (f *MemoryFile) releaserDestroyLocked() {
 	chunks := f.chunksLoad()
 	for i := range chunks {
 		chunk := &chunks[i]
-		_, _, errno := unix.Syscall(unix.SYS_MUNMAP, chunk.mapping, chunkSize, 0)
-		if errno != 0 {
-			log.Warningf("Failed to unmap mapping %#x for MemoryFile chunk %d: %v", chunk.mapping, i, errno)
+		if err := hostunix.Munmap(unsafe.Slice((*byte)(unsafe.Pointer(chunk.mapping)), int(chunkSize))); err != nil {
+			log.Warningf("Failed to unmap mapping %#x for MemoryFile chunk %d: %v", chunk.mapping, i, err)
 		}
 		chunk.mapping = 0
 	}
@@ -954,18 +954,11 @@ func (f *MemoryFile) extendChunksLocked(alloc *allocState) error {
 		if err := f.file.Truncate(int64(newFileSize)); err != nil {
 			return err
 		}
-		m, _, errno := unix.Syscall6(
-			unix.SYS_MMAP,
-			0,
-			uintptr(incFileSize),
-			unix.PROT_READ|unix.PROT_WRITE,
-			unix.MAP_SHARED,
-			f.file.Fd(),
-			uintptr(oldFileSize))
-		if errno != 0 {
-			return errno
+		b, err := hostunix.MmapN(int(f.file.Fd()), int64(oldFileSize), int(incFileSize), hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
+		if err != nil {
+			return err
 		}
-		mapStart = m
+		mapStart = uintptr(unsafe.Pointer(&b[0]))
 		f.madviseChunkMapping(mapStart, uintptr(incFileSize), alloc.huge)
 	}
 
@@ -994,18 +987,14 @@ func (f *MemoryFile) extendChunksLocked(alloc *allocState) error {
 func (f *MemoryFile) madviseChunkMapping(addr, len uintptr, huge bool) {
 	if huge {
 		if f.opts.AdviseHugepage {
-			_, _, errno := unix.Syscall(unix.SYS_MADVISE, addr, len, unix.MADV_HUGEPAGE)
-			if errno != 0 {
-				// Log this failure but continue.
-				log.Warningf("PERF: madvise(%#x, %d, MADV_HUGEPAGE) failed: %s", addr, len, errno)
+			if err := hostunix.Madvise(unsafe.Slice((*byte)(unsafe.Pointer(addr)), int(len)), hostunix.MADV_HUGEPAGE); err != nil {
+				log.Warningf("PERF: madvise(%#x, %d, MADV_HUGEPAGE) failed: %s", addr, len, err)
 			}
 		}
 	} else {
 		if f.opts.AdviseNoHugepage {
-			_, _, errno := unix.Syscall(unix.SYS_MADVISE, addr, len, unix.MADV_NOHUGEPAGE)
-			if errno != 0 {
-				// Log this failure but continue.
-				log.Warningf("madvise(%#x, %d, MADV_NOHUGEPAGE) failed: %s", addr, len, errno)
+			if err := hostunix.Madvise(unsafe.Slice((*byte)(unsafe.Pointer(addr)), int(len)), hostunix.MADV_NOHUGEPAGE); err != nil {
+				log.Warningf("madvise(%#x, %d, MADV_NOHUGEPAGE) failed: %s", addr, len, err)
 			}
 		}
 	}
@@ -1028,9 +1017,12 @@ func tryPopulateMadv(b safemem.Block) bool {
 	if b.Len() <= int(hostarch.PageSize) {
 		return true
 	}
-	_, _, errno := unix.Syscall(unix.SYS_MADVISE, b.Addr(), uintptr(b.Len()), unix.MADV_POPULATE_WRITE)
-	if errno != 0 {
-		if errno == unix.EINVAL {
+	errno := error(nil)
+	if err := hostunix.Madvise(unsafe.Slice((*byte)(unsafe.Pointer(b.Addr())), b.Len()), hostunix.MADV_POPULATE_WRITE); err != nil {
+		errno = err
+	}
+	if errno != nil {
+		if errnoOf(errno) == hostunix.EINVAL {
 			// EINVAL is expected if MADV_POPULATE_WRITE is not supported (Linux <5.14).
 			log.Infof("PERF: Disabling pgalloc.MemoryFile.AllocateAndFill pre-population by MADV_POPULATE_WRITE: madvise failed: %s", errno)
 		} else {
@@ -1060,10 +1052,11 @@ func tryPopulateMlock(b safemem.Block) bool {
 	if start >= end {
 		return true
 	}
-	_, _, errno := unix.Syscall(unix.SYS_MLOCK, uintptr(start), uintptr(end-start), 0)
-	unix.RawSyscall(unix.SYS_MUNLOCK, uintptr(start), uintptr(end-start), 0)
-	if errno != 0 {
-		if errno == unix.ENOMEM || errno == unix.EPERM {
+	mlErr := hostunix.Mlock(unsafe.Slice((*byte)(unsafe.Pointer(start)), int(end-start)))
+	hostunix.Munlock(unsafe.Slice((*byte)(unsafe.Pointer(start)), int(end-start)))
+	if mlErr != nil {
+		errno := errnoOf(mlErr)
+		if errno == hostunix.ENOMEM || errno == hostunix.EPERM {
 			// These errors are expected from hitting non-zero RLIMIT_MEMLOCK, or
 			// hitting zero RLIMIT_MEMLOCK without CAP_IPC_LOCK, respectively.
 			log.Infof("PERF: Disabling pgalloc.MemoryFile.AllocateAndFill pre-population by mlock: mlock failed: %s", errno)
@@ -1136,7 +1129,7 @@ func (f *MemoryFile) Decommit(fr memmap.FileRange) {
 func (f *MemoryFile) commitFile(fr memmap.FileRange) error {
 	// "The default operation (i.e., mode is zero) of fallocate() allocates the
 	// disk space within the range specified by offset and len." - fallocate(2)
-	return unix.Fallocate(
+	return hostunix.Fallocate(
 		int(f.file.Fd()),
 		0, // mode
 		int64(fr.Start),
@@ -1147,9 +1140,9 @@ func (f *MemoryFile) decommitFile(fr memmap.FileRange) error {
 	// "After a successful call, subsequent reads from this range will
 	// return zeroes. The FALLOC_FL_PUNCH_HOLE flag must be ORed with
 	// FALLOC_FL_KEEP_SIZE in mode ..." - fallocate(2)
-	return unix.Fallocate(
+	return hostunix.Fallocate(
 		int(f.file.Fd()),
-		unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE,
+		hostunix.FALLOC_FL_PUNCH_HOLE|hostunix.FALLOC_FL_KEEP_SIZE,
 		int64(fr.Start),
 		int64(fr.Length()))
 }
@@ -1190,7 +1183,7 @@ func zeroDiskBacked(fd int, off uint64, bs []byte) bool {
 		start := hostarch.PageRoundDown(n)
 		end := start + uint64(hostarch.PageSize)
 		buf := make([]byte, hostarch.PageSize)
-		rn, rerr := unix.Pread(fd, buf, int64(off+start))
+		rn, rerr := hostunix.Pread(fd, buf, int64(off+start))
 		if rerr != nil || rn != len(buf) || slices.ContainsFunc(buf, func(b byte) bool { return b != 0 }) {
 			panic(fmt.Sprintf("failed to zero page of disk-backed file: %v", err))
 		}
@@ -1891,8 +1884,8 @@ func (f *MemoryFile) TotalUsage() (uint64, error) {
 	// Stat the underlying file to discover the underlying usage. stat(2)
 	// always reports the allocated block count in units of 512 bytes. This
 	// includes pages in the page cache and swapped pages.
-	var stat unix.Stat_t
-	if err := unix.Fstat(int(f.file.Fd()), &stat); err != nil {
+	var stat hostunix.Stat_t
+	if err := hostunix.Fstat(int(f.file.Fd()), &stat); err != nil {
 		return 0, err
 	}
 	return uint64(stat.Blocks * 512), nil
@@ -2131,4 +2124,11 @@ func (evictableRangeSetFunctions) Merge(_ EvictableRange, _ evictableRangeSetVal
 
 func (evictableRangeSetFunctions) Split(_ EvictableRange, _ evictableRangeSetValue, _ uint64) (evictableRangeSetValue, evictableRangeSetValue) {
 	return evictableRangeSetValue{}, evictableRangeSetValue{}
+}
+
+func errnoOf(err error) hostunix.Errno {
+	if e, ok := err.(hostunix.Errno); ok {
+		return e
+	}
+	return hostunix.EIO
 }

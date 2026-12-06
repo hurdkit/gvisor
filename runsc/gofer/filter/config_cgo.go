@@ -16,7 +16,7 @@
 package filter
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -27,41 +27,41 @@ func CgoFilters() seccomp.SyscallRules {
 		// Go runtime's clone call. Keep this exact thread-only flag set in
 		// the cgo policy; it cannot create a process or a new namespace.
 		// https://git.musl-libc.org/cgit/musl/tree/src/thread/pthread_create.c?id=9fa28ece7#n243
-		unix.SYS_CLONE: seccomp.PerArg{
-			seccomp.EqualTo(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES |
-				unix.CLONE_SIGHAND | unix.CLONE_THREAD | unix.CLONE_SYSVSEM |
-				unix.CLONE_SETTLS | unix.CLONE_PARENT_SETTID |
-				unix.CLONE_CHILD_CLEARTID | unix.CLONE_DETACHED),
+		hostunix.SYS_CLONE: seccomp.PerArg{
+			seccomp.EqualTo(hostunix.CLONE_VM | hostunix.CLONE_FS | hostunix.CLONE_FILES |
+				hostunix.CLONE_SIGHAND | hostunix.CLONE_THREAD | hostunix.CLONE_SYSVSEM |
+				hostunix.CLONE_SETTLS | hostunix.CLONE_PARENT_SETTID |
+				hostunix.CLONE_CHILD_CLEARTID | hostunix.CLONE_DETACHED),
 			seccomp.AnyValue{}, // stack
 			seccomp.AnyValue{}, // parent_tid
 			seccomp.AnyValue{}, // child_tid (amd64), tls (arm64)
 			seccomp.AnyValue{}, // tls (amd64), child_tid (arm64)
 		},
-		unix.SYS_MMAP: seccomp.Or{
+		hostunix.SYS_MMAP: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.AnyValue{},
 				seccomp.AnyValue{},
-				seccomp.EqualTo(unix.PROT_NONE),
+				seccomp.EqualTo(hostunix.PROT_NONE),
 				seccomp.EqualTo(
-					unix.MAP_PRIVATE |
-						unix.MAP_ANONYMOUS |
-						unix.MAP_NORESERVE),
+					hostunix.MAP_PRIVATE |
+						hostunix.MAP_ANONYMOUS |
+						hostunix.MAP_NORESERVE),
 			},
 			seccomp.PerArg{
 				seccomp.AnyValue{},
 				seccomp.AnyValue{},
 				seccomp.AnyValue{},
 				seccomp.EqualTo(
-					unix.MAP_PRIVATE |
-						unix.MAP_ANONYMOUS |
-						unix.MAP_STACK),
+					hostunix.MAP_PRIVATE |
+						hostunix.MAP_ANONYMOUS |
+						hostunix.MAP_STACK),
 			},
 		},
 		// TODO(eperot): remove this syscall seccomp rule
-		unix.SYS_SET_ROBUST_LIST: seccomp.MatchAll{},
+		hostunix.SYS_SET_ROBUST_LIST: seccomp.MatchAll{},
 		// TODO(eperot): remove this syscall seccomp rule
-		unix.SYS_CLONE3: seccomp.MatchAll{},
+		hostunix.SYS_CLONE3: seccomp.MatchAll{},
 		// TODO(eperot): remove this syscall seccomp rule
-		unix.SYS_RSEQ: seccomp.MatchAll{},
+		hostunix.SYS_RSEQ: seccomp.MatchAll{},
 	})
 }

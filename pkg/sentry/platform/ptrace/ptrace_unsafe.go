@@ -17,22 +17,22 @@ package ptrace
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/arch/fpu"
 )
 
 // getRegs gets the general purpose register set.
 func (t *thread) getRegs(regs *arch.Registers) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(regs)),
 		Len:  uint64(unsafe.Sizeof(*regs)),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETREGSET,
 		uintptr(t.tid),
 		linux.NT_PRSTATUS,
 		uintptr(unsafe.Pointer(&iovec)),
@@ -45,13 +45,13 @@ func (t *thread) getRegs(regs *arch.Registers) error {
 
 // setRegs sets the general purpose register set.
 func (t *thread) setRegs(regs *arch.Registers) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: (*byte)(unsafe.Pointer(regs)),
 		Len:  uint64(unsafe.Sizeof(*regs)),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_SETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_SETREGSET,
 		uintptr(t.tid),
 		linux.NT_PRSTATUS,
 		uintptr(unsafe.Pointer(&iovec)),
@@ -64,13 +64,13 @@ func (t *thread) setRegs(regs *arch.Registers) error {
 
 // getFPRegs gets the floating-point data via the GETREGSET ptrace unix.
 func (t *thread) getFPRegs(fpState *fpu.State, ac *archContext) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: fpState.BytePointer(),
 		Len:  ac.floatingPointLength(),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETREGSET,
 		uintptr(t.tid),
 		ac.floatingPointRegSet(),
 		uintptr(unsafe.Pointer(&iovec)),
@@ -83,13 +83,13 @@ func (t *thread) getFPRegs(fpState *fpu.State, ac *archContext) error {
 
 // setFPRegs sets the floating-point data via the SETREGSET ptrace unix.
 func (t *thread) setFPRegs(fpState *fpu.State, ac *archContext) error {
-	iovec := unix.Iovec{
+	iovec := hostunix.Iovec{
 		Base: fpState.BytePointer(),
 		Len:  ac.floatingPointLength(),
 	}
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_SETREGSET,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_SETREGSET,
 		uintptr(t.tid),
 		ac.floatingPointRegSet(),
 		uintptr(unsafe.Pointer(&iovec)),
@@ -102,9 +102,9 @@ func (t *thread) setFPRegs(fpState *fpu.State, ac *archContext) error {
 
 // getSignalInfo retrieves information about the signal that caused the stop.
 func (t *thread) getSignalInfo(si *linux.SignalInfo) error {
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETSIGINFO,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETSIGINFO,
 		uintptr(t.tid),
 		0,
 		uintptr(unsafe.Pointer(si)),
@@ -124,18 +124,18 @@ func (t *thread) getSignalInfo(si *linux.SignalInfo) error {
 func (t *thread) clone() (*thread, error) {
 	r, ok := hostarch.Addr(stackPointer(&t.initRegs)).RoundUp()
 	if !ok {
-		return nil, unix.EINVAL
+		return nil, hostunix.EINVAL
 	}
 	rval, err := t.syscallIgnoreInterrupt(
 		&t.initRegs,
-		unix.SYS_CLONE,
+		hostunix.SYS_CLONE,
 		arch.SyscallArgument{Value: uintptr(
-			unix.CLONE_FILES |
-				unix.CLONE_FS |
-				unix.CLONE_SIGHAND |
-				unix.CLONE_THREAD |
-				unix.CLONE_PTRACE |
-				unix.CLONE_VM)},
+			hostunix.CLONE_FILES |
+				hostunix.CLONE_FS |
+				hostunix.CLONE_SIGHAND |
+				hostunix.CLONE_THREAD |
+				hostunix.CLONE_PTRACE |
+				hostunix.CLONE_VM)},
 		// The stack pointer is just made up, but we have it be
 		// something sensible so the kernel doesn't think we're
 		// up to no good. Which we are.
@@ -159,9 +159,9 @@ func (t *thread) clone() (*thread, error) {
 // getEventMessage retrieves a message about the ptrace event that just happened.
 func (t *thread) getEventMessage() (uintptr, error) {
 	var msg uintptr
-	_, _, errno := unix.RawSyscall6(
-		unix.SYS_PTRACE,
-		unix.PTRACE_GETEVENTMSG,
+	_, _, errno := hostunix.RawSyscall6(
+		hostunix.SYS_PTRACE,
+		hostunix.PTRACE_GETEVENTMSG,
 		uintptr(t.tid),
 		0,
 		uintptr(unsafe.Pointer(&msg)),

@@ -26,8 +26,8 @@ import (
 	"structs"
 	"sync/atomic"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
@@ -337,7 +337,7 @@ func (c *ThreadContext) Init(initialThreadID uint32) {
 // ConvertSysmsgErr converts m.Err to platform.ContextError.
 func (m *Msg) ConvertSysmsgErr() *platform.ContextError {
 	err := &platform.ContextError{
-		Errno: unix.EPERM,
+		Errno: hostunix.EPERM,
 	}
 
 	const prefix = "systrap stub thread failure:"

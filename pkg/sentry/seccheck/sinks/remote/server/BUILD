@@ -11,6 +11,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/seccheck/sinks/remote/server",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/cleanup",
         "//pkg/log",
         "//pkg/sentry/seccheck/points:points_go_proto",

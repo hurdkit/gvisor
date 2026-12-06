@@ -72,6 +72,7 @@ go_library(
     marshal = True,
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",

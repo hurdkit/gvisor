@@ -31,10 +31,9 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff"
-	"github.com/coreos/go-systemd/v22/dbus"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -234,7 +233,7 @@ func (c *cgroupV2) Uninstall() error {
 		log.Debugf("Removing cgroup for path=%q", current)
 
 		fn := func() error {
-			err := unix.Rmdir(current)
+			err := hostunix.Rmdir(current)
 			if os.IsNotExist(err) {
 				return nil
 			}
@@ -284,7 +283,7 @@ func (c *cgroupV2) CloneIntoCgroup() (*os.File, error) {
 	if reason := cannotCloneIntoCgroupReason(); reason != "" {
 		return nil, fmt.Errorf("clone3(CLONE_INTO_CGROUP) is unavailable: %s", reason)
 	}
-	return os.OpenFile(c.MakePath(""), unix.O_DIRECTORY|os.O_RDONLY, 0)
+	return os.OpenFile(c.MakePath(""), hostunix.O_DIRECTORY|os.O_RDONLY, 0)
 }
 
 // readCPUQuotaAndPeriod reads and parses cpu.max from the given path.
@@ -439,15 +438,15 @@ func (c *cgroupV2) MakePath(string) string {
 
 type controllerv2 interface {
 	controller
-	generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error)
+	generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error)
 }
 
 type cpu2 struct {
 	mandatory
 }
 
-func (*cpu2) generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error) {
-	props := []dbus.Property{}
+func (*cpu2) generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error) {
+	props := []systemdProperty{}
 	if spec == nil || spec.CPU == nil {
 		return props, nil
 	}
@@ -534,8 +533,8 @@ type cpuset2 struct {
 	mandatory
 }
 
-func (*cpuset2) generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error) {
-	props := []dbus.Property{}
+func (*cpuset2) generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error) {
+	props := []systemdProperty{}
 	if spec == nil || spec.CPU == nil {
 		return props, nil
 	}
@@ -586,8 +585,8 @@ type memory2 struct {
 	mandatory
 }
 
-func (*memory2) generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error) {
-	props := []dbus.Property{}
+func (*memory2) generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error) {
+	props := []systemdProperty{}
 	if spec == nil || spec.Memory == nil {
 		return props, nil
 	}
@@ -672,11 +671,11 @@ type pid2 struct {
 	mandatory
 }
 
-func (*pid2) generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error) {
+func (*pid2) generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error) {
 	if spec != nil && spec.Pids != nil {
-		return []dbus.Property{newProp("TasksMax", uint64(spec.Pids.Limit))}, nil
+		return []systemdProperty{newProp("TasksMax", uint64(spec.Pids.Limit))}, nil
 	}
-	return []dbus.Property{}, nil
+	return []systemdProperty{}, nil
 }
 
 func (*pid2) set(spec *specs.LinuxResources, path string) error {
@@ -695,7 +694,7 @@ type io2 struct {
 	mandatory
 }
 
-func (*io2) generateProperties(*specs.LinuxResources) ([]dbus.Property, error) {
+func (*io2) generateProperties(*specs.LinuxResources) ([]systemdProperty, error) {
 	// Systemd's IOWeight-to-BFQ mapping differs from our cgroupfs mapping:
 	// https://github.com/systemd/systemd/blob/b3d8fc43e/src/basic/cgroup-util.h#L100-L112
 	// Apply I/O resources directly after creating or updating the scope, using
@@ -795,7 +794,7 @@ func (*hugeTLB2) skip(spec *specs.LinuxResources) error {
 	return nil
 }
 
-func (*hugeTLB2) generateProperties(spec *specs.LinuxResources) ([]dbus.Property, error) {
+func (*hugeTLB2) generateProperties(spec *specs.LinuxResources) ([]systemdProperty, error) {
 	return nil, nil
 }
 

@@ -18,8 +18,8 @@
 package stubfilter
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 )
@@ -32,7 +32,7 @@ func stubProcessArchRules(stubSysmsgStart, stubExecMapEnd uint64) []seccomp.Rule
 	return []seccomp.RuleSet{
 		{
 			Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-				unix.SYS_ARCH_PRCTL: ipInRange(stubSysmsgStart, stubExecMapEnd, seccomp.Or{
+				hostunix.SYS_ARCH_PRCTL: ipInRange(stubSysmsgStart, stubExecMapEnd, seccomp.Or{
 					seccomp.PerArg{seccomp.EqualTo(linux.ARCH_SET_FS)},
 					seccomp.PerArg{seccomp.EqualTo(linux.ARCH_GET_FS)},
 					seccomp.PerArg{seccomp.EqualTo(linux.ARCH_SET_GS)},
@@ -49,7 +49,7 @@ func sysmsgThreadArchRules(vars precompiledseccomp.Values) []seccomp.RuleSet {
 	return []seccomp.RuleSet{
 		{
 			Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-				unix.SYS_ARCH_PRCTL: seccomp.Or{
+				hostunix.SYS_ARCH_PRCTL: seccomp.Or{
 					seccomp.PerArg{
 						seccomp.EqualTo(linux.ARCH_SET_FS),
 						seccomp.AnyValue{},

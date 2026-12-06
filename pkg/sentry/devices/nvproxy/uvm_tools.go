@@ -18,13 +18,13 @@ import (
 	"fmt"
 	"math"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -51,7 +51,7 @@ func (dev *uvmToolsDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.D
 		return nil, err
 	}
 	if err := fdnotifier.AddFD(fd.hostFD, &fd.queue); err != nil {
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, vfsd, &vfs.FileDescriptionOptions{
@@ -59,7 +59,7 @@ func (dev *uvmToolsDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.D
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(fd.hostFD)
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	return &fd.vfsfd, nil
@@ -91,7 +91,7 @@ func (fd *uvmToolsFD) Release(ctx context.Context) {
 	fdnotifier.RemoveFD(fd.hostFD)
 	fd.queue.Notify(waiter.EventHUp)
 	// Closing hostFD makes the host driver unpin its view of the mirrors.
-	unix.Close(int(fd.hostFD))
+	hostunix.Close(int(fd.hostFD))
 	fd.mirrorsMu.Lock()
 	defer fd.mirrorsMu.Unlock()
 	for i := range fd.mirrors {

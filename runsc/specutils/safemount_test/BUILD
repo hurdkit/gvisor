@@ -11,6 +11,7 @@ go_test(
     srcs = ["safemount_test.go"],
     data = [":safemount_runner"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/test/testutil",
         "@org_golang_x_sys//unix:go_default_library",
     ],

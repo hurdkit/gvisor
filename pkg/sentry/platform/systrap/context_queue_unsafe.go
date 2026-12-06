@@ -17,13 +17,13 @@ package systrap
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func (q *contextQueue) wakeupSysmsgThread() {
-	hostsyscall.RawSyscall(unix.SYS_FUTEX,
+	hostsyscall.RawSyscall(hostunix.SYS_FUTEX,
 		uintptr(unsafe.Pointer(&q.numThreadsToWakeup)),
 		linux.FUTEX_WAKE, 1)
 }

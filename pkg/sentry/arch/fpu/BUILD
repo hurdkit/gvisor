@@ -18,6 +18,7 @@ go_library(
     marshal = True,
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/cpuid",
         "//pkg/errors/linuxerr",
         "//pkg/hostarch",

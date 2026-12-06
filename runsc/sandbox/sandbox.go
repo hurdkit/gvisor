@@ -30,12 +30,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -45,6 +43,7 @@ import (
 	"gvisor.dev/gvisor/pkg/coverage"
 	"gvisor.dev/gvisor/pkg/fd"
 	"gvisor.dev/gvisor/pkg/hostos"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	metricpb "gvisor.dev/gvisor/pkg/metric/metric_go_proto"
 	"gvisor.dev/gvisor/pkg/pinring"
@@ -269,7 +268,7 @@ type Sandbox struct {
 	// WaitStatus to one of the waiters only.
 	//
 	// +checklocks:statusMu
-	status unix.WaitStatus `nojson:"true"`
+	status hostunix.WaitStatus `nojson:"true"`
 
 	// Checkpointed will be true when the sandbox has been checkpointed.
 	Checkpointed bool `json:"checkpointed"`
@@ -746,13 +745,13 @@ func (s *Sandbox) setRestoreOpts(conf *config.Config, imagePath string, directIO
 // so they can not be opened for writing again, by anyone, through any path.
 // The copy stays alive as long as any file opened through it does.
 func openReadOnlyTree(dir string) (int, error) {
-	treeFD, err := unix.OpenTree(unix.AT_FDCWD, dir, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	treeFD, err := hostunix.OpenTree(hostunix.AT_FDCWD, dir, hostunix.OPEN_TREE_CLONE|hostunix.OPEN_TREE_CLOEXEC)
 	if err != nil {
 		return -1, err
 	}
-	attr := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
-	if err := unix.MountSetattr(treeFD, "", unix.AT_EMPTY_PATH, &attr); err != nil {
-		unix.Close(treeFD)
+	attr := hostunix.MountAttr{Attr_set: hostunix.MOUNT_ATTR_RDONLY}
+	if err := hostunix.MountSetattr(treeFD, "", hostunix.AT_EMPTY_PATH, &attr); err != nil {
+		hostunix.Close(treeFD)
 		return -1, err
 	}
 	return treeFD, nil
@@ -770,21 +769,21 @@ func openRestoreDir(dir string) (int, error) {
 		return dirFD, nil
 	}
 	log.Warningf("Checkpoint files in %q are not protected from modification by the sandbox: %v", dir, err)
-	return unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	return hostunix.Open(dir, hostunix.O_PATH|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC, 0)
 }
 
 // openCheckpointFile opens the checkpoint file name in dir, relative to dirFD,
 // an FD for dir. The path can not lead out of dir, so the file is on dirFD's
 // mount.
 func openCheckpointFile(dirFD int, dir, name string, flags int) (*os.File, error) {
-	how := unix.OpenHow{
-		Flags:   uint64(flags | unix.O_CLOEXEC),
-		Resolve: unix.RESOLVE_BENEATH,
+	how := hostunix.OpenHow{
+		Flags:   uint64(flags | hostunix.O_CLOEXEC),
+		Resolve: hostunix.RESOLVE_BENEATH,
 	}
-	if flags&unix.O_CREAT != 0 {
+	if flags&hostunix.O_CREAT != 0 {
 		how.Mode = 0644
 	}
-	fd, err := unix.Openat2(dirFD, name, &how)
+	fd, err := hostunix.Openat2(dirFD, name, &how)
 	if err != nil {
 		return nil, err
 	}
@@ -795,14 +794,14 @@ func openCheckpointFile(dirFD int, dir, name string, flags int) (*os.File, error
 // page-aligned, so it can be opened with O_DIRECT.
 func openPagesFile(dirFD int, imagePath string, directIO DirectIO) (*os.File, error) {
 	if directIO != DirectIOOff {
-		pf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesFileName, unix.O_RDONLY|unix.O_DIRECT)
-		if err == nil || directIO == DirectIOOn || !errors.Is(err, unix.EINVAL) {
+		pf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesFileName, hostunix.O_RDONLY|hostunix.O_DIRECT)
+		if err == nil || directIO == DirectIOOn || !errors.Is(err, hostunix.EINVAL) {
 			return pf, err
 		}
 		// EINVAL means that the filesystem does not support O_DIRECT.
 		log.Infof("PERF: Reading pages file %q through the page cache: O_DIRECT is not supported", path.Join(imagePath, checkpointfiles.PagesFileName))
 	}
-	return openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesFileName, unix.O_RDONLY)
+	return openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesFileName, hostunix.O_RDONLY)
 }
 
 func (s *Sandbox) setRestoreOptsForLocalCheckpointFiles(conf *config.Config, imagePath string, directIO DirectIO, opt *sentryapi.RestoreOpts) error {
@@ -810,9 +809,9 @@ func (s *Sandbox) setRestoreOptsForLocalCheckpointFiles(conf *config.Config, ima
 	if err != nil {
 		return fmt.Errorf("opening checkpoint directory %q failed: %w", imagePath, err)
 	}
-	defer unix.Close(dirFD)
+	defer hostunix.Close(dirFD)
 
-	sf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.StateFileName, unix.O_RDONLY)
+	sf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.StateFileName, hostunix.O_RDONLY)
 	if err != nil {
 		return fmt.Errorf("opening state file %q failed: %w", path.Join(imagePath, checkpointfiles.StateFileName), err)
 	}
@@ -820,7 +819,7 @@ func (s *Sandbox) setRestoreOptsForLocalCheckpointFiles(conf *config.Config, ima
 
 	// If either the pages metadata file or pages file exist, both must exist,
 	// and we must pass them in.
-	if pmf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesMetadataFileName, unix.O_RDONLY); err == nil {
+	if pmf, err := openCheckpointFile(dirFD, imagePath, checkpointfiles.PagesMetadataFileName, hostunix.O_RDONLY); err == nil {
 		opt.FilePayload.Files = append(opt.FilePayload.Files, pmf)
 		pf, err := openPagesFile(dirFD, imagePath, directIO)
 		if err != nil {
@@ -828,7 +827,7 @@ func (s *Sandbox) setRestoreOptsForLocalCheckpointFiles(conf *config.Config, ima
 		}
 		opt.FilePayload.Files = append(opt.FilePayload.Files, pf)
 		opt.HavePagesFile = true
-	} else if !errors.Is(err, unix.ENOENT) {
+	} else if !errors.Is(err, hostunix.ENOENT) {
 		return fmt.Errorf("opening pages metadata file %q failed: %w", path.Join(imagePath, checkpointfiles.PagesMetadataFileName), err)
 	} else {
 		log.Infof("Using single checkpoint file for sandbox %q", s.ID)
@@ -1030,7 +1029,7 @@ func (s *Sandbox) GetControlSocketPath() string {
 
 // getControlSocketPath gets the control socket path for the sandbox.
 func (s *Sandbox) getControlSocketPath() string {
-	err := unix.Access(s.ControlSocketPath, unix.F_OK)
+	err := hostunix.Access(s.ControlSocketPath, hostunix.F_OK)
 	if err == nil {
 		return s.ControlSocketPath
 	}
@@ -1039,7 +1038,7 @@ func (s *Sandbox) getControlSocketPath() string {
 	// Try to find the control socket in s.RootDir (in case RootDir has changed).
 	if s.rootDir != "" {
 		path := filepath.Join(s.rootDir, controlSocketName(s.ID))
-		if unix.Access(path, unix.F_OK) == nil {
+		if hostunix.Access(path, hostunix.F_OK) == nil {
 			log.Infof("Found a control socket in RootDir=%q", s.rootDir)
 			return path
 		}
@@ -1061,11 +1060,11 @@ func (s *Sandbox) sandboxConnect() (*urpc.Client, error) {
 		// This is not an abstract socket path. It is a filesystem path.
 		// UDS connect fails when the len(socket path) >= UNIX_PATH_MAX. Instead
 		// open the socket using open(2) and use /proc to refer to the open FD.
-		sockFD, err := unix.Open(path, unix.O_PATH, 0)
+		sockFD, err := hostunix.Open(path, hostunix.O_PATH, 0)
 		if err != nil {
 			return nil, fmt.Errorf("failed to open socket at %q", path)
 		}
-		defer unix.Close(sockFD)
+		defer hostunix.Close(sockFD)
 		path = filepath.Join("/proc/self/fd", fmt.Sprintf("%d", sockFD))
 	}
 	conn, err := client.ConnectTo(path)
@@ -1193,13 +1192,13 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	// by itself. Calling `setrlimit` here will have the side-effect of setting
 	// the limit on the currently-running `runsc` process as well, but that
 	// should be OK too.
-	var rlim unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rlim); err != nil {
+	var rlim hostunix.Rlimit
+	if err := hostunix.Getrlimit(hostunix.RLIMIT_MEMLOCK, &rlim); err != nil {
 		log.Warningf("Failed to get RLIMIT_MEMLOCK: %v", err)
-	} else if rlim.Cur != unix.RLIM_INFINITY || rlim.Max != unix.RLIM_INFINITY {
-		rlim.Cur = unix.RLIM_INFINITY
-		rlim.Max = unix.RLIM_INFINITY
-		if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &rlim); err != nil {
+	} else if rlim.Cur != hostunix.RLIM_INFINITY || rlim.Max != hostunix.RLIM_INFINITY {
+		rlim.Cur = hostunix.RLIM_INFINITY
+		rlim.Max = hostunix.RLIM_INFINITY
+		if err := hostunix.Setrlimit(hostunix.RLIMIT_MEMLOCK, &rlim); err != nil {
 			// We may not have CAP_SYS_RESOURCE, so this failure may be expected.
 			log.Infof("Failed to set RLIMIT_MEMLOCK: %v", err)
 		}
@@ -1259,7 +1258,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	log.Infof("Sidecar %q found: booting sandbox with %s", sentryBin.Name, bootBinPath)
 	// Open with `O_PATH`, which is sufficient for exec and makes the FD
 	// effectively execute-only (no read/write).
-	bootBin, err := os.OpenFile(bootBinPath, unix.O_PATH, 0)
+	bootBin, err := os.OpenFile(bootBinPath, hostunix.O_PATH, 0)
 	if err != nil {
 		return fmt.Errorf("cannot open boot binary %q: %w", bootBinPath, err)
 	}
@@ -1273,14 +1272,13 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	// Relay all the config flags to the sandbox process.
 	cmd := exec.Command(prewarmerPath, conf.ToFlags()...)
 	cmd.ExtraFiles = []*os.File{bootBin} // Gets FD number `sentryExeFD`.
-	cmd.SysProcAttr = &unix.SysProcAttr{
+	cmd.SysProcAttr = &hostunix.SysProcAttr{
 		// Detach from this session, otherwise cmd will get SIGHUP and SIGCONT
 		// when re-parented.
 		Setsid: true,
 	}
 	if args.CloneIntoCgroupFD != nil {
-		cmd.SysProcAttr.UseCgroupFD = true
-		cmd.SysProcAttr.CgroupFD = int(args.CloneIntoCgroupFD.Fd())
+		setCmdCgroupFD(cmd, int(args.CloneIntoCgroupFD.Fd()))
 	}
 
 	// Set Args[0] to make easier to spot the sandbox process.
@@ -1431,7 +1429,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	// filesystem is required. These features require to run inside the user
 	// namespace specified in the spec or the current namespace if none is
 	// configured.
-	rootlessEUID := unix.Geteuid() != 0
+	rootlessEUID := hostunix.Geteuid() != 0
 	setUserMappings := false
 	if conf.Network == config.NetworkHost || conf.DirectFS {
 		if userns, ok := specutils.GetNS(specs.UserNamespace, args.Spec); ok {
@@ -1440,7 +1438,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 			if rootlessEUID {
 				if CanUseUnprivilegedMapping(args.Spec) {
 					specutils.SetUIDGIDMappings(cmd, args.Spec)
-					cmd.SysProcAttr.GidMappingsEnableSetgroups = false
+					setCmdIDMappingsToggleSetgroups(cmd)
 				} else {
 					setUserMappings = true
 				}
@@ -1459,7 +1457,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 			} else {
 				specutils.SetUIDGIDMappings(cmd, args.Spec)
 				// We need to set UID and GID to have capabilities in a new user namespace.
-				cmd.SysProcAttr.Credential = &syscall.Credential{Uid: 0, Gid: 0}
+				setCmdUserCreds(cmd, 0, 0)
 			}
 		} else {
 			if rootlessEUID {
@@ -1508,35 +1506,18 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 				s.GID = nobody
 			}
 
-			// Set credentials to run as user and group nobody.
-			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: nobody, Gid: nobody}
-			cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{
-				{
-					ContainerID: nobody,
-					HostID:      s.UID,
-					Size:        1,
-				},
-			}
-			cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{
-				{
-					ContainerID: nobody,
-					HostID:      s.GID,
-					Size:        1,
-				},
-			}
-
+			setCmdUserCreds(cmd, nobody, nobody)
 			// A sandbox process will construct an empty root for itself, so it has
 			// to have CAP_SYS_ADMIN and CAP_SYS_CHROOT capabilities.
-			cmd.SysProcAttr.AmbientCaps = append(cmd.SysProcAttr.AmbientCaps,
+			ambient := []uintptr{
 				uintptr(capability.CAP_SYS_ADMIN),
 				uintptr(capability.CAP_SYS_CHROOT),
-				// CAP_SETPCAP is required to clear the bounding set.
 				uintptr(capability.CAP_SETPCAP),
-			)
-			if gPlatform.Requirements.RequiresCapSysPtrace {
-				cmd.SysProcAttr.AmbientCaps = append(cmd.SysProcAttr.AmbientCaps,
-					uintptr(capability.CAP_SYS_PTRACE))
 			}
+			if gPlatform.Requirements.RequiresCapSysPtrace {
+				ambient = append(ambient, uintptr(capability.CAP_SYS_PTRACE))
+			}
+			setCmdIDMappings(cmd, nobody, nobody, s.UID, s.GID, ambient)
 		} else {
 			return fmt.Errorf("can't run sandbox process as user nobody since we don't have CAP_SETUID or CAP_SETGID")
 		}
@@ -1680,7 +1661,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 
 	if args.Attached {
 		// Kill sandbox if parent process exits in attached mode.
-		cmd.SysProcAttr.Pdeathsig = unix.SIGKILL
+		setCmdPdeathsig(cmd, hostunix.SIGKILL)
 		// Tells boot that any process it creates must have pdeathsig set.
 		cmd.Args = append(cmd.Args, "--attached")
 	}
@@ -1713,7 +1694,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 		//
 		// NOTE: The error message is checked because error types are lost over
 		// rpc calls.
-		if strings.Contains(err.Error(), unix.EACCES.Error()) {
+		if strings.Contains(err.Error(), hostunix.EACCES.Error()) {
 			if permsErr := checkBinaryPermissions(conf); permsErr != nil {
 				return fmt.Errorf("%v: %v", err, permsErr)
 			}
@@ -1756,7 +1737,7 @@ func donateProcUmounter(conf *config.Config, donations *donation.Agency) error {
 	if err != nil {
 		return fmt.Errorf("sidecar %q not usable: %w", b.Name, err)
 	}
-	f, err := os.OpenFile(p, unix.O_PATH, 0)
+	f, err := os.OpenFile(p, hostunix.O_PATH, 0)
 	if err != nil {
 		return fmt.Errorf("cannot open %q: %w", p, err)
 	}
@@ -1769,11 +1750,11 @@ func donateProcUmounter(conf *config.Config, donations *donation.Agency) error {
 // sandbox from being the last ref holder of the FDs pinned into the ring.
 // See `//pkg/pinring` and `//runsc/fdparking`.
 func spawnFDParking(ring *os.File, pid int) error {
-	pidfd, err := unix.PidfdOpen(pid, 0)
+	pidfd, err := hostunix.PidfdOpen(pid, 0)
 	if err != nil {
 		return fmt.Errorf("pidfd_open(%d): %w", pid, err)
 	}
-	defer unix.Close(pidfd)
+	defer hostunix.Close(pidfd)
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
 		return fmt.Errorf("cannot open %s: %w", os.DevNull, err)
@@ -1784,7 +1765,7 @@ func spawnFDParking(ring *os.File, pid int) error {
 		// `//runsc/fdparking` binary expects.
 		Files: []uintptr{devNull.Fd(), devNull.Fd(), devNull.Fd(), uintptr(pidfd), ring.Fd()},
 		// The sidecar must outlive this process and not die with its session.
-		SysProcAttr: &unix.SysProcAttr{Setsid: true},
+		SysProcAttr: &hostunix.SysProcAttr{Setsid: true},
 	})
 	if err != nil {
 		return fmt.Errorf("cannot fork/exec: %w", err)
@@ -1793,7 +1774,7 @@ func spawnFDParking(ring *os.File, pid int) error {
 	go func() {
 		// Reap in case it does for some reason.
 		for {
-			if _, err := unix.Wait4(parkingPid, nil, 0, nil); err != unix.EINTR {
+			if _, err := hostunix.Wait4(parkingPid, nil, 0, nil); err != hostunix.EINTR {
 				return
 			}
 		}
@@ -1906,7 +1887,7 @@ func SandboxUserGroupIDs(spec *specs.Spec) (uint32, uint32) {
 }
 
 // Wait waits for the containerized process to exit, and returns its WaitStatus.
-func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
+func (s *Sandbox) Wait(cid string) (hostunix.WaitStatus, error) {
 	log.Debugf("Waiting for container %q in sandbox %q", cid, s.ID)
 
 	if conn, err := s.sandboxConnect(); err != nil {
@@ -1914,14 +1895,14 @@ func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
 		// There is nothing we can do for subcontainers. For the init container, we
 		// can try to get the sandbox exit code.
 		if !s.IsRootContainer(cid) {
-			return unix.WaitStatus(0), err
+			return hostunix.WaitStatus(0), err
 		}
 		log.Warningf("Wait on container %q failed: %v. Will try waiting on the sandbox process instead.", cid, err)
 	} else {
 		defer conn.Close()
 
 		// Try the Wait RPC to the sandbox.
-		var ws unix.WaitStatus
+		var ws hostunix.WaitStatus
 		err = conn.Call(sentryapi.ContMgrWait, &cid, &ws)
 		conn.Close()
 		if err == nil {
@@ -1930,7 +1911,7 @@ func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
 					log.Warningf("PERF: [Lifecycle CPU] Sandbox teardown after root container exit will run under the application CPU limit: %v. This slows down gVisor teardown.", err)
 				}
 				if err := s.waitForStopped(); err != nil {
-					return unix.WaitStatus(0), err
+					return hostunix.WaitStatus(0), err
 				}
 			}
 			// It worked!
@@ -1938,7 +1919,7 @@ func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
 		}
 		// See comment above.
 		if !s.IsRootContainer(cid) {
-			return unix.WaitStatus(0), err
+			return hostunix.WaitStatus(0), err
 		}
 
 		// The sandbox may have exited after we connected, but before
@@ -1950,13 +1931,13 @@ func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
 	// The best we can do is ask Linux what the sandbox exit status was, since in
 	// most cases that will be the same as the container exit status.
 	if err := s.waitForStopped(); err != nil {
-		return unix.WaitStatus(0), err
+		return hostunix.WaitStatus(0), err
 	}
 	if !s.child {
 		if s.NoRootContainer && s.IsRootContainer(cid) {
-			return unix.WaitStatus(0), nil
+			return hostunix.WaitStatus(0), nil
 		}
-		return unix.WaitStatus(0), fmt.Errorf("sandbox no longer running and its exit status is unavailable")
+		return hostunix.WaitStatus(0), fmt.Errorf("sandbox no longer running and its exit status is unavailable")
 	}
 
 	s.statusMu.Lock()
@@ -1966,9 +1947,9 @@ func (s *Sandbox) Wait(cid string) (unix.WaitStatus, error) {
 
 // WaitPID waits for process 'pid' in the container's sandbox and returns its
 // WaitStatus.
-func (s *Sandbox) WaitPID(cid string, pid int32) (unix.WaitStatus, error) {
+func (s *Sandbox) WaitPID(cid string, pid int32) (hostunix.WaitStatus, error) {
 	log.Debugf("Waiting for PID %d in sandbox %q", pid, s.ID)
-	var ws unix.WaitStatus
+	var ws hostunix.WaitStatus
 	args := &sentryapi.WaitPIDArgs{
 		PID: pid,
 		CID: cid,
@@ -2100,7 +2081,7 @@ func (s *Sandbox) stopNetgofer() {
 		s.netgoferMu.Lock()
 		if pid := s.NetgoferPid.Load(); pid == netgoferPid {
 			log.Debugf("Killing netgofer %q PID %d", s.ID, pid)
-			_ = unix.Kill(pid, unix.SIGKILL)
+			_ = hostunix.Kill(pid, hostunix.SIGKILL)
 		}
 		s.netgoferMu.Unlock()
 		select {
@@ -2123,7 +2104,7 @@ func (s *Sandbox) stopNetgofer() {
 	if err := specutils.WaitForNonChildExit(netgoferPid, 0, netgoferGracePeriod); err != nil {
 		if isNetgoferProcess(netgoferPid, s.ID) {
 			log.Debugf("Killing netgofer %q PID %d", s.ID, netgoferPid)
-			_ = unix.Kill(netgoferPid, unix.SIGKILL)
+			_ = hostunix.Kill(netgoferPid, hostunix.SIGKILL)
 			if err := specutils.WaitForNonChildExit(netgoferPid, 0, netgoferKillTimeout); err != nil {
 				log.Warningf("Timed out waiting for netgofer %q PID %d to exit: %v", s.ID, netgoferPid, err)
 			}
@@ -2142,8 +2123,8 @@ func (s *Sandbox) reapNetgoferBackground(pid int, stopped chan struct{}) {
 		// Wait for the child to exit WITHOUT reaping it from the kernel process
 		// table (WNOWAIT), so the PID cannot be recycled before we clear NetgoferPid.
 		for {
-			err := unix.Waitid(unix.P_PID, pid, &unix.Siginfo{}, unix.WEXITED|unix.WNOWAIT, nil)
-			if errors.Is(err, unix.EINTR) {
+			err := hostunix.Waitid(hostunix.P_PID, pid, &hostunix.Siginfo{}, hostunix.WEXITED|hostunix.WNOWAIT, nil)
+			if errors.Is(err, hostunix.EINTR) {
 				continue
 			}
 			break
@@ -2153,15 +2134,15 @@ func (s *Sandbox) reapNetgoferBackground(pid int, stopped chan struct{}) {
 		if s.NetgoferPid.Load() == pid {
 			s.NetgoferPid.Store(0)
 		}
-		var status unix.WaitStatus
+		var status hostunix.WaitStatus
 		for {
-			_, err := unix.Wait4(pid, &status, 0, nil)
-			if errors.Is(err, unix.EINTR) {
+			_, err := hostunix.Wait4(pid, &status, 0, nil)
+			if errors.Is(err, hostunix.EINTR) {
 				continue
 			}
 			if err == nil {
 				log.Infof("Netgofer process (PID=%d) reaped: exit code = %v", pid, status.ExitStatus())
-			} else if !errors.Is(err, unix.ECHILD) {
+			} else if !errors.Is(err, hostunix.ECHILD) {
 				log.Warningf("error reaping netgofer process (PID=%d) from background goroutine: %v", pid, err)
 			}
 			break
@@ -2172,9 +2153,9 @@ func (s *Sandbox) reapNetgoferBackground(pid int, stopped chan struct{}) {
 // SignalContainer sends the signal to a container in the sandbox. If all is
 // true and signal is SIGKILL, then waits for all processes to exit before
 // returning.
-func (s *Sandbox) SignalContainer(cid string, sig unix.Signal, all bool) error {
+func (s *Sandbox) SignalContainer(cid string, sig hostunix.Signal, all bool) error {
 	log.Debugf("Signal sandbox %q", s.ID)
-	if sig == unix.SIGKILL && s.IsRootContainer(cid) {
+	if sig == hostunix.SIGKILL && s.IsRootContainer(cid) {
 		// This stops the application.
 		if err := s.switchCPULimit(cpuPhaseApp, cpuPhaseLifecycle); err != nil {
 			log.Warningf("PERF: [Lifecycle CPU] Sandbox teardown after SIGKILL of the root container will run under the application CPU limit: %v. This slows down gVisor teardown.", err)
@@ -2200,7 +2181,7 @@ func (s *Sandbox) SignalContainer(cid string, sig unix.Signal, all bool) error {
 // fgProcess is true, then the signal is sent to the foreground process group
 // in the same session that PID belongs to. This is only valid if the process
 // is attached to a host TTY.
-func (s *Sandbox) SignalProcess(cid string, pid int32, sig unix.Signal, fgProcess bool) error {
+func (s *Sandbox) SignalProcess(cid string, pid int32, sig hostunix.Signal, fgProcess bool) error {
 	log.Debugf("Signal sandbox %q", s.ID)
 
 	mode := sentryapi.DeliverToProcess
@@ -2222,7 +2203,7 @@ func (s *Sandbox) SignalProcess(cid string, pid int32, sig unix.Signal, fgProces
 
 // SignalProcessGroup sends the signal to all processes in the process group
 // identified by pgid. pgid is relative to the root PID namespace.
-func (s *Sandbox) SignalProcessGroup(cid string, pgid int32, sig unix.Signal) error {
+func (s *Sandbox) SignalProcessGroup(cid string, pgid int32, sig hostunix.Signal) error {
 	log.Debugf("Signal sandbox %q process group %d", s.ID, pgid)
 
 	args := sentryapi.SignalArgs{
@@ -2415,7 +2396,7 @@ func createSaveFiles(path string, direct bool, compression statefile.Compression
 		pagesWriteFlags := os.O_CREATE | os.O_EXCL | os.O_RDWR
 		if direct {
 			// The writes will be page-aligned, so it can be opened with O_DIRECT.
-			pagesWriteFlags |= syscall.O_DIRECT
+			pagesWriteFlags |= hostunix.O_DIRECT
 		}
 		f, err := os.OpenFile(pagesFilePath, pagesWriteFlags, 0644)
 		if err != nil {
@@ -2594,8 +2575,8 @@ func openFSRestoreBundleFiles(imagePath, prefix string, direct bool) ([]*os.File
 	if err != nil {
 		return nil, fmt.Errorf("opening fs checkpoint directory %q failed: %w", imagePath, err)
 	}
-	defer unix.Close(dirFD)
-	return openFSCheckpointLocalFiles(dirFD, imagePath, prefix, unix.O_RDONLY, direct)
+	defer hostunix.Close(dirFD)
+	return openFSCheckpointLocalFiles(dirFD, imagePath, prefix, hostunix.O_RDONLY, direct)
 }
 
 // FSSaveOpts holds options to FSSave.
@@ -2707,12 +2688,12 @@ func createFSCheckpointLocalFiles(imagePath, prefix string, direct bool) ([]*os.
 			return nil, fmt.Errorf("creating fs checkpoint directory %q: %w", subDir, err)
 		}
 	}
-	dirFD, err := unix.Open(imagePath, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	dirFD, err := hostunix.Open(imagePath, hostunix.O_PATH|hostunix.O_DIRECTORY|hostunix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("opening fs checkpoint directory %q failed: %w", imagePath, err)
 	}
-	defer unix.Close(dirFD)
-	return openFSCheckpointLocalFiles(dirFD, imagePath, prefix, unix.O_CREAT|unix.O_EXCL|unix.O_RDWR, direct)
+	defer hostunix.Close(dirFD)
+	return openFSCheckpointLocalFiles(dirFD, imagePath, prefix, hostunix.O_CREAT|hostunix.O_EXCL|hostunix.O_RDWR, direct)
 }
 
 // openFSCheckpointLocalFiles opens the files of the filesystem checkpoint
@@ -2723,7 +2704,7 @@ func openFSCheckpointLocalFiles(dirFD int, imagePath, prefix string, openFlags i
 		for _, f := range files {
 			if f != nil {
 				_ = f.Close()
-				if openFlags&unix.O_CREAT != 0 {
+				if openFlags&hostunix.O_CREAT != 0 {
 					_ = os.Remove(f.Name())
 				}
 			}
@@ -2753,7 +2734,7 @@ func openFSCheckpointLocalFiles(dirFD int, imagePath, prefix string, openFlags i
 	// bufio.Reader/Writer(os.File) in the sentry.
 	maybeODirect := 0
 	if direct {
-		maybeODirect = unix.O_DIRECT
+		maybeODirect = hostunix.O_DIRECT
 	}
 
 	manifestFileName := checkpointfiles.PrefixFileName(prefix, checkpointfiles.FSCheckpointManifestFileName)
@@ -2832,11 +2813,12 @@ func (s *Sandbox) maybeStartCheckpointGoferAndGetSocket(conf *config.Config, cg 
 		return nil, fmt.Errorf("failed to open %s: %w", os.DevNull, err)
 	}
 	defer devNullFile.Close()
-	socketFDs, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	sfa, sfb, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create checkpoint gofer socketpair: %w", err)
 	}
-	defer unix.Close(socketFDs[1])
+	socketFDs := [2]int{sfa, sfb}
+	defer hostunix.Close(socketFDs[1])
 	clientSockFile := os.NewFile(uintptr(socketFDs[0]), "checkpointgofer-socket")
 	err = cgroup.RunInCgroup(cg, func(cloneIntoCgroupFD *os.File) error {
 		argv := append([]string{"runsc-checkpointgofer"}, conf.ToFlags()...)
@@ -2874,14 +2856,13 @@ func (s *Sandbox) maybeStartCheckpointGoferAndGetSocket(conf *config.Config, cg 
 		// particular, containerd-shim-runsc-v1 passes GOMAXPROCS=2 in
 		// v1.service.newCommand()).
 		env := slices.DeleteFunc(os.Environ(), func(env string) bool { return strings.HasPrefix(env, "GOMAXPROCS=") })
-		sysProcAttr := &unix.SysProcAttr{
+		sysProcAttr := &hostunix.SysProcAttr{
 			// Detach from this session, otherwise the subprocess will get
 			// SIGHUP and SIGCONT when re-parented.
 			Setsid: true,
 		}
 		if cloneIntoCgroupFD != nil {
-			sysProcAttr.UseCgroupFD = true
-			sysProcAttr.CgroupFD = int(cloneIntoCgroupFD.Fd())
+			setSysProcAttrCgroupFD(sysProcAttr, int(cloneIntoCgroupFD.Fd()))
 		}
 		_, err := gvisorbinaries.CheckpointGofer.ForkExec(gvisorbinaries.Options{
 			Argv:        argv,
@@ -3210,7 +3191,7 @@ func (s *Sandbox) waitForStopped() error {
 		}
 		// The sandbox process is a child of the current process,
 		// so we can wait on it to terminate and collect its zombie.
-		if _, err := unix.Wait4(int(pid), &s.status, 0, nil); err != nil {
+		if _, err := hostunix.Wait4(int(pid), &s.status, 0, nil); err != nil {
 			return fmt.Errorf("error waiting the sandbox process: %v", err)
 		}
 		s.Pid.Store(0)
@@ -3246,7 +3227,7 @@ func (s *Sandbox) chownStdios(conf *config.Config, stdios []*os.File) error {
 	for _, file := range stdios {
 		log.Debugf("Changing %q ownership to %d/%d", file.Name(), s.UID, s.GID)
 		if err := file.Chown(s.UID, s.GID); err != nil {
-			if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EROFS) {
+			if errors.Is(err, hostunix.EINVAL) || errors.Is(err, hostunix.EPERM) || errors.Is(err, hostunix.EROFS) {
 				log.Warningf("can't change an owner of %s: %s", file.Name(), err)
 				continue
 			}
@@ -3402,31 +3383,25 @@ func (s *Sandbox) fixPidns(spec *specs.Spec) {
 // ConfigureCmdForRootless configures cmd to donate a socket FD that can be
 // used to synchronize userns configuration.
 func ConfigureCmdForRootless(cmd *exec.Cmd, donations *donation.Agency) (*os.File, error) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fa, fb, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fds[1]), "userns sync other FD")
+	fds := [2]int{fa, fb}
+	f := os.NewFile(uintptr(fb), "userns sync other FD")
 	donations.DonateAndClose("sync-userns-fd", f)
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &unix.SysProcAttr{}
-	}
-	cmd.SysProcAttr.AmbientCaps = []uintptr{
-		// Same as `cap` in cmd/gofer.go.
-		unix.CAP_CHOWN,
-		unix.CAP_DAC_OVERRIDE,
-		unix.CAP_DAC_READ_SEARCH,
-		unix.CAP_FOWNER,
-		unix.CAP_FSETID,
-		unix.CAP_SYS_CHROOT,
-		// Needed for setuid(2)/setgid(2).
-		unix.CAP_SETUID,
-		unix.CAP_SETGID,
-		// Needed for chroot.
-		unix.CAP_SYS_ADMIN,
-		// Needed to be able to clear bounding set (PR_CAPBSET_DROP).
-		unix.CAP_SETPCAP,
-	}
+	setCmdAmbientCaps(cmd, []uintptr{
+		hostunix.CAP_CHOWN,
+		hostunix.CAP_DAC_OVERRIDE,
+		hostunix.CAP_DAC_READ_SEARCH,
+		hostunix.CAP_FOWNER,
+		hostunix.CAP_FSETID,
+		hostunix.CAP_SYS_CHROOT,
+		hostunix.CAP_SETUID,
+		hostunix.CAP_SETGID,
+		hostunix.CAP_SYS_ADMIN,
+		hostunix.CAP_SETPCAP,
+	})
 	return os.NewFile(uintptr(fds[0]), "userns sync FD"), nil
 }
 
@@ -3443,14 +3418,14 @@ func CanUseUnprivilegedMapping(spec *specs.Spec) bool {
 	if len(spec.Linux.UIDMappings) > 0 {
 		if len(spec.Linux.UIDMappings) != 1 ||
 			spec.Linux.UIDMappings[0].Size != 1 ||
-			int(spec.Linux.UIDMappings[0].HostID) != unix.Geteuid() {
+			int(spec.Linux.UIDMappings[0].HostID) != hostunix.Geteuid() {
 			return false
 		}
 	}
 	if len(spec.Linux.GIDMappings) > 0 {
 		if len(spec.Linux.GIDMappings) != 1 ||
 			spec.Linux.GIDMappings[0].Size != 1 ||
-			int(spec.Linux.GIDMappings[0].HostID) != unix.Getegid() {
+			int(spec.Linux.GIDMappings[0].HostID) != hostunix.Getegid() {
 			return false
 		}
 	}
@@ -3598,20 +3573,20 @@ func setCloExeOnAllFDs() error {
 			if fd == int(f.Fd()) {
 				continue
 			}
-			flags, _, errno := unix.RawSyscall(unix.SYS_FCNTL, uintptr(fd), unix.F_GETFD, 0)
+			flags, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(fd), hostunix.F_GETFD, 0)
 			if errno != 0 {
-				if errno == unix.EBADF {
+				if errno == hostunix.EBADF {
 					// Raced with the FD being closed.
 					continue
 				}
 				return fmt.Errorf("error getting descriptor flags: %w", errno)
 			}
-			if flags&unix.FD_CLOEXEC != 0 {
+			if flags&hostunix.FD_CLOEXEC != 0 {
 				continue
 			}
-			flags |= unix.FD_CLOEXEC
-			if _, _, errno := unix.RawSyscall(unix.SYS_FCNTL, uintptr(fd), unix.F_SETFD, flags); errno != 0 {
-				if errno == unix.EBADF {
+			flags |= hostunix.FD_CLOEXEC
+			if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(fd), hostunix.F_SETFD, flags); errno != 0 {
+				if errno == hostunix.EBADF {
 					// Raced with the FD being closed.
 					continue
 				}
@@ -3646,7 +3621,7 @@ func (s *Sandbox) GetNetworkConfig() (*sentryapi.CreateLinksAndRoutesArgs, error
 func rootfsUpperTarFlags(p string) int {
 	flags := os.O_RDONLY
 	if !specutils.IsProcFDPath(p) {
-		flags |= unix.O_NOFOLLOW
+		flags |= hostunix.O_NOFOLLOW
 	}
 	return flags
 }

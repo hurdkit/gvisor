@@ -18,7 +18,7 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
@@ -27,17 +27,17 @@ import (
 func instrumentationFilters() seccomp.SyscallRules {
 	log.Warningf("TSAN is enabled: syscall filters less restrictive!")
 	return archInstrumentationFilters(seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_BRK:               seccomp.MatchAll{},
-		unix.SYS_CLOCK_NANOSLEEP:   seccomp.MatchAll{},
-		unix.SYS_CLONE:             seccomp.MatchAll{},
-		unix.SYS_CLONE3:            seccomp.MatchAll{},
-		unix.SYS_FUTEX:             seccomp.MatchAll{},
-		unix.SYS_MMAP:              seccomp.MatchAll{},
-		unix.SYS_MUNLOCK:           seccomp.MatchAll{},
-		unix.SYS_NANOSLEEP:         seccomp.MatchAll{},
-		unix.SYS_OPENAT:            seccomp.MatchAll{},
-		unix.SYS_RSEQ:              seccomp.MatchAll{},
-		unix.SYS_SET_ROBUST_LIST:   seccomp.MatchAll{},
-		unix.SYS_SCHED_GETAFFINITY: seccomp.MatchAll{},
+		hostunix.SYS_BRK:               seccomp.MatchAll{},
+		hostunix.SYS_CLOCK_NANOSLEEP:   seccomp.MatchAll{},
+		hostunix.SYS_CLONE:             seccomp.MatchAll{},
+		hostunix.SYS_CLONE3:            seccomp.MatchAll{},
+		hostunix.SYS_FUTEX:             seccomp.MatchAll{},
+		hostunix.SYS_MMAP:              seccomp.MatchAll{},
+		hostunix.SYS_MUNLOCK:           seccomp.MatchAll{},
+		hostunix.SYS_NANOSLEEP:         seccomp.MatchAll{},
+		hostunix.SYS_OPENAT:            seccomp.MatchAll{},
+		hostunix.SYS_RSEQ:              seccomp.MatchAll{},
+		hostunix.SYS_SET_ROBUST_LIST:   seccomp.MatchAll{},
+		hostunix.SYS_SCHED_GETAFFINITY: seccomp.MatchAll{},
 	}))
 }

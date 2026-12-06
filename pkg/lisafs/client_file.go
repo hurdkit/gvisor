@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"io"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 )
@@ -310,7 +310,7 @@ func (f *ClientFD) SetStat(ctx context.Context, stat *linux.Statx) (uint32, erro
 	if resp.FailureMask == 0 {
 		return 0, nil, nil
 	}
-	return resp.FailureMask, unix.Errno(resp.FailureErrNo), nil
+	return resp.FailureMask, hostunix.Errno(resp.FailureErrNo), nil
 }
 
 // WalkMultiple makes the Walk RPC with multiple path components.
@@ -335,7 +335,7 @@ func (f *ClientFD) WalkMultiple(ctx context.Context, names []string) (WalkStatus
 		for i := range resp.Inodes {
 			f.client.CloseFD(ctx, resp.Inodes[i].ControlFD, false /* flush */)
 		}
-		return resp.Status, nil, unix.EIO
+		return resp.Status, nil, hostunix.EIO
 	}
 	return resp.Status, resp.Inodes, nil
 }
@@ -374,10 +374,10 @@ func (f *ClientFD) Walk(ctx context.Context, name string) (Inode, error) {
 
 	switch resp.Status {
 	case WalkComponentDoesNotExist:
-		return Inode{}, unix.ENOENT
+		return Inode{}, hostunix.ENOENT
 	case WalkComponentSymlink:
 		// f is not a directory which can be walked on.
-		return Inode{}, unix.ENOTDIR
+		return Inode{}, hostunix.ENOTDIR
 	}
 
 	if n := len(resp.Inodes); n > 1 {
@@ -385,10 +385,10 @@ func (f *ClientFD) Walk(ctx context.Context, name string) (Inode, error) {
 			f.client.CloseFD(ctx, resp.Inodes[i].ControlFD, false /* flush */)
 		}
 		log.Warningf("requested to walk one component, but got %d results", n)
-		return Inode{}, unix.EIO
+		return Inode{}, hostunix.EIO
 	} else if n == 0 {
 		log.Warningf("walk has success status but no results returned")
-		return Inode{}, unix.ENOENT
+		return Inode{}, hostunix.ENOENT
 	}
 	return inode[0], err
 }
@@ -480,7 +480,7 @@ func (f *ClientFD) BindAt(ctx context.Context, sockType linux.SockType, name str
 		if resp.BoundSocketFD.Ok() {
 			f.client.CloseFD(ctx, resp.BoundSocketFD, false /* flush */)
 		}
-		err = unix.EBADF
+		err = hostunix.EBADF
 	}
 	if err != nil {
 		return Inode{}, nil, err
@@ -535,7 +535,7 @@ func (f *ClientFD) Connect(ctx context.Context, sockType linux.SockType, euid UI
 	}
 
 	if err == nil && sockFD[0] < 0 {
-		err = unix.EBADF
+		err = hostunix.EBADF
 	}
 	return sockFD[0], err
 }
@@ -560,7 +560,7 @@ func (f *ClientFD) RenameAt(ctx context.Context, oldName string, newDirFD FDID, 
 	if flags != 0 {
 		if !f.client.IsSupported(RenameAt2) {
 			// Returns EINVAL for backward compatibility.
-			return unix.EINVAL
+			return hostunix.EINVAL
 		}
 
 		req := RenameAt2Req{
@@ -679,7 +679,7 @@ type ClientBoundSocketFD struct {
 
 // Close implements transport.BoundSocketFD.Close.
 func (f *ClientBoundSocketFD) Close(ctx context.Context) {
-	_ = unix.Close(int(f.notificationFD))
+	_ = hostunix.Close(int(f.notificationFD))
 	// flush is true because the socket FD must be closed immediately on the
 	// server. close(2) on socket FD impacts application behavior.
 	f.client.CloseFD(ctx, f.fd, true /* flush */)
@@ -714,7 +714,7 @@ func (f *ClientBoundSocketFD) Accept(ctx context.Context) (int, error) {
 	err := f.client.SndRcvMessage(Accept, uint32(req.SizeBytes()), req.MarshalBytes, resp.CheckedUnmarshal, hostSocketFD[:], req.String, resp.String)
 	ctx.UninterruptibleSleepFinish()
 	if err == nil && hostSocketFD[0] < 0 {
-		err = unix.EBADF
+		err = hostunix.EBADF
 	}
 	return hostSocketFD[0], err
 }

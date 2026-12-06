@@ -8,6 +8,8 @@ package(
 go_library(
     name = "cgroup",
     srcs = [
+        "systemd_hurd.go",
+        "cgroup_hurd_unsafe.go",
         "cgroup.go",
         "cgroup_v2.go",
         "cgroup_v2_unsafe.go",
@@ -18,6 +20,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/runsc/cgroup",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/cleanup",
         "//pkg/log",

@@ -12,6 +12,7 @@ go_library(
     ],
     visibility = ["//runsc:__subpackages__"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/cleanup",

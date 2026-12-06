@@ -19,9 +19,10 @@ package flipcall
 import (
 	"fmt"
 	"math"
+	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 )
 
@@ -96,7 +97,7 @@ func (ep *Endpoint) Init(side EndpointSide, pwd PacketWindowDescriptor, opts ...
 	if pwd.Length > math.MaxUint32 {
 		return fmt.Errorf("packet window size (%d) exceeds maximum (%d)", pwd.Length, math.MaxUint32)
 	}
-	m, err := memutil.MapFile(0, uintptr(pwd.Length), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED, uintptr(pwd.FD), uintptr(pwd.Offset))
+	m, err := memutil.MapFile(0, uintptr(pwd.Length), hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED, uintptr(pwd.FD), uintptr(pwd.Offset))
 	if err != nil {
 		return fmt.Errorf("failed to mmap packet window: %v", err)
 	}
@@ -131,7 +132,7 @@ func (ep *Endpoint) Destroy() {
 }
 
 func (ep *Endpoint) unmapPacket() {
-	unix.RawSyscall(unix.SYS_MUNMAP, ep.packet, uintptr(ep.dataCap)+PacketHeaderBytes, 0)
+	hostunix.Munmap(unsafe.Slice((*byte)(unsafe.Pointer(ep.packet)), int(ep.dataCap)+PacketHeaderBytes))
 	ep.packet = 0
 }
 

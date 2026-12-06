@@ -17,12 +17,12 @@ package hostinet
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
@@ -44,7 +44,7 @@ import (
 const (
 	// sizeofSockaddr is the size in bytes of the largest sockaddr type
 	// supported by this package.
-	sizeofSockaddr = unix.SizeofSockaddrInet6 // sizeof(sockaddr_in6) > sizeof(sockaddr_in)
+	sizeofSockaddr = hostunix.SizeofSockaddrInet6 // sizeof(sockaddr_in6) > sizeof(sockaddr_in)
 
 	// maxControlLen is the maximum size of a control message buffer used in a
 	// recvmsg or sendmsg unix.
@@ -70,31 +70,31 @@ var AllowAllProtocols = -1
 // syscall filters.
 var AllowedSocketTypes = []AllowedSocketType{
 	// Family, Type, Protocol.
-	{unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP},
-	{unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_UDP},
-	{unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP},
+	{hostunix.AF_INET, hostunix.SOCK_STREAM, hostunix.IPPROTO_TCP},
+	{hostunix.AF_INET, hostunix.SOCK_DGRAM, hostunix.IPPROTO_UDP},
+	{hostunix.AF_INET, hostunix.SOCK_DGRAM, hostunix.IPPROTO_ICMP},
 
-	{unix.AF_INET6, unix.SOCK_STREAM, unix.IPPROTO_TCP},
-	{unix.AF_INET6, unix.SOCK_DGRAM, unix.IPPROTO_UDP},
-	{unix.AF_INET6, unix.SOCK_DGRAM, unix.IPPROTO_ICMPV6},
+	{hostunix.AF_INET6, hostunix.SOCK_STREAM, hostunix.IPPROTO_TCP},
+	{hostunix.AF_INET6, hostunix.SOCK_DGRAM, hostunix.IPPROTO_UDP},
+	{hostunix.AF_INET6, hostunix.SOCK_DGRAM, hostunix.IPPROTO_ICMPV6},
 }
 
 // AllowedRawSocketTypes are the socket types which are supported by hostinet
 // with raw sockets enabled.
 var AllowedRawSocketTypes = []AllowedSocketType{
-	{unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_RAW},
-	{unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_TCP},
-	{unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_UDP},
-	{unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_ICMP},
+	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_RAW},
+	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_TCP},
+	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_UDP},
+	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_ICMP},
 
-	{unix.AF_INET6, unix.SOCK_RAW, unix.IPPROTO_RAW},
-	{unix.AF_INET6, unix.SOCK_RAW, unix.IPPROTO_TCP},
-	{unix.AF_INET6, unix.SOCK_RAW, unix.IPPROTO_UDP},
-	{unix.AF_INET6, unix.SOCK_RAW, unix.IPPROTO_ICMPV6},
+	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_RAW},
+	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_TCP},
+	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_UDP},
+	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_ICMPV6},
 
 	// AF_PACKET do not allow Write or SendMsg.
-	{unix.AF_PACKET, unix.SOCK_DGRAM, AllowAllProtocols},
-	{unix.AF_PACKET, unix.SOCK_RAW, AllowAllProtocols},
+	{hostunix.AF_PACKET, hostunix.SOCK_DGRAM, AllowAllProtocols},
+	{hostunix.AF_PACKET, hostunix.SOCK_RAW, AllowAllProtocols},
 }
 
 // Socket implements socket.Socket (and by extension, vfs.FileDescriptionImpl)
@@ -195,7 +195,7 @@ func (s *Socket) Release(ctx context.Context) {
 		return
 	}
 	fdnotifier.RemoveFD(int32(s.fd))
-	_ = unix.Close(s.fd)
+	_ = hostunix.Close(s.fd)
 }
 
 // Epollable implements FileDescriptionImpl.Epollable.
@@ -337,12 +337,12 @@ func (p *socketProvider) Socket(t *kernel.Task, stypeflags linux.SockType, proto
 
 	// Conservatively ignore all flags specified by the application and add
 	// SOCK_NONBLOCK since socketOperations requires it.
-	st := int(stype) | unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC
-	fd, err := unix.Socket(p.family, st, protocol)
+	st := int(stype) | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC
+	fd, err := hostunix.Socket(p.family, st, protocol)
 	if err != nil {
 		return nil, syserr.FromError(err)
 	}
-	return newSocket(t, p.family, stype, protocol, fd, uint32(stypeflags&unix.SOCK_NONBLOCK))
+	return newSocket(t, p.family, stype, protocol, fd, uint32(stypeflags&hostunix.SOCK_NONBLOCK))
 }
 
 // Pair implements socket.Provider.Pair.
@@ -428,7 +428,7 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 		sockaddr = sockaddr[:sizeofSockaddr]
 	}
 
-	_, _, errno := unix.Syscall(unix.SYS_CONNECT, uintptr(s.fd), uintptr(firstBytePtr(sockaddr)), uintptr(len(sockaddr)))
+	_, _, errno := hostunix.Syscall(hostunix.SYS_CONNECT, uintptr(s.fd), uintptr(firstBytePtr(sockaddr)), uintptr(len(sockaddr)))
 	if errno == 0 {
 		return nil
 	}
@@ -437,7 +437,7 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 	// wait for the connect to complete below.
 	// But if we are not emulating a blocking socket, or if we got some
 	// other error, then return it now.
-	if errno != unix.EINPROGRESS || !blocking {
+	if errno != hostunix.EINPROGRESS || !blocking {
 		return syserr.FromError(translateIOSyscallError(errno))
 	}
 
@@ -458,12 +458,12 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 		}
 	}
 
-	val, err := unix.GetsockoptInt(s.fd, unix.SOL_SOCKET, unix.SO_ERROR)
+	val, err := hostunix.GetsockoptInt(s.fd, hostunix.SOL_SOCKET, hostunix.SO_ERROR)
 	if err != nil {
 		return syserr.FromError(err)
 	}
 	if val != 0 {
-		return syserr.FromError(unix.Errno(uintptr(val)))
+		return syserr.FromError(hostunix.Errno(uintptr(val)))
 	}
 
 	// It seems like we are all good now, but Linux has left the socket
@@ -477,8 +477,8 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 	// connect() call to fail. So we must kick Linux to update the socket
 	// to state CONNECTED, which we can do by calling connect() a second
 	// time ourselves.
-	_, _, errno = unix.Syscall(unix.SYS_CONNECT, uintptr(s.fd), uintptr(firstBytePtr(sockaddr)), uintptr(len(sockaddr)))
-	if errno != 0 && errno != unix.EALREADY {
+	_, _, errno = hostunix.Syscall(hostunix.SYS_CONNECT, uintptr(s.fd), uintptr(firstBytePtr(sockaddr)), uintptr(len(sockaddr)))
+	if errno != 0 && errno != hostunix.EALREADY {
 		return syserr.FromError(translateIOSyscallError(errno))
 	}
 	return nil
@@ -505,7 +505,7 @@ func (s *Socket) Accept(t *kernel.Task, peerRequested bool, flags int, blocking 
 
 	// Conservatively ignore all flags specified by the application and add
 	// SOCK_NONBLOCK since socketOpsCommon requires it.
-	fd, syscallErr := accept4(s.fd, peerAddrPtr, peerAddrlenPtr, unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
+	fd, syscallErr := accept4(s.fd, peerAddrPtr, peerAddrlenPtr, hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC)
 	if blocking {
 		var ch chan struct{}
 		for linuxerr.Equals(linuxerr.ErrWouldBlock, syscallErr) {
@@ -519,7 +519,7 @@ func (s *Socket) Accept(t *kernel.Task, peerRequested bool, flags int, blocking 
 				s.EventRegister(&e)
 				defer s.EventUnregister(&e)
 			}
-			fd, syscallErr = accept4(s.fd, peerAddrPtr, peerAddrlenPtr, unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
+			fd, syscallErr = accept4(s.fd, peerAddrPtr, peerAddrlenPtr, hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC)
 		}
 	}
 
@@ -534,15 +534,15 @@ func (s *Socket) Accept(t *kernel.Task, peerRequested bool, flags int, blocking 
 		kfd  int32
 		kerr error
 	)
-	f, err := newSocket(t, s.family, s.stype, s.protocol, fd, uint32(flags&unix.SOCK_NONBLOCK))
+	f, err := newSocket(t, s.family, s.stype, s.protocol, fd, uint32(flags&hostunix.SOCK_NONBLOCK))
 	if err != nil {
-		_ = unix.Close(fd)
+		_ = hostunix.Close(fd)
 		return 0, nil, 0, err
 	}
 	defer f.DecRef(t)
 
 	kfd, kerr = t.NewFDFrom(0, f, kernel.FDFlags{
-		CloseOnExec: flags&unix.SOCK_CLOEXEC != 0,
+		CloseOnExec: flags&hostunix.SOCK_CLOEXEC != 0,
 	})
 	t.Kernel().RecordSocket(f)
 
@@ -569,7 +569,7 @@ func (s *Socket) Listen(_ *kernel.Task, backlog int) *syserr.Error {
 	if s.fd < 0 {
 		return syserr.ErrConnectionAborted
 	}
-	if err := unix.Listen(s.fd, backlog); err != nil {
+	if err := hostunix.Listen(s.fd, backlog); err != nil {
 		return syserr.FromError(err)
 	}
 	s.listenBacklog.Store(int32(backlog))
@@ -582,25 +582,25 @@ func (s *Socket) Shutdown(_ *kernel.Task, how int) *syserr.Error {
 		return syserr.ErrConnectionAborted
 	}
 	switch how {
-	case unix.SHUT_RD, unix.SHUT_RDWR:
+	case hostunix.SHUT_RD, hostunix.SHUT_RDWR:
 		// Mark the socket as closed for reading.
 		s.recvClosed.Store(true)
 		fallthrough
-	case unix.SHUT_WR:
-		return syserr.FromError(unix.Shutdown(s.fd, how))
+	case hostunix.SHUT_WR:
+		return syserr.FromError(hostunix.Shutdown(s.fd, how))
 	default:
 		return syserr.ErrInvalidArgument
 	}
 }
 
-func (s *Socket) recvMsgFromHost(iovs []unix.Iovec, flags int, senderRequested bool, controlLen uint64) (uint64, int, []byte, []byte, error) {
+func (s *Socket) recvMsgFromHost(iovs []hostunix.Iovec, flags int, senderRequested bool, controlLen uint64) (uint64, int, []byte, []byte, error) {
 	// We always do a non-blocking recv*().
-	sysflags := flags | unix.MSG_DONTWAIT
+	sysflags := flags | hostunix.MSG_DONTWAIT
 
-	msg := unix.Msghdr{}
+	msg := hostunix.Msghdr{}
 	if len(iovs) > 0 {
 		msg.Iov = &iovs[0]
-		msg.Iovlen = uint64(len(iovs))
+		hostunix.SetMsgIovlen(&msg, len(iovs))
 	}
 	var senderAddrBuf []byte
 	if senderRequested {
@@ -615,7 +615,7 @@ func (s *Socket) recvMsgFromHost(iovs []unix.Iovec, flags int, senderRequested b
 		}
 		controlBuf = make([]byte, controlLen)
 		msg.Control = &controlBuf[0]
-		msg.Controllen = controlLen
+		hostunix.SetMsgControllen(&msg, int(controlLen))
 	}
 	n, err := recvmsg(s.fd, &msg, sysflags)
 	if err != nil {
@@ -624,14 +624,14 @@ func (s *Socket) recvMsgFromHost(iovs []unix.Iovec, flags int, senderRequested b
 	return n, int(msg.Flags), senderAddrBuf[:msg.Namelen], controlBuf[:msg.Controllen], err
 }
 
-const allowedRecvMsgFlags = unix.MSG_CTRUNC |
-	unix.MSG_DONTWAIT |
-	unix.MSG_ERRQUEUE |
-	unix.MSG_NOSIGNAL |
-	unix.MSG_OOB |
-	unix.MSG_PEEK |
-	unix.MSG_TRUNC |
-	unix.MSG_WAITALL
+const allowedRecvMsgFlags = hostunix.MSG_CTRUNC |
+	hostunix.MSG_DONTWAIT |
+	hostunix.MSG_ERRQUEUE |
+	hostunix.MSG_NOSIGNAL |
+	hostunix.MSG_OOB |
+	hostunix.MSG_PEEK |
+	hostunix.MSG_TRUNC |
+	hostunix.MSG_WAITALL
 
 // RecvMsg implements socket.Socket.RecvMsg.
 //
@@ -683,7 +683,7 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 	n, err := copyToDst()
 
 	// recv*(MSG_ERRQUEUE) never blocks, even without MSG_DONTWAIT.
-	if flags&(unix.MSG_DONTWAIT|unix.MSG_ERRQUEUE) == 0 {
+	if flags&(hostunix.MSG_DONTWAIT|hostunix.MSG_ERRQUEUE) == 0 {
 		for linuxerr.Equals(linuxerr.ErrWouldBlock, err) {
 			// We only expect blocking to come from the actual syscall, in which
 			// case it can't have returned any data.
@@ -722,14 +722,14 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 		senderAddr = socket.UnmarshalSockAddr(s.family, senderAddrBuf)
 	}
 
-	unixControlMessages, err := unix.ParseSocketControlMessage(controlBuf)
+	unixControlMessages, err := hostunix.ParseSocketControlMessage(controlBuf)
 	if err != nil {
 		return 0, 0, nil, 0, socket.ControlMessages{}, syserr.FromError(err)
 	}
 	return int(n), msgFlags, senderAddr, uint32(len(senderAddrBuf)), parseUnixControlMessages(unixControlMessages), nil
 }
 
-func parseUnixControlMessages(unixControlMessages []unix.SocketControlMessage) socket.ControlMessages {
+func parseUnixControlMessages(unixControlMessages []hostunix.SocketControlMessage) socket.ControlMessages {
 	controlMessages := socket.ControlMessages{}
 	for _, unixCmsg := range unixControlMessages {
 		switch unixCmsg.Header.Level {
@@ -767,7 +767,7 @@ func parseUnixControlMessages(unixControlMessages []unix.SocketControlMessage) s
 				addr.UnmarshalUnsafe(unixCmsg.Data)
 				controlMessages.IP.OriginalDstAddress = &addr
 
-			case unix.IP_RECVERR:
+			case hostunix.IP_RECVERR:
 				var errCmsg linux.SockErrCMsgIPv4
 				errCmsg.UnmarshalBytes(unixCmsg.Data)
 				controlMessages.IP.SockErr = &errCmsg
@@ -798,7 +798,7 @@ func parseUnixControlMessages(unixControlMessages []unix.SocketControlMessage) s
 				addr.UnmarshalUnsafe(unixCmsg.Data)
 				controlMessages.IP.OriginalDstAddress = &addr
 
-			case unix.IPV6_RECVERR:
+			case hostunix.IPV6_RECVERR:
 				var errCmsg linux.SockErrCMsgIPv6
 				errCmsg.UnmarshalBytes(unixCmsg.Data)
 				controlMessages.IP.SockErr = &errCmsg
@@ -817,12 +817,12 @@ func parseUnixControlMessages(unixControlMessages []unix.SocketControlMessage) s
 	return controlMessages
 }
 
-const allowedSendMsgFlags = unix.MSG_DONTWAIT |
-	unix.MSG_EOR |
-	unix.MSG_FASTOPEN |
-	unix.MSG_MORE |
-	unix.MSG_NOSIGNAL |
-	unix.MSG_OOB
+const allowedSendMsgFlags = hostunix.MSG_DONTWAIT |
+	hostunix.MSG_EOR |
+	hostunix.MSG_FASTOPEN |
+	hostunix.MSG_MORE |
+	hostunix.MSG_NOSIGNAL |
+	hostunix.MSG_OOB
 
 // SendMsg implements socket.Socket.SendMsg.
 //
@@ -853,8 +853,8 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 	// If the src is zero-length, call SENDTO directly with a null buffer in
 	// order to generate poll/epoll notifications.
 	if src.NumBytes() == 0 {
-		sysflags := flags | unix.MSG_DONTWAIT
-		n, _, errno := unix.Syscall6(unix.SYS_SENDTO, uintptr(s.fd), 0, 0, uintptr(sysflags), uintptr(firstBytePtr(to)), uintptr(len(to)))
+		sysflags := flags | hostunix.MSG_DONTWAIT
+		n, _, errno := hostunix.Syscall6(hostunix.SYS_SENDTO, uintptr(s.fd), 0, 0, uintptr(sysflags), uintptr(firstBytePtr(to)), uintptr(len(to)))
 		if errno != 0 {
 			return 0, syserr.FromError(errno)
 		}
@@ -879,12 +879,12 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 		}
 
 		// We always do a non-blocking send*().
-		sysflags := flags | unix.MSG_DONTWAIT
+		sysflags := flags | hostunix.MSG_DONTWAIT
 
 		if srcs.NumBlocks() == 1 && len(controlBuf) == 0 {
-			// Skip allocating []unix.Iovec.
+			// Skip allocating []hostunix.Iovec.
 			src := srcs.Head()
-			n, _, errno := unix.Syscall6(unix.SYS_SENDTO, uintptr(s.fd), src.Addr(), uintptr(src.Len()), uintptr(sysflags), uintptr(firstBytePtr(to)), uintptr(len(to)))
+			n, _, errno := hostunix.Syscall6(hostunix.SYS_SENDTO, uintptr(s.fd), src.Addr(), uintptr(src.Len()), uintptr(sysflags), uintptr(firstBytePtr(to)), uintptr(len(to)))
 			if errno != 0 {
 				return 0, translateIOSyscallError(errno)
 			}
@@ -897,24 +897,24 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 			numIovs = min(numIovs, hostfd.MaxSendRecvMsgIov)
 		}
 		iovs := safemem.IovecsFromBlockSeqN(srcs, numIovs)
-		msg := unix.Msghdr{
-			Iov:    &iovs[0],
-			Iovlen: uint64(len(iovs)),
+		msg := hostunix.Msghdr{
+			Iov: &iovs[0],
 		}
+		hostunix.SetMsgIovlen(&msg, len(iovs))
 		if len(to) != 0 {
 			msg.Name = &to[0]
 			msg.Namelen = uint32(len(to))
 		}
 		if len(controlBuf) != 0 {
 			msg.Control = &controlBuf[0]
-			msg.Controllen = uint64(len(controlBuf))
+			hostunix.SetMsgControllen(&msg, len(controlBuf))
 		}
 		return sendmsg(s.fd, &msg, sysflags)
 	})
 
 	var ch chan struct{}
 	n, err := src.CopyInTo(t, sendmsgFromBlocks)
-	if flags&unix.MSG_DONTWAIT == 0 {
+	if flags&hostunix.MSG_DONTWAIT == 0 {
 		for linuxerr.Equals(linuxerr.ErrWouldBlock, err) {
 			// We only expect blocking to come from the actual syscall, in which
 			// case it can't have returned any data.
@@ -942,7 +942,7 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 }
 
 func translateIOSyscallError(err error) error {
-	if err == unix.EAGAIN || err == unix.EWOULDBLOCK {
+	if err == hostunix.EAGAIN || err == hostunix.EWOULDBLOCK {
 		return linuxerr.ErrWouldBlock
 	}
 	return err
@@ -959,9 +959,9 @@ func (s *Socket) State() uint32 {
 	info := linux.TCPInfo{}
 	buf := make([]byte, linux.SizeOfTCPInfo)
 	var err error
-	buf, err = getsockopt(s.fd, unix.SOL_TCP, unix.TCP_INFO, buf)
+	buf, err = getsockopt(s.fd, hostunix.SOL_TCP, hostunix.TCP_INFO, buf)
 	if err != nil {
-		if err != unix.ENOPROTOOPT {
+		if err != hostunix.ENOPROTOOPT {
 			log.Warningf("Failed to get TCP socket info from %+v: %v", s, err)
 		}
 		// For non-TCP sockets, silently ignore the failure.

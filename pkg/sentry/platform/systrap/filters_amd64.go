@@ -18,7 +18,7 @@
 package systrap
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -31,7 +31,7 @@ func archSyscallFilters() seccomp.SyscallRules {
 // hottestSyscalls returns the hottest syscalls used by the Systrap platform.
 func hottestSyscalls() []uintptr {
 	return []uintptr{
-		unix.SYS_FUTEX,
-		unix.SYS_NANOSLEEP,
+		hostunix.SYS_FUTEX,
+		hostunix.SYS_NANOSLEEP,
 	}
 }

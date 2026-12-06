@@ -59,11 +59,11 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/hostmm"
@@ -450,6 +450,6 @@ func createMemoryFile() (*pgalloc.MemoryFile, error) {
 func corruptedSharedMemoryErr(additional string) *platform.ContextError {
 	return &platform.ContextError{
 		Err:   fmt.Errorf("systrap corrupted memory: %s", additional),
-		Errno: unix.EPERM,
+		Errno: hostunix.EPERM,
 	}
 }

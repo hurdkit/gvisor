@@ -17,8 +17,8 @@ package systrap
 import (
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
@@ -52,35 +52,35 @@ func (systrapSeccomp) ConfigKey() string {
 // SyscallFilters implements `platform.SeccompInfo.SyscallFilters`.
 func (systrapSeccomp) SyscallFilters(vars precompiledseccomp.Values) seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_PTRACE: seccomp.Or{
+		hostunix.SYS_PTRACE: seccomp.Or{
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_ATTACH),
+				seccomp.EqualTo(hostunix.PTRACE_ATTACH),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_CONT),
+				seccomp.EqualTo(hostunix.PTRACE_CONT),
 				seccomp.AnyValue{},
 				seccomp.EqualTo(0),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_GETEVENTMSG),
+				seccomp.EqualTo(hostunix.PTRACE_GETEVENTMSG),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_GETREGSET),
+				seccomp.EqualTo(hostunix.PTRACE_GETREGSET),
 				seccomp.AnyValue{},
 				seccomp.EqualTo(linux.NT_PRSTATUS),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_GETSIGINFO),
+				seccomp.EqualTo(hostunix.PTRACE_GETSIGINFO),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_SETOPTIONS),
+				seccomp.EqualTo(hostunix.PTRACE_SETOPTIONS),
 				seccomp.AnyValue{},
 				seccomp.EqualTo(0),
-				seccomp.EqualTo(unix.PTRACE_O_TRACESYSGOOD | unix.PTRACE_O_TRACEEXIT | unix.PTRACE_O_EXITKILL | unix.PTRACE_O_TRACEFORK),
+				seccomp.EqualTo(hostunix.PTRACE_O_TRACESYSGOOD | hostunix.PTRACE_O_TRACEEXIT | hostunix.PTRACE_O_EXITKILL | hostunix.PTRACE_O_TRACEFORK),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_SETREGSET),
+				seccomp.EqualTo(hostunix.PTRACE_SETREGSET),
 				seccomp.AnyValue{},
 				seccomp.EqualTo(linux.NT_PRSTATUS),
 			},
@@ -90,23 +90,23 @@ func (systrapSeccomp) SyscallFilters(vars precompiledseccomp.Values) seccomp.Sys
 				seccomp.EqualTo(8),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_SYSEMU),
+				seccomp.EqualTo(hostunix.PTRACE_SYSEMU),
 				seccomp.AnyValue{},
 				seccomp.EqualTo(0),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
-				seccomp.EqualTo(unix.PTRACE_DETACH),
+				seccomp.EqualTo(hostunix.PTRACE_DETACH),
 			},
 		},
-		unix.SYS_TGKILL: seccomp.MatchAll{},
-		unix.SYS_RT_TGSIGQUEUEINFO: seccomp.PerArg{
+		hostunix.SYS_TGKILL: seccomp.MatchAll{},
+		hostunix.SYS_RT_TGSIGQUEUEINFO: seccomp.PerArg{
 			seccomp.EqualTo(vars.GetUint64(selfPIDVarName)),
 			seccomp.AnyValue{}, // tid
-			seccomp.EqualTo(unix.SIGKILL),
+			seccomp.EqualTo(hostunix.SIGKILL),
 		},
-		unix.SYS_WAIT4: seccomp.MatchAll{},
-		unix.SYS_IOCTL: seccomp.Or{
+		hostunix.SYS_WAIT4: seccomp.MatchAll{},
+		hostunix.SYS_IOCTL: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.EqualTo(linux.SECCOMP_IOCTL_NOTIF_RECV),
@@ -121,14 +121,14 @@ func (systrapSeccomp) SyscallFilters(vars precompiledseccomp.Values) seccomp.Sys
 				seccomp.EqualTo(linux.SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP),
 			},
 		},
-		unix.SYS_WAITID: seccomp.PerArg{
-			seccomp.EqualTo(unix.P_PID),
+		hostunix.SYS_WAITID: seccomp.PerArg{
+			seccomp.EqualTo(hostunix.P_PID),
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.WEXITED | unix.WNOHANG | unix.WNOWAIT),
+			seccomp.EqualTo(hostunix.WEXITED | hostunix.WNOHANG | hostunix.WNOWAIT),
 		},
-		unix.SYS_SETPRIORITY: seccomp.PerArg{
-			seccomp.EqualTo(unix.PRIO_PROCESS),
+		hostunix.SYS_SETPRIORITY: seccomp.PerArg{
+			seccomp.EqualTo(hostunix.PRIO_PROCESS),
 			seccomp.AnyValue{},
 			seccomp.EqualTo(vars.GetUint64(sysmsgThreadPriorityVarName)),
 		},

@@ -15,9 +15,9 @@
 package lisafs
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/refs"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -151,22 +151,22 @@ func (fd *ControlFD) FileType() linux.FileMode {
 
 // IsDir indicates whether fd represents a directory.
 func (fd *ControlFD) IsDir() bool {
-	return fd.ftype == unix.S_IFDIR
+	return fd.ftype == hostunix.S_IFDIR
 }
 
 // IsRegular indicates whether fd represents a regular file.
 func (fd *ControlFD) IsRegular() bool {
-	return fd.ftype == unix.S_IFREG
+	return fd.ftype == hostunix.S_IFREG
 }
 
 // IsSymlink indicates whether fd represents a symbolic link.
 func (fd *ControlFD) IsSymlink() bool {
-	return fd.ftype == unix.S_IFLNK
+	return fd.ftype == hostunix.S_IFLNK
 }
 
 // IsSocket indicates whether fd represents a socket.
 func (fd *ControlFD) IsSocket() bool {
-	return fd.ftype == unix.S_IFSOCK
+	return fd.ftype == hostunix.S_IFSOCK
 }
 
 // Node returns the node this FD was opened on.
@@ -293,9 +293,9 @@ func (fd *OpenFD) DecRef(context.Context) {
 func (fd *OpenFD) Init(cfd *ControlFD, flags uint32, impl OpenFDImpl) {
 	fd.openFDRefs.InitRefs()
 	fd.controlFD = cfd
-	accessMode := flags & unix.O_ACCMODE
-	fd.readable = accessMode == unix.O_RDONLY || accessMode == unix.O_RDWR
-	fd.writable = accessMode == unix.O_WRONLY || accessMode == unix.O_RDWR
+	accessMode := flags & hostunix.O_ACCMODE
+	fd.readable = accessMode == hostunix.O_RDONLY || accessMode == hostunix.O_RDWR
+	fd.writable = accessMode == hostunix.O_WRONLY || accessMode == hostunix.O_RDWR
 	fd.impl = impl
 	cfd.IncRef() // Holds a ref on cfd for its lifetime.
 	cfd.openFDsMu.Lock()

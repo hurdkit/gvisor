@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"io"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
 	"gvisor.dev/gvisor/pkg/urpc"
@@ -191,7 +191,7 @@ type writeSubmissionHeader struct {
 }
 
 type ioResponseHeader struct {
-	// If Errno is non-zero, it is a fatal unix.Errno.
+	// If Errno is non-zero, it is a fatal hostunix.Errno.
 	Errno int32
 
 	// Padding is unused, but aligns the first ioCompletion to 8 bytes.
@@ -205,7 +205,7 @@ type ioCompletion struct {
 	// N is the number of bytes successfully read or written.
 	N uint32
 
-	// If Errno is positive, it is the unix.Errno representing the error that
+	// If Errno is positive, it is the hostunix.Errno representing the error that
 	// terminated the read or write at N bytes. (Additional details about the
 	// error are likely present in the server's logs.) For reads, if Errno is
 	// -1, the read terminated at EOF.
@@ -221,12 +221,12 @@ func ioErrnoFromError(err error, errKind string) int32 {
 	if err == io.EOF || err == io.ErrUnexpectedEOF {
 		return -1
 	}
-	var errno unix.Errno
+	var errno hostunix.Errno
 	if errors.As(err, &errno) {
 		return int32(errno)
 	}
 	log.Infof("Returning EIO for %s error: %v", errKind, err)
-	return int32(unix.EIO)
+	return int32(hostunix.EIO)
 }
 
 // ioErrorFromErrno converts an int32 errno communicated via I/O Flipcall
@@ -239,7 +239,7 @@ func ioErrorFromErrno(errno int32, errKind string) error {
 		return io.EOF
 	}
 	if errno > 0 {
-		return unix.Errno(errno)
+		return hostunix.Errno(errno)
 	}
 	return fmt.Errorf("unknown stateipc %s errno %d", errKind, errno)
 }

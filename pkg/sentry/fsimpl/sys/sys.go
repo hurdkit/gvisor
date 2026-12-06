@@ -23,13 +23,13 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/coverage"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
@@ -375,7 +375,7 @@ func (fs *filesystem) mirrorIOMMUGroups(ctx context.Context, creds *auth.Credent
 	dents, err := hostDirEntries(dir)
 	if err != nil {
 		// TPU before v5 doesn't need IOMMU, skip the whole process for the backward compatibility when the directory can't be found.
-		if err == unix.ENOENT {
+		if err == hostunix.ENOENT {
 			log.Debugf("Skip the path at %v which cannot be found.", dir)
 			return nil, nil
 		}
@@ -388,15 +388,15 @@ func (fs *filesystem) mirrorIOMMUGroups(ctx context.Context, creds *auth.Credent
 			return nil, err
 		}
 		switch mode {
-		case unix.S_IFDIR:
+		case hostunix.S_IFDIR:
 			contents, err := fs.mirrorIOMMUGroups(ctx, creds, absPath, pciInfos)
 			if err != nil {
 				return nil, err
 			}
 			subs[dent] = fs.newDir(ctx, creds, defaultSysMode, contents)
-		case unix.S_IFREG:
+		case hostunix.S_IFREG:
 			subs[dent] = fs.newHostFile(ctx, creds, defaultSysMode, absPath)
-		case unix.S_IFLNK:
+		case hostunix.S_IFLNK:
 			if pciDeviceRegex.MatchString(dent) {
 				info, ok := pciInfos[dent]
 				if !ok {
@@ -726,7 +726,7 @@ type hostFile struct {
 }
 
 func (hf *hostFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	fd, err := unix.Openat(-1, hf.hostPath, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	fd, err := hostunix.Openat(-1, hf.hostPath, hostunix.O_RDONLY|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
@@ -751,7 +751,7 @@ type errorFile struct {
 }
 
 func (ef *errorFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	return unix.Errno(ef.errno)
+	return hostunix.Errno(ef.errno)
 }
 
 func (fs *filesystem) newErrorFile(ctx context.Context, creds *auth.Credentials, mode linux.FileMode, errno int32) kernfs.Inode {

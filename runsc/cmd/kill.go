@@ -22,7 +22,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/container"
@@ -126,10 +126,10 @@ func (k *Kill) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 	return subcommands.ExitSuccess
 }
 
-func parseSignal(s string) (unix.Signal, error) {
+func parseSignal(s string) (hostunix.Signal, error) {
 	n, err := strconv.Atoi(s)
 	if err == nil {
-		sig := unix.Signal(n)
+		sig := hostunix.Signal(n)
 		for _, msig := range signalMap {
 			if sig == msig {
 				return sig, nil
@@ -143,39 +143,39 @@ func parseSignal(s string) (unix.Signal, error) {
 	return -1, fmt.Errorf("unknown signal %q", s)
 }
 
-var signalMap = map[string]unix.Signal{
-	"ABRT":   unix.SIGABRT,
-	"ALRM":   unix.SIGALRM,
-	"BUS":    unix.SIGBUS,
-	"CHLD":   unix.SIGCHLD,
-	"CLD":    unix.SIGCLD,
-	"CONT":   unix.SIGCONT,
-	"FPE":    unix.SIGFPE,
-	"HUP":    unix.SIGHUP,
-	"ILL":    unix.SIGILL,
-	"INT":    unix.SIGINT,
-	"IO":     unix.SIGIO,
-	"IOT":    unix.SIGIOT,
-	"KILL":   unix.SIGKILL,
-	"PIPE":   unix.SIGPIPE,
-	"POLL":   unix.SIGPOLL,
-	"PROF":   unix.SIGPROF,
-	"PWR":    unix.SIGPWR,
-	"QUIT":   unix.SIGQUIT,
-	"SEGV":   unix.SIGSEGV,
-	"STKFLT": unix.SIGSTKFLT,
-	"STOP":   unix.SIGSTOP,
-	"SYS":    unix.SIGSYS,
-	"TERM":   unix.SIGTERM,
-	"TRAP":   unix.SIGTRAP,
-	"TSTP":   unix.SIGTSTP,
-	"TTIN":   unix.SIGTTIN,
-	"TTOU":   unix.SIGTTOU,
-	"URG":    unix.SIGURG,
-	"USR1":   unix.SIGUSR1,
-	"USR2":   unix.SIGUSR2,
-	"VTALRM": unix.SIGVTALRM,
-	"WINCH":  unix.SIGWINCH,
-	"XCPU":   unix.SIGXCPU,
-	"XFSZ":   unix.SIGXFSZ,
+var signalMap = map[string]hostunix.Signal{
+	"ABRT":   hostunix.SIGABRT,
+	"ALRM":   hostunix.SIGALRM,
+	"BUS":    hostunix.SIGBUS,
+	"CHLD":   hostunix.SIGCHLD,
+	"CLD":    hostunix.SIGCLD,
+	"CONT":   hostunix.SIGCONT,
+	"FPE":    hostunix.SIGFPE,
+	"HUP":    hostunix.SIGHUP,
+	"ILL":    hostunix.SIGILL,
+	"INT":    hostunix.SIGINT,
+	"IO":     hostunix.SIGIO,
+	"IOT":    hostunix.SIGIOT,
+	"KILL":   hostunix.SIGKILL,
+	"PIPE":   hostunix.SIGPIPE,
+	"POLL":   hostunix.SIGPOLL,
+	"PROF":   hostunix.SIGPROF,
+	"PWR":    hostunix.SIGPWR,
+	"QUIT":   hostunix.SIGQUIT,
+	"SEGV":   hostunix.SIGSEGV,
+	"STKFLT": hostunix.SIGSTKFLT,
+	"STOP":   hostunix.SIGSTOP,
+	"SYS":    hostunix.SIGSYS,
+	"TERM":   hostunix.SIGTERM,
+	"TRAP":   hostunix.SIGTRAP,
+	"TSTP":   hostunix.SIGTSTP,
+	"TTIN":   hostunix.SIGTTIN,
+	"TTOU":   hostunix.SIGTTOU,
+	"URG":    hostunix.SIGURG,
+	"USR1":   hostunix.SIGUSR1,
+	"USR2":   hostunix.SIGUSR2,
+	"VTALRM": hostunix.SIGVTALRM,
+	"WINCH":  hostunix.SIGWINCH,
+	"XCPU":   hostunix.SIGXCPU,
+	"XFSZ":   hostunix.SIGXFSZ,
 }

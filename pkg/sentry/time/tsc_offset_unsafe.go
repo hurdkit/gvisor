@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -75,16 +75,16 @@ var aliasedOffset struct {
 // process; subsequent calls return the same addresses.
 func EnableGuestAliasedOffset() (hostVA, guestVA uintptr, err error) {
 	aliasedOffset.once.Do(func() {
-		pageSize := unix.Getpagesize()
-		mem, mmapErr := unix.Mmap(-1, 0, 2*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+		pageSize := hostunix.Getpagesize()
+		mem, mmapErr := hostunix.MmapN(-1, 0, 2*pageSize, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS)
 		if mmapErr != nil {
 			aliasedOffset.err = fmt.Errorf("failed to allocate TSC offset pages: %w", mmapErr)
 			return
 		}
 		// The guest page must hold zero forever; drop write access so that
 		// a stray host write cannot corrupt guest-mode TSC reads.
-		if mprotectErr := unix.Mprotect(mem[pageSize:], unix.PROT_READ); mprotectErr != nil {
-			unix.Munmap(mem)
+		if mprotectErr := hostunix.Mprotect(mem[pageSize:], hostunix.PROT_READ); mprotectErr != nil {
+			hostunix.Munmap(mem)
 			aliasedOffset.err = fmt.Errorf("failed to protect TSC offset guest page: %w", mprotectErr)
 			return
 		}

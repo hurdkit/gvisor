@@ -27,6 +27,7 @@ go_library(
         "//runsc/boot/filter:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/log",
         "//pkg/seccomp",

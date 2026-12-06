@@ -19,11 +19,11 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/bitmap"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/lock"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -231,7 +231,7 @@ func (f *FDTable) String() string {
 func (f *FDTable) NewFDs(ctx context.Context, minFD int32, files []*vfs.FileDescription, flags FDFlags) (fds []int32, err error) {
 	if minFD < 0 {
 		// Don't accept negative FDs.
-		return nil, unix.EINVAL
+		return nil, hostunix.EINVAL
 	}
 
 	// Default limit.
@@ -246,7 +246,7 @@ func (f *FDTable) NewFDs(ctx context.Context, minFD int32, files []*vfs.FileDesc
 		}
 	}
 	if minFD+int32(len(files)) > end {
-		return nil, unix.EMFILE
+		return nil, hostunix.EMFILE
 	}
 
 	f.mu.Lock()
@@ -300,7 +300,7 @@ func (f *FDTable) NewFDs(ctx context.Context, minFD int32, files []*vfs.FileDesc
 		for _, file := range files[:len(fds)] {
 			file.DecRef(ctx)
 		}
-		return nil, unix.EMFILE
+		return nil, hostunix.EMFILE
 	}
 
 	f.mu.Unlock()
@@ -327,16 +327,16 @@ func (f *FDTable) NewFD(ctx context.Context, minFD int32, file *vfs.FileDescript
 func (f *FDTable) NewFDAt(ctx context.Context, fd int32, file *vfs.FileDescription, flags FDFlags) (*vfs.FileDescription, error) {
 	if fd < 0 {
 		// Don't accept negative FDs.
-		return nil, unix.EBADF
+		return nil, hostunix.EBADF
 	}
 
 	if fd >= f.k.MaxFDLimit.Load() {
-		return nil, unix.EMFILE
+		return nil, hostunix.EMFILE
 	}
 	// Check the limit for the provided file.
 	if limitSet := limits.FromContext(ctx); limitSet != nil {
 		if lim := limitSet.Get(limits.NumberOfFiles); lim.Cur != limits.Infinity && uint64(fd) >= lim.Cur {
-			return nil, unix.EMFILE
+			return nil, hostunix.EMFILE
 		}
 	}
 
@@ -362,7 +362,7 @@ func (f *FDTable) NewFDAt(ctx context.Context, fd int32, file *vfs.FileDescripti
 func (f *FDTable) SetFlags(ctx context.Context, fd int32, flags FDFlags) error {
 	if fd < 0 {
 		// Don't accept negative FDs.
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 
 	f.mu.Lock()
@@ -371,7 +371,7 @@ func (f *FDTable) SetFlags(ctx context.Context, fd int32, flags FDFlags) error {
 	file, _, _ := f.get(fd)
 	if file == nil {
 		// No file found.
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 
 	// Update the flags.
@@ -385,7 +385,7 @@ func (f *FDTable) SetFlags(ctx context.Context, fd int32, flags FDFlags) error {
 // (inclusive: [startFd, endFd]).
 func (f *FDTable) SetFlagsForRange(ctx context.Context, startFd int32, endFd int32, flags FDFlags) error {
 	if startFd < 0 || startFd > endFd {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 
 	f.mu.Lock()

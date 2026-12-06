@@ -21,10 +21,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func rdfsbase() uint64
@@ -36,7 +36,7 @@ func rdgsbase() uint64
 //
 //go:nosplit
 func (c *vCPU) loadSegments(tid uint64) {
-	if errno := hostsyscall.RawSyscallErrno(unix.SYS_SIGALTSTACK, 0, uintptr(unsafe.Pointer(&c.signalStack)), 0); errno != 0 {
+	if errno := hostsyscall.RawSyscallErrno(hostunix.SYS_SIGALTSTACK, 0, uintptr(unsafe.Pointer(&c.signalStack)), 0); errno != 0 {
 		throw("sigaltstack")
 	}
 	if hasFSGSBASE {
@@ -44,14 +44,14 @@ func (c *vCPU) loadSegments(tid uint64) {
 		c.CPU.Registers().Gs_base = rdgsbase()
 	} else {
 		if errno := hostsyscall.RawSyscallErrno(
-			unix.SYS_ARCH_PRCTL,
+			hostunix.SYS_ARCH_PRCTL,
 			linux.ARCH_GET_FS,
 			uintptr(unsafe.Pointer(&c.CPU.Registers().Fs_base)),
 			0); errno != 0 {
 			throw("getting FS segment")
 		}
 		if errno := hostsyscall.RawSyscallErrno(
-			unix.SYS_ARCH_PRCTL,
+			hostunix.SYS_ARCH_PRCTL,
 			linux.ARCH_GET_GS,
 			uintptr(unsafe.Pointer(&c.CPU.Registers().Gs_base)),
 			0); errno != 0 {
@@ -64,7 +64,7 @@ func (c *vCPU) loadSegments(tid uint64) {
 // setCPUID sets the CPUID to be used by the guest.
 func (c *vCPU) setCPUID() error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_CPUID2,
 		uintptr(unsafe.Pointer(&cpuidSupported))); errno != 0 {
@@ -94,7 +94,7 @@ func (c *vCPU) setPAT() error {
 		(_PAT_WC << (hostarch.MemoryTypeWriteCombine * 8)) |
 		(_PAT_UC << (hostarch.MemoryTypeUncached * 8))
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_MSRS,
 		uintptr(unsafe.Pointer(&registers))); errno != 0 {
@@ -106,7 +106,7 @@ func (c *vCPU) setPAT() error {
 // getTSCFreq gets the TSC frequency in KHz.
 func (c *vCPU) getTSCFreq() (uintptr, error) {
 	rawFreq, errno := hostsyscall.RawSyscall(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_GET_TSC_KHZ,
 		0 /* ignored */)
@@ -119,7 +119,7 @@ func (c *vCPU) getTSCFreq() (uintptr, error) {
 // setTSCFreq sets the TSC frequency.
 func (c *vCPU) setTSCFreq(freq uintptr) error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_TSC_KHZ,
 		freq /* khz */); errno != 0 {
@@ -141,7 +141,7 @@ func (c *vCPU) setTSCOffset(offset uint64) error {
 		addr:  unsafe.Pointer(&offset),
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_DEVICE_ATTR,
 		uintptr(unsafe.Pointer(&da))); errno != 0 {
@@ -159,7 +159,7 @@ func (c *vCPU) setTSC(value uint64) error {
 	registers.entries[0].index = _MSR_IA32_TSC
 	registers.entries[0].data = value
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_MSRS,
 		uintptr(unsafe.Pointer(&registers))); errno != 0 {
@@ -179,7 +179,7 @@ func (c *vCPU) enableCPUIDFaulting() error {
 	registers.entries[0].index = _MSR_MISC_FEATURES_ENABLE
 	registers.entries[0].data = _MSR_MISC_FEATURES_ENABLES_CPUID_FAULT
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_MSRS,
 		uintptr(unsafe.Pointer(&registers))); errno != 0 {
@@ -191,9 +191,9 @@ func (c *vCPU) enableCPUIDFaulting() error {
 // setUserRegisters sets user registers in the vCPU.
 //
 //go:nosplit
-func (c *vCPU) setUserRegisters(uregs *userRegs) unix.Errno {
+func (c *vCPU) setUserRegisters(uregs *userRegs) hostunix.Errno {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_REGS,
 		uintptr(unsafe.Pointer(uregs))); errno != 0 {
@@ -207,9 +207,9 @@ func (c *vCPU) setUserRegisters(uregs *userRegs) unix.Errno {
 // This is safe to call from a nosplit context.
 //
 //go:nosplit
-func (c *vCPU) getUserRegisters(uregs *userRegs) unix.Errno {
+func (c *vCPU) getUserRegisters(uregs *userRegs) hostunix.Errno {
 	if errno := hostsyscall.RawSyscallErrno( // escapes: no.
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_GET_REGS,
 		uintptr(unsafe.Pointer(uregs))); errno != 0 {
@@ -221,7 +221,7 @@ func (c *vCPU) getUserRegisters(uregs *userRegs) unix.Errno {
 // setSystemRegisters sets system registers.
 func (c *vCPU) setSystemRegisters(sregs *systemRegs) error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_SREGS,
 		uintptr(unsafe.Pointer(sregs))); errno != 0 {
@@ -233,9 +233,9 @@ func (c *vCPU) setSystemRegisters(sregs *systemRegs) error {
 // getSystemRegisters sets system registers.
 //
 //go:nosplit
-func (c *vCPU) getSystemRegisters(sregs *systemRegs) unix.Errno {
+func (c *vCPU) getSystemRegisters(sregs *systemRegs) hostunix.Errno {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_GET_SREGS,
 		uintptr(unsafe.Pointer(sregs))); errno != 0 {
@@ -245,17 +245,17 @@ func (c *vCPU) getSystemRegisters(sregs *systemRegs) unix.Errno {
 }
 
 //go:nosplit
-func seccompMmapSyscall(context unsafe.Pointer) (uintptr, uintptr, unix.Errno) {
+func seccompMmapSyscall(context unsafe.Pointer) (uintptr, uintptr, hostunix.Errno) {
 	ctx := bluepillArchContext(context)
 
 	// MAP_DENYWRITE is deprecated and ignored by kernel. We use it only for seccomp filters.
 	addr, e := hostsyscall.RawSyscall6(uintptr(ctx.Rax), uintptr(ctx.Rdi), uintptr(ctx.Rsi),
-		uintptr(ctx.Rdx), uintptr(ctx.R10)|unix.MAP_DENYWRITE, uintptr(ctx.R8), uintptr(ctx.R9))
+		uintptr(ctx.Rdx), uintptr(ctx.R10)|hostunix.MAP_DENYWRITE, uintptr(ctx.R8), uintptr(ctx.R9))
 	if e != 0 {
 		ctx.Rax = uint64(-e)
 	} else {
 		ctx.Rax = uint64(addr)
 	}
 
-	return addr, uintptr(ctx.Rsi), unix.Errno(e)
+	return addr, uintptr(ctx.Rsi), hostunix.Errno(e)
 }

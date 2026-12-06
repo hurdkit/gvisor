@@ -21,8 +21,8 @@ import (
 	"bytes"
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/rand"
@@ -222,7 +222,7 @@ func mmapRand(max uint64) hostarch.Addr {
 func (c *Context64) NewMmapLayout(min, max hostarch.Addr, r *limits.LimitSet) (MmapLayout, error) {
 	min, ok := min.RoundUp()
 	if !ok {
-		return MmapLayout{}, unix.EINVAL
+		return MmapLayout{}, hostunix.EINVAL
 	}
 	if max > maxAddr64 {
 		max = maxAddr64
@@ -230,7 +230,7 @@ func (c *Context64) NewMmapLayout(min, max hostarch.Addr, r *limits.LimitSet) (M
 	max = max.RoundDown()
 
 	if min > max {
-		return MmapLayout{}, unix.EINVAL
+		return MmapLayout{}, hostunix.EINVAL
 	}
 
 	stackSize := r.Get(limits.Stack)
@@ -309,7 +309,7 @@ const userStructSize = 928
 // PtracePeekUser implements Context.PtracePeekUser.
 func (c *Context64) PtracePeekUser(addr uintptr) (marshal.Marshallable, error) {
 	if addr&7 != 0 || addr >= userStructSize {
-		return nil, unix.EIO
+		return nil, hostunix.EIO
 	}
 	// PTRACE_PEEKUSER and PTRACE_POKEUSER are only effective on regs and
 	// u_debugreg, returning 0 or silently no-oping for other fields
@@ -327,7 +327,7 @@ func (c *Context64) PtracePeekUser(addr uintptr) (marshal.Marshallable, error) {
 // PtracePokeUser implements Context.PtracePokeUser.
 func (c *Context64) PtracePokeUser(addr, data uintptr) error {
 	if addr&7 != 0 || addr >= userStructSize {
-		return unix.EIO
+		return hostunix.EIO
 	}
 	if addr < uintptr(ptraceRegistersSize) {
 		regs := c.ptraceGetRegs()

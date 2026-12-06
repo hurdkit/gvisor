@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package cgroup
 
 import (
@@ -42,6 +44,8 @@ import (
 // container_spec_* and writing them widens the failure surface on hosts where
 // they aren't enabled in the parent slice's cgroup.subtree_control.
 var compatDirControllers = []string{"cpu", "memory", "pids"}
+
+type systemdProperty = systemdDbus.Property
 
 var (
 	// ErrBadResourceSpec indicates that a cgroupSystemd function was

@@ -17,6 +17,7 @@ package platform
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,12 @@ func init() {
 	// Open the source file.
 	b, err := os.ReadFile(systemMMapMinAddrSource)
 	if err != nil {
+		if runtime.GOOS == "hurd" {
+			// Hurd has no procfs mmap_min_addr; the stub platform
+			// never maps guest memory, so 0 is safe here.
+			systemMMapMinAddr = 0
+			return
+		}
 		panic(fmt.Sprintf("couldn't open %s: %v", systemMMapMinAddrSource, err))
 	}
 

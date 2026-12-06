@@ -18,9 +18,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 )
 
@@ -29,7 +29,7 @@ func queryInterfaceFeatures(interfaces map[int32]inet.Interface) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
+	defer hostunix.Close(fd)
 
 	for idx, nic := range interfaces {
 		var ifr linux.IFReq
@@ -64,7 +64,7 @@ func queryInterfaceFeatures(interfaces map[int32]inet.Interface) error {
 		dataPtr := unsafe.Pointer(&b[0])
 		hostarch.ByteOrder.PutUint64(ifr.Data[:8], uint64(uintptr(dataPtr)))
 
-		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), hostunix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); errno != 0 {
 			return errno
 		}
 
@@ -93,8 +93,8 @@ func queryFD() (int, error) {
 	// Try both AF_INET and AF_INET6 in case only one is supported.
 	var fd int
 	var err error
-	for _, family := range []int{unix.AF_INET6, unix.AF_INET} {
-		fd, err = unix.Socket(family, unix.SOCK_STREAM, 0)
+	for _, family := range []int{hostunix.AF_INET6, hostunix.AF_INET} {
+		fd, err = hostunix.Socket(family, hostunix.SOCK_STREAM, 0)
 		if err == nil {
 			return fd, err
 		}

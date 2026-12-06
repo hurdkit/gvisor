@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // safemount_runner is used to test the SafeMount function. Because use of
-// unix.Mount requires privilege, tests must launch this process with
+// hostunix.Mount requires privilege, tests must launch this process with
 // CLONE_NEWNS and CLONE_NEWUSER.
 package main
 
@@ -24,7 +24,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
 
@@ -36,37 +36,37 @@ func main() {
 		name     string
 		testfunc func() error
 	}{{
-		name: "unix.Mount to folder succeeds",
+		name: "hostunix.Mount to folder succeeds",
 		testfunc: func() error {
 			dir2Path := filepath.Join(tempdir, "subdir2")
-			if err := unix.Mount(filepath.Join(tempdir, "subdir"), dir2Path, "bind", unix.MS_BIND, ""); err != nil {
+			if err := hostunix.Mount(filepath.Join(tempdir, "subdir"), dir2Path, "bind", hostunix.MS_BIND, ""); err != nil {
 				return fmt.Errorf("mount: %v", err)
 			}
-			return unix.Unmount(dir2Path, unix.MNT_DETACH)
+			return hostunix.Unmount(dir2Path, hostunix.MNT_DETACH)
 		},
 	}, {
-		// unix.Mount doesn't care whether the target is a symlink.
-		name: "unix.Mount to symlink succeeds",
+		// hostunix.Mount doesn't care whether the target is a symlink.
+		name: "hostunix.Mount to symlink succeeds",
 		testfunc: func() error {
 			symlinkPath := filepath.Join(tempdir, "symlink")
-			if err := unix.Mount(filepath.Join(tempdir, "subdir"), symlinkPath, "bind", unix.MS_BIND, ""); err != nil {
+			if err := hostunix.Mount(filepath.Join(tempdir, "subdir"), symlinkPath, "bind", hostunix.MS_BIND, ""); err != nil {
 				return fmt.Errorf("mount: %v", err)
 			}
-			return unix.Unmount(symlinkPath, unix.MNT_DETACH)
+			return hostunix.Unmount(symlinkPath, hostunix.MNT_DETACH)
 		},
 	}, {
 		name: "SafeMount to folder succeeds",
 		testfunc: func() error {
 			dir2Path := filepath.Join(tempdir, "subdir2")
-			if err := specutils.SafeMount(filepath.Join(tempdir, "subdir"), dir2Path, "bind", unix.MS_BIND, "", "/proc"); err != nil {
+			if err := specutils.SafeMount(filepath.Join(tempdir, "subdir"), dir2Path, "bind", hostunix.MS_BIND, "", "/proc"); err != nil {
 				return fmt.Errorf("SafeMount: %v", err)
 			}
-			return unix.Unmount(dir2Path, unix.MNT_DETACH)
+			return hostunix.Unmount(dir2Path, hostunix.MNT_DETACH)
 		},
 	}, {
 		name: "SafeMount to symlink fails",
 		testfunc: func() error {
-			err := specutils.SafeMount(filepath.Join(tempdir, "subdir"), filepath.Join(tempdir, "symlink"), "bind", unix.MS_BIND, "", "/proc")
+			err := specutils.SafeMount(filepath.Join(tempdir, "subdir"), filepath.Join(tempdir, "symlink"), "bind", hostunix.MS_BIND, "", "/proc")
 			if err == nil {
 				return fmt.Errorf("SafeMount didn't fail, but should have")
 			}

@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // A BlockSeq represents a sequence of Blocks, each of which has non-zero
@@ -319,18 +319,18 @@ func ZeroSeq(dsts BlockSeq) (uint64, error) {
 	return done, nil
 }
 
-// IovecsFromBlockSeq returns a []unix.Iovec representing seq.
-func IovecsFromBlockSeq(bs BlockSeq) []unix.Iovec {
+// IovecsFromBlockSeq returns a []hostunix.Iovec representing seq.
+func IovecsFromBlockSeq(bs BlockSeq) []hostunix.Iovec {
 	return IovecsFromBlockSeqN(bs, bs.NumBlocks())
 }
 
-// IovecsFromBlockSeqN returns a []unix.Iovec representing at most the first n
+// IovecsFromBlockSeqN returns a []hostunix.Iovec representing at most the first n
 // Blocks in bs.
-func IovecsFromBlockSeqN(bs BlockSeq, n int) []unix.Iovec {
-	iovs := make([]unix.Iovec, 0, n)
+func IovecsFromBlockSeqN(bs BlockSeq, n int) []hostunix.Iovec {
+	iovs := make([]hostunix.Iovec, 0, n)
 	for ; !bs.IsEmpty() && len(iovs) < n; bs = bs.Tail() {
 		b := bs.Head()
-		iovs = append(iovs, unix.Iovec{
+		iovs = append(iovs, hostunix.Iovec{
 			Base: &b.ToSlice()[0],
 			Len:  uint64(b.Len()),
 		})

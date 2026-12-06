@@ -7,6 +7,9 @@ licenses(["notice"])
 go_library(
     name = "flipcall",
     srcs = [
+        "packet_window_seals_hurd.go",
+        "packet_window_seals_linux.go",
+        "futex_hurd.go",
         "ctrl_futex.go",
         "flipcall.go",
         "flipcall_unsafe.go",
@@ -17,6 +20,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/flipcall",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/log",

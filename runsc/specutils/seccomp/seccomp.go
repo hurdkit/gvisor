@@ -21,7 +21,7 @@ import (
 	"math"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/sentry"
@@ -39,11 +39,11 @@ var (
 	// errnoAction is the default errno returned for SCMP_ACT_ERRNO when the
 	// rule (or the profile's defaultErrnoRet) does not request a specific one,
 	// matching runc's default.
-	errnoAction = seccomp.ReturnError.Code(uint16(unix.EPERM))
+	errnoAction = seccomp.ReturnError.Code(hostunix.ErrnoLow(hostunix.EPERM))
 	// traceAction is the default code returned for SCMP_ACT_TRACE when the
 	// rule (or the profile's defaultErrnoRet) does not request a specific one,
 	// matching runc's default.
-	traceAction = seccomp.Trace.Code(uint16(unix.EPERM))
+	traceAction = seccomp.Trace.Code(hostunix.ErrnoLow(hostunix.EPERM))
 	allowAction = seccomp.Allow
 	logAction   = seccomp.Log
 )

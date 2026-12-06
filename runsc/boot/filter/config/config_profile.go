@@ -18,17 +18,17 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 // profileFilters returns extra syscalls made by runtime/pprof package.
 func profileFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_OPENAT: seccomp.PerArg{
+		hostunix.SYS_OPENAT: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.O_RDONLY | unix.O_LARGEFILE | unix.O_CLOEXEC),
+			seccomp.EqualTo(hostunix.O_RDONLY | hostunix.O_LARGEFILE | hostunix.O_CLOEXEC),
 		},
 	})
 }

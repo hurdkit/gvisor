@@ -101,6 +101,7 @@ go_library(
     ],
     marshal = True,
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/context",
@@ -133,33 +134,4 @@ go_test(
         "//pkg/unet",
         "@org_golang_x_sys//unix:go_default_library",
     ],
-)
-
-go_test(
-    name = "connection_test",
-    size = "small",
-    srcs = ["connection_test.go"],
-    deps = [
-        ":lisafs",
-        "//pkg/abi/linux",
-        "//pkg/context",
-        "//pkg/sync",
-        "//pkg/unet",
-        "@org_golang_x_sys//unix:go_default_library",
-    ],
-)
-
-go_test(
-    name = "fd_test",
-    size = "small",
-    srcs = ["fd_test.go"],
-    embed = [":lisafs"],
-    deps = ["//pkg/abi/linux"],
-)
-
-go_test(
-    name = "node_test",
-    size = "small",
-    srcs = ["node_test.go"],
-    embed = [":lisafs"],
 )

@@ -15,9 +15,9 @@
 package nvproxy
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 )
@@ -144,14 +144,14 @@ func Filters(enabledCaps nvconf.DriverCaps) seccomp.SyscallRules {
 	ioctlRules = append(ioctlRules, frontendIoctlFilters(enabledCaps)...)
 	ioctlRules = append(ioctlRules, uvmIoctlFilters(enabledCaps)...)
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_IOCTL: seccomp.Or(ioctlRules),
-		unix.SYS_MMAP: seccomp.PerArg{
+		hostunix.SYS_IOCTL: seccomp.Or(ioctlRules),
+		hostunix.SYS_MMAP: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_SHARED | unix.MAP_FIXED_NOREPLACE),
+			seccomp.EqualTo(hostunix.MAP_SHARED | hostunix.MAP_FIXED_NOREPLACE),
 		},
-		unix.SYS_MREMAP: seccomp.PerArg{
+		hostunix.SYS_MREMAP: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.EqualTo(0), /* old_size */
 			seccomp.AnyValue{},

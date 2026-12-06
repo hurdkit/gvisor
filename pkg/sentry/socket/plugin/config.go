@@ -15,22 +15,22 @@
 package plugin
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 // SeccompFilters defines seccomp allowed rules that are needed by cgo.
 func SeccompFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_MMAP: seccomp.PerArg{
+		hostunix.SYS_MMAP: seccomp.PerArg{
 			// allow alloc_seg in DPDK
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.EqualTo(
-				unix.MAP_SHARED |
-					unix.MAP_ANONYMOUS |
-					unix.MAP_FIXED),
+				hostunix.MAP_SHARED |
+					hostunix.MAP_ANONYMOUS |
+					hostunix.MAP_FIXED),
 		},
 	})
 }

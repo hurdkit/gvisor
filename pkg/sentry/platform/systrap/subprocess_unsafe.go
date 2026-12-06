@@ -25,9 +25,9 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -66,11 +66,11 @@ func mmapContextQueueForSentry(memoryFile *pgalloc.MemoryFile, opts pgalloc.Allo
 		panic("failed to allocate a new subprocess context memory region")
 	}
 	addr, errno := hostsyscall.RawSyscall6(
-		unix.SYS_MMAP,
+		hostunix.SYS_MMAP,
 		0,
 		uintptr(fr.Length()),
-		unix.PROT_WRITE|unix.PROT_READ,
-		unix.MAP_SHARED|unix.MAP_FILE,
+		hostunix.PROT_WRITE|hostunix.PROT_READ,
+		hostunix.MAP_SHARED|hostunix.MAP_FILE,
 		uintptr(memoryFile.FD()), uintptr(fr.Start))
 	if errno != 0 {
 		panic(fmt.Sprintf("mmap failed for subprocess context memory region: %v", errno))
@@ -110,12 +110,12 @@ func (s *subprocess) alive() bool {
 	// Wait4 doesn't support WNOWAIT, but here is no other way to find out
 	// whether a process exited or was stopped by ptrace.
 	siginfo := linux.SignalInfo{}
-	_, _, errno := unix.Syscall6(
-		unix.SYS_WAITID,
-		unix.P_PID,
+	_, _, errno := hostunix.Syscall6(
+		hostunix.SYS_WAITID,
+		hostunix.P_PID,
 		uintptr(s.syscallThread.thread.tid),
 		uintptr(unsafe.Pointer(&siginfo)),
-		uintptr(unix.WEXITED|unix.WNOHANG|unix.WNOWAIT),
+		uintptr(hostunix.WEXITED|hostunix.WNOHANG|hostunix.WNOWAIT),
 		0, 0)
 	if errno == 0 && siginfo.PID() == 0 {
 		return true
@@ -125,8 +125,8 @@ func (s *subprocess) alive() bool {
 	}
 
 	// The process is dead, let's collect its zombie.
-	wstatus := unix.WaitStatus(0)
-	pid, err := unix.Wait4(int(s.syscallThread.thread.tid), &wstatus, unix.WNOHANG, nil)
+	wstatus := hostunix.WaitStatus(0)
+	pid, err := hostunix.Wait4(int(s.syscallThread.thread.tid), &wstatus, hostunix.WNOHANG, nil)
 	log.Warningf("the subprocess %d exited (status: %d, err %s)", pid, wstatus, err)
 	s.dead.Store(true)
 	return false

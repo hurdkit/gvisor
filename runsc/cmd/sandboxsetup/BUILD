@@ -21,6 +21,7 @@ go_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/cpuid",
         "//pkg/fd",
         "//pkg/log",

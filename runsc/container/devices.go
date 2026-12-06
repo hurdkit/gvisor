@@ -25,8 +25,8 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/platform/platformdesc"
 	"gvisor.dev/gvisor/runsc/cgroup"
 	"gvisor.dev/gvisor/runsc/cmd/sandboxsetup"
@@ -172,19 +172,19 @@ var errNotDevice = errors.New("not a device")
 // deviceRuleForPath returns an error that wraps errNotDevice for a path that
 // is not a device.
 func deviceRuleForPath(path, access string) (cgroup.DeviceRule, error) {
-	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
+	var st hostunix.Stat_t
+	if err := hostunix.Stat(path, &st); err != nil {
 		return cgroup.DeviceRule{}, fmt.Errorf("stat(%q): %w", path, err)
 	}
 	r := cgroup.DeviceRule{
-		Major:  int64(unix.Major(st.Rdev)),
-		Minor:  int64(unix.Minor(st.Rdev)),
+		Major:  int64(hostunix.Major(st.Rdev)),
+		Minor:  int64(hostunix.Minor(st.Rdev)),
 		Access: access,
 	}
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFCHR:
+	switch st.Mode & hostunix.S_IFMT {
+	case hostunix.S_IFCHR:
 		r.Type = "c"
-	case unix.S_IFBLK:
+	case hostunix.S_IFBLK:
 		r.Type = "b"
 	default:
 		return r, fmt.Errorf("%q: %w", path, errNotDevice)

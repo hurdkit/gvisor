@@ -22,8 +22,8 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/tpu"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/timing"
@@ -52,11 +52,11 @@ func mountInChroot(chroot, src, dst, typ string, flags uint32) error {
 // flags (nosuid,nodev,noexec), which the bind inherited and a remount may not
 // clear.
 func bindMountSysfsInChrootReadonly(chroot, src, dst string) error {
-	if err := mountInChroot(chroot, src, dst, "bind", unix.MS_BIND); err != nil {
+	if err := mountInChroot(chroot, src, dst, "bind", hostunix.MS_BIND); err != nil {
 		return err
 	}
 	return specutils.SafeMount("", filepath.Join(chroot, dst), "",
-		unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC,
+		hostunix.MS_REMOUNT|hostunix.MS_BIND|hostunix.MS_RDONLY|hostunix.MS_NOSUID|hostunix.MS_NODEV|hostunix.MS_NOEXEC,
 		"", "/proc")
 }
 
@@ -89,16 +89,16 @@ func setupMinimalProcfs(chroot string, directfs bool, timer *timing.Timer) error
 		return fmt.Errorf("error creating /proc in chroot: %v", err)
 	}
 	if err := specutils.SafeMount("runsc-proc", procRoot, "tmpfs",
-		unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "", "/proc"); err != nil {
+		hostunix.MS_NOSUID|hostunix.MS_NODEV|hostunix.MS_NOEXEC, "", "/proc"); err != nil {
 		return fmt.Errorf("error mounting tmpfs in /proc: %v", err)
 	}
-	flags := uint32(unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC | unix.MS_RDONLY)
+	flags := uint32(hostunix.MS_NOSUID | hostunix.MS_NODEV | hostunix.MS_NOEXEC | hostunix.MS_RDONLY)
 	procSubmountDir := "sandbox-proc"
 	if newProcfsErr := mountInChroot(chroot, "proc", "/proc/"+procSubmountDir, "proc", flags); newProcfsErr != nil {
 		log.Debugf("Unable to mount a new instance of the procfs file system at %q (%v); trying a recursive bind mount instead.", filepath.Join(procRoot, procSubmountDir), newProcfsErr)
 		procSubmountDir = "host-proc"
 		if bindErr := mountInChroot(chroot, "/proc", "/proc/"+procSubmountDir, "bind",
-			unix.MS_BIND|unix.MS_REC|flags); bindErr != nil {
+			hostunix.MS_BIND|hostunix.MS_REC|flags); bindErr != nil {
 			return fmt.Errorf("error recursively bind-mounting proc at %q (%w) after also failing to mount a new procfs instance there (%v)", filepath.Join(procRoot, procSubmountDir), bindErr, newProcfsErr)
 		}
 		log.Debugf("Successfully mounted a recursive bind mount of procfs at %q; continuing.", filepath.Join(procRoot, procSubmountDir))
@@ -136,7 +136,7 @@ func setupMinimalProcfs(chroot string, directfs bool, timer *timing.Timer) error
 		// Bind-mounting just that directory keeps the rest of procfs
 		// unreachable from it: ".." resolves to the bind mount itself, which
 		// only that FD keeps alive.
-		if err := mountInChroot(chroot, filepath.Join(procRoot, procSubmountDir, "self/fd"), procSelfFDBindMount, "bind", unix.MS_BIND); err != nil {
+		if err := mountInChroot(chroot, filepath.Join(procRoot, procSubmountDir, "self/fd"), procSelfFDBindMount, "bind", hostunix.MS_BIND); err != nil {
 			return err
 		}
 	}
@@ -157,11 +157,11 @@ func setUpChroot(spec *specs.Spec, conf *config.Config, timer *timing.Timer) err
 
 	// Convert all shared mounts into slave to be sure that nothing will be
 	// propagated outside of our namespace.
-	if err := specutils.SafeMount("", "/", "", unix.MS_SLAVE|unix.MS_REC, "", "/proc"); err != nil {
+	if err := specutils.SafeMount("", "/", "", hostunix.MS_SLAVE|hostunix.MS_REC, "", "/proc"); err != nil {
 		return fmt.Errorf("error converting mounts: %v", err)
 	}
 
-	if err := specutils.SafeMount("runsc-root", chroot, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "", "/proc"); err != nil {
+	if err := specutils.SafeMount("runsc-root", chroot, "tmpfs", hostunix.MS_NOSUID|hostunix.MS_NODEV|hostunix.MS_NOEXEC, "", "/proc"); err != nil {
 		return fmt.Errorf("error mounting tmpfs in chroot: %v", err)
 	}
 
@@ -188,7 +188,7 @@ func setUpChroot(spec *specs.Spec, conf *config.Config, timer *timing.Timer) err
 	}
 
 	if err := specutils.SafeMount("", chroot, "",
-		unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC,
+		hostunix.MS_REMOUNT|hostunix.MS_BIND|hostunix.MS_RDONLY|hostunix.MS_NOSUID|hostunix.MS_NODEV|hostunix.MS_NOEXEC,
 		"", "/proc"); err != nil {
 		return fmt.Errorf("error remounting chroot in read-only: %v", err)
 	}

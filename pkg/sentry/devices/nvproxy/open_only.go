@@ -15,8 +15,8 @@
 package nvproxy
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
@@ -45,7 +45,7 @@ func (dev *openOnlyDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.D
 		UseDentryMetadata: true,
 		SpecialFile:       true,
 	}); err != nil {
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	return &fd.vfsfd, nil
@@ -68,5 +68,5 @@ func (fd *openOnlyFD) IsNvidiaDeviceFD() {}
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (fd *openOnlyFD) Release(ctx context.Context) {
-	unix.Close(int(fd.hostFD))
+	hostunix.Close(int(fd.hostFD))
 }

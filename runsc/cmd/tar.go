@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/container"
@@ -107,7 +107,7 @@ func (r *RootfsUpper) SetFlags(f *flag.FlagSet) {
 func openOutputTarFile(path string) (*os.File, error) {
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	if !specutils.IsProcFDPath(path) {
-		flags |= unix.O_NOFOLLOW
+		flags |= hostunix.O_NOFOLLOW
 	}
 	return os.OpenFile(path, flags, 0644)
 }

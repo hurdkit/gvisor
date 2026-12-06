@@ -8,6 +8,7 @@ package(
 go_library(
     name = "rawfile",
     srcs = [
+        "rawfile_hurd.go",
         "blockingpoll_amd64.s",
         "blockingpoll_arm64.s",
         "blockingpoll_noyield_unsafe.go",
@@ -15,5 +16,8 @@ go_library(
         "rawfile_unsafe.go",
     ],
     visibility = ["//visibility:public"],
-    deps = ["@org_golang_x_sys//unix:go_default_library"],
+    deps = [
+        "//pkg/hostunix:hostunix",
+        "@org_golang_x_sys//unix:go_default_library",
+    ],
 )

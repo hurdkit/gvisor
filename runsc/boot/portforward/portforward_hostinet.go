@@ -19,12 +19,12 @@ import (
 	"io"
 	"sync"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	fileDescriptor "gvisor.dev/gvisor/pkg/fd"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
 
@@ -48,7 +48,7 @@ type hostInetConn struct {
 // NewHostInetConn creates a hostInetConn backed by a host socket on the localhost address.
 func NewHostInetConn(port uint16) (proxyConn, error) {
 	// NOTE: Options must match sandbox seccomp filters. See filter/config.go
-	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.IPPROTO_TCP)
+	fd, err := hostunix.Socket(hostunix.AF_INET, hostunix.SOCK_STREAM|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, hostunix.IPPROTO_TCP)
 	if err != nil {
 		return nil, err
 	}
@@ -65,14 +65,14 @@ func NewHostInetConn(port uint16) (proxyConn, error) {
 		return nil, err
 	}
 	cu.Add(func() { fdnotifier.RemoveFD(int32(s.fd.FD())) })
-	sockAddr := &unix.SockaddrInet4{
+	sockAddr := &hostunix.SockaddrInet4{
 		Addr: localHost,
 		Port: int(s.port),
 	}
 
-	if err := unix.Connect(s.fd.FD(), sockAddr); err != nil {
-		if err != unix.EINPROGRESS {
-			return nil, fmt.Errorf("unix.Connect: %w", err)
+	if err := hostunix.Connect(s.fd.FD(), sockAddr); err != nil {
+		if err != hostunix.EINPROGRESS {
+			return nil, fmt.Errorf("hostunix.Connect: %w", err)
 		}
 
 		// Connect is in progress. Wait for the socket to be writable.
@@ -88,12 +88,12 @@ func NewHostInetConn(port uint16) (proxyConn, error) {
 		}
 
 		// Call getsockopt to get the connection result.
-		val, err := unix.GetsockoptInt(s.fd.FD(), unix.SOL_SOCKET, unix.SO_ERROR)
+		val, err := hostunix.GetsockoptInt(s.fd.FD(), hostunix.SOL_SOCKET, hostunix.SO_ERROR)
 		if err != nil {
-			return nil, fmt.Errorf("unix.GetSockoptInt: %w", err)
+			return nil, fmt.Errorf("hostunix.GetSockoptInt: %w", err)
 		}
 		if val != 0 {
-			return nil, fmt.Errorf("unix.GetSockoptInt: %w", unix.Errno(val))
+			return nil, fmt.Errorf("hostunix.GetSockoptInt: %w", hostunix.Errno(val))
 		}
 	}
 	cu.Release()

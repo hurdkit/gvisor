@@ -20,6 +20,7 @@ go_library(
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/metric:metric_go_proto",
         "//pkg/prometheus",

@@ -8,6 +8,7 @@ package(
 go_library(
     name = "abi",
     srcs = [
+        "abi_hurd.go",
         "abi.go",
         "abi_linux.go",
         "flag.go",

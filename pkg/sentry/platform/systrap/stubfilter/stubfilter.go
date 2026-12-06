@@ -22,7 +22,7 @@ import (
 	"math"
 	"slices"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/seccomp"
@@ -170,10 +170,10 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 
 	rules := []seccomp.RuleSet{{
 		Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_CLONE: fromInit(seccomp.Or{
+			hostunix.SYS_CLONE: fromInit(seccomp.Or{
 				// Allow creation of new stub processes.
 				seccomp.PerArg{
-					seccomp.EqualTo(unix.CLONE_FILES | unix.CLONE_PARENT | unix.SIGCHLD),
+					seccomp.EqualTo(hostunix.CLONE_FILES | hostunix.CLONE_PARENT | hostunix.SIGCHLD),
 					seccomp.EqualTo(0),
 					seccomp.EqualTo(0),
 					seccomp.EqualTo(0),
@@ -182,10 +182,10 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 				// Allow creation of ptraced sysmsg threads in the same address space.
 				seccomp.PerArg{
 					seccomp.EqualTo(
-						unix.CLONE_FILES |
-							unix.CLONE_FS |
-							unix.CLONE_VM |
-							unix.CLONE_PTRACE |
+						hostunix.CLONE_FILES |
+							hostunix.CLONE_FS |
+							hostunix.CLONE_VM |
+							hostunix.CLONE_PTRACE |
 							linux.SIGKILL),
 					seccomp.EqualTo(0),
 					seccomp.EqualTo(0),
@@ -194,26 +194,26 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 				},
 			}),
 
-			unix.SYS_EXIT: fromInit(),
+			hostunix.SYS_EXIT: fromInit(),
 
-			unix.SYS_PRCTL: fromInit(seccomp.Or{
-				seccomp.PerArg{seccomp.EqualTo(unix.PR_SET_PDEATHSIG), seccomp.EqualTo(unix.SIGKILL)},
+			hostunix.SYS_PRCTL: fromInit(seccomp.Or{
+				seccomp.PerArg{seccomp.EqualTo(hostunix.PR_SET_PDEATHSIG), seccomp.EqualTo(hostunix.SIGKILL)},
 				seccomp.PerArg{
-					seccomp.EqualTo(unix.PR_SET_SYSCALL_USER_DISPATCH),
-					seccomp.EqualTo(unix.PR_SYS_DISPATCH_ON),
+					seccomp.EqualTo(hostunix.PR_SET_SYSCALL_USER_DISPATCH),
+					seccomp.EqualTo(hostunix.PR_SYS_DISPATCH_ON),
 					seccomp.EqualTo(stubStart),
 					seccomp.EqualTo(stubROMapLen),
 					seccomp.EqualTo(0),
 				},
 			}),
-			unix.SYS_GETPPID: fromInit(),
+			hostunix.SYS_GETPPID: fromInit(),
 
 			// For the stub to stop itself.
-			unix.SYS_GETPID: fromInit(),
-			unix.SYS_KILL: fromInit(seccomp.And{
+			hostunix.SYS_GETPID: fromInit(),
+			hostunix.SYS_KILL: fromInit(seccomp.And{
 				seccomp.PerArg{
 					seccomp.GreaterThan(0),
-					seccomp.EqualTo(unix.SIGSTOP),
+					seccomp.EqualTo(hostunix.SIGSTOP),
 				},
 				seccomp.PerArg{
 					seccomp.LessThanOrEqual(math.MaxInt32),
@@ -221,7 +221,7 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 			}),
 
 			// Address space operations injected by the Sentry.
-			unix.SYS_MMAP: fromInit(seccomp.Or{
+			hostunix.SYS_MMAP: fromInit(seccomp.Or{
 				// Guest mappings: shared, of a file, that end at or below
 				// `maxUserAddr`. The guest and stub rules have the same
 				// flags and differ in the address.
@@ -230,8 +230,8 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 					seccomp.PerArg{
 						seccomp.AnyValue{},
 						seccomp.AnyValue{},
-						seccomp.BitsAllowlist(unix.PROT_READ | unix.PROT_WRITE | unix.PROT_EXEC),
-						seccomp.MaskedEqual(^uintptr(unix.MAP_POPULATE), unix.MAP_SHARED|unix.MAP_FIXED),
+						seccomp.BitsAllowlist(hostunix.PROT_READ | hostunix.PROT_WRITE | hostunix.PROT_EXEC),
+						seccomp.MaskedEqual(^uintptr(hostunix.MAP_POPULATE), hostunix.MAP_SHARED|hostunix.MAP_FIXED),
 						seccomp.NonNegativeFD{},
 					},
 					seccomp.SumAtMost{Arg1: 0, Arg2: 1, Max: uintptr(maxUserAddr)},
@@ -240,8 +240,8 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 				seccomp.PerArg{
 					seccomp.GreaterThanOrEqual(stubROMapEnd),
 					seccomp.AnyValue{},
-					seccomp.BitsAllowlist(unix.PROT_READ | unix.PROT_WRITE),
-					seccomp.EqualTo(unix.MAP_SHARED | unix.MAP_FIXED),
+					seccomp.BitsAllowlist(hostunix.PROT_READ | hostunix.PROT_WRITE),
+					seccomp.EqualTo(hostunix.MAP_SHARED | hostunix.MAP_FIXED),
 					seccomp.NonNegativeFD{},
 				},
 				// Stub private anonymous regions: private stacks and
@@ -249,17 +249,17 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 				seccomp.PerArg{
 					seccomp.GreaterThanOrEqual(stubROMapEnd),
 					seccomp.AnyValue{},
-					seccomp.EqualTo(unix.PROT_READ | unix.PROT_WRITE),
-					seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_FIXED),
+					seccomp.EqualTo(hostunix.PROT_READ | hostunix.PROT_WRITE),
+					seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_FIXED),
 					seccomp.EqualTo(0),
 					seccomp.EqualTo(0),
 				},
 			}),
-			unix.SYS_MUNMAP: seccomp.MatchAll{},
+			hostunix.SYS_MUNMAP: seccomp.MatchAll{},
 
 			// For sysmsg threads and syscall threads.
-			unix.SYS_RT_SIGRETURN: seccomp.PerArg{seccomp.RuleIP: seccomp.EqualTo(stubSigreturnIP)},
-			unix.SYS_FUTEX: ipInRange(stubStart, stubExecMapEnd, seccomp.Or{
+			hostunix.SYS_RT_SIGRETURN: seccomp.PerArg{seccomp.RuleIP: seccomp.EqualTo(stubSigreturnIP)},
+			hostunix.SYS_FUTEX: ipInRange(stubStart, stubExecMapEnd, seccomp.Or{
 				seccomp.PerArg{
 					seccomp.GreaterThanOrEqual(stubROMapEnd),
 					seccomp.MaskedEqual(math.MaxUint32, linux.FUTEX_WAKE),
@@ -272,11 +272,11 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 					seccomp.EqualTo(0), // timeout
 				},
 			}),
-			unix.SYS_SIGALTSTACK: fromInit(seccomp.PerArg{
+			hostunix.SYS_SIGALTSTACK: fromInit(seccomp.PerArg{
 				seccomp.GreaterThanOrEqual(stubROMapEnd),
 				seccomp.EqualTo(0),
 			}),
-			unix.SYS_EXIT_GROUP: fromInit(),
+			hostunix.SYS_EXIT_GROUP: fromInit(),
 			seccomp.SYS_SECCOMP: fromInit(seccomp.Or{
 				seccomp.PerArg{
 					seccomp.EqualTo(linux.SECCOMP_SET_MODE_FILTER),
@@ -297,7 +297,7 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 		Options: seccomp.ProgramOptions{
 			DefaultAction: seccomp.Trap,
 			BadArchAction: seccomp.Trap,
-			HotSyscalls:   []uintptr{unix.SYS_RT_SIGRETURN, unix.SYS_FUTEX},
+			HotSyscalls:   []uintptr{hostunix.SYS_RT_SIGRETURN, hostunix.SYS_FUTEX},
 		},
 	}
 }
@@ -309,7 +309,7 @@ func SysmsgThread(vars precompiledseccomp.Values) *seccomp.Program {
 	rules := []seccomp.RuleSet{{
 		// Allow instructions from the sysmsg code stub, which is limited by one page.
 		Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_FUTEX: seccomp.Or{
+			hostunix.SYS_FUTEX: seccomp.Or{
 				seccomp.PerArg{
 					seccomp.GreaterThan(stubSysmsgStart),
 					seccomp.EqualTo(linux.FUTEX_WAKE),
@@ -329,7 +329,7 @@ func SysmsgThread(vars precompiledseccomp.Values) *seccomp.Program {
 					seccomp.GreaterThan(stubSysmsgStart), // rip
 				},
 			},
-			unix.SYS_RT_SIGRETURN: seccomp.PerArg{
+			hostunix.SYS_RT_SIGRETURN: seccomp.PerArg{
 				seccomp.AnyValue{},
 				seccomp.AnyValue{},
 				seccomp.AnyValue{},
@@ -358,20 +358,20 @@ func SyscallThread(precompiledseccomp.Values) *seccomp.Program {
 		RuleSets: []seccomp.RuleSet{
 			{
 				Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-					unix.SYS_CLONE: seccomp.PerArg{
-						seccomp.MaskedEqual(unix.CLONE_PARENT, unix.CLONE_PARENT),
+					hostunix.SYS_CLONE: seccomp.PerArg{
+						seccomp.MaskedEqual(hostunix.CLONE_PARENT, hostunix.CLONE_PARENT),
 					},
 					seccomp.SYS_SECCOMP: seccomp.PerArg{
 						seccomp.AnyValue{},
 						seccomp.MaskedEqual(linux.SECCOMP_FILTER_FLAG_NEW_LISTENER, linux.SECCOMP_FILTER_FLAG_NEW_LISTENER),
 					},
-					unix.SYS_KILL: seccomp.MatchAll{},
+					hostunix.SYS_KILL: seccomp.MatchAll{},
 				}),
 				Action: seccomp.Trap,
 			},
 			{
 				Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-					unix.SYS_EXIT_GROUP: seccomp.MatchAll{},
+					hostunix.SYS_EXIT_GROUP: seccomp.MatchAll{},
 				}),
 				Action: seccomp.UserNotify,
 			},

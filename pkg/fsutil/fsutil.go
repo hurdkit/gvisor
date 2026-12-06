@@ -16,7 +16,7 @@
 // sentry and other sandbox components.
 package fsutil
 
-import "golang.org/x/sys/unix"
+import "gvisor.dev/gvisor/pkg/hostunix"
 
 // SelfFilestorePrefix is the prefix of the self filestore file name.
 const SelfFilestorePrefix = ".gvisor.filestore."
@@ -27,12 +27,12 @@ type DirentHandler func(ino uint64, off int64, ftype uint8, name string, reclen 
 // ForEachDirent retrieves all dirents from dirfd using getdents64(2) and
 // invokes handleDirent on them.
 func ForEachDirent(dirfd int, handleDirent DirentHandler) error {
-	if _, err := unix.Seek(dirfd, unix.SEEK_SET, 0); err != nil {
+	if _, err := hostunix.Seek(dirfd, hostunix.SEEK_SET, 0); err != nil {
 		return err
 	}
 	var direntsBuf [8192]byte
 	for {
-		n, err := unix.Getdents(dirfd, direntsBuf[:])
+		n, err := hostunix.Getdents(dirfd, direntsBuf[:])
 		if err != nil {
 			return err
 		}

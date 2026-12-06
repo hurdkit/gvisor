@@ -17,9 +17,9 @@ package nvproxy
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -44,7 +44,7 @@ func (mf *frontendFDMemmapFile) MapInternal(fr memmap.FileRange, at hostarch.Acc
 		// == 0 (so we must pass offset 0 here), and conditionally requires
 		// NV_VMA_SIZE(vma) == mmap_context->mmap_size (so we pass length
 		// mmapLength here).
-		m, _, errno := unix.Syscall6(unix.SYS_MMAP, 0 /* addr */, uintptr(mf.mmapLength), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED, uintptr(mf.hostFD), 0 /* offset */)
+		m, _, errno := hostunix.Syscall6(hostunix.SYS_MMAP, 0 /* addr */, uintptr(mf.mmapLength), hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED, uintptr(mf.hostFD), 0 /* offset */)
 		if errno != 0 {
 			return safemem.BlockSeq{}, errno
 		}

@@ -13,6 +13,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/rdma",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "@org_golang_x_sys//unix:go_default_library",
     ],

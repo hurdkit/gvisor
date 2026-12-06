@@ -8,6 +8,7 @@ package(
 go_library(
     name = "syserr",
     srcs = [
+        "host_hurd.go",
         "host_darwin.go",
         "host_linux.go",
         "netstack.go",
@@ -16,6 +17,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/syserr",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux/errno",
         "//pkg/errors",
         "//pkg/errors/linuxerr",

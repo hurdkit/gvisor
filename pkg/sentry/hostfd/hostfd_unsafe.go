@@ -12,20 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package hostfd
 
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 const (
-	sizeofIovec  = unsafe.Sizeof(unix.Iovec{})
-	sizeofMsghdr = unsafe.Sizeof(unix.Msghdr{})
+	sizeofIovec  = unsafe.Sizeof(hostunix.Iovec{})
+	sizeofMsghdr = unsafe.Sizeof(hostunix.Msghdr{})
 )
 
-func iovecsReadWrite(sysno uintptr, fd int32, iovs []unix.Iovec, offset int64, flags uint32) (uintptr, unix.Errno) {
+func iovecsReadWrite(sysno uintptr, fd int32, iovs []hostunix.Iovec, offset int64, flags uint32) (uintptr, hostunix.Errno) {
 	var total uintptr
 	for start := 0; start < len(iovs); start += MaxReadWriteIov {
 		last := true
@@ -38,7 +40,7 @@ func iovecsReadWrite(sysno uintptr, fd int32, iovs []unix.Iovec, offset int64, f
 		if offset >= 0 {
 			curOff = offset + int64(total)
 		}
-		cur, _, e := unix.Syscall6(sysno, uintptr(fd), uintptr((unsafe.Pointer)(&iovs[start])), uintptr(size), uintptr(curOff), 0 /* pos_h */, uintptr(flags))
+		cur, _, e := hostunix.Syscall6(sysno, uintptr(fd), uintptr((unsafe.Pointer)(&iovs[start])), uintptr(size), uintptr(curOff), 0 /* pos_h */, uintptr(flags))
 		if e != 0 {
 			return total, e
 		}
@@ -58,4 +60,30 @@ func iovecsReadWrite(sysno uintptr, fd int32, iovs []unix.Iovec, offset int64, f
 		}
 	}
 	return total, 0
+}
+
+func preadOnce(fd int32, addr uintptr, length uintptr, offset int64) (uintptr, hostunix.Errno) {
+	if offset == -1 {
+		n, _, e := hostunix.Syscall(hostunix.SYS_READ, uintptr(fd), addr, length)
+		return n, e
+	}
+	n, _, e := hostunix.Syscall6(hostunix.SYS_PREAD, uintptr(fd), addr, length, uintptr(offset), 0, 0)
+	return n, e
+}
+
+func pwriteOnce(fd int32, addr uintptr, length uintptr, offset int64) (uintptr, hostunix.Errno) {
+	if offset == -1 {
+		n, _, e := hostunix.Syscall(hostunix.SYS_WRITE, uintptr(fd), addr, length)
+		return n, e
+	}
+	n, _, e := hostunix.Syscall6(hostunix.SYS_PWRITE, uintptr(fd), addr, length, uintptr(offset), 0, 0)
+	return n, e
+}
+
+func iovecsReadv(fd int32, iovs []hostunix.Iovec, offset int64, flags uint32) (uintptr, hostunix.Errno) {
+	return iovecsReadWrite(hostunix.SYS_PREADV2, fd, iovs, offset, flags)
+}
+
+func iovecsWritev(fd int32, iovs []hostunix.Iovec, offset int64, flags uint32) (uintptr, hostunix.Errno) {
+	return iovecsReadWrite(hostunix.SYS_PWRITEV2, fd, iovs, offset, flags)
 }

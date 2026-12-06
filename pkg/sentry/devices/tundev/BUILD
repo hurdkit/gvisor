@@ -10,6 +10,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/sentry/devices/tundev",
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/buffer",
         "//pkg/context",

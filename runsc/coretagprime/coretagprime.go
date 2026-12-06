@@ -45,7 +45,7 @@ import (
 	"os"
 	"runtime"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func init() {
@@ -54,7 +54,7 @@ func init() {
 	}
 	go func() {
 		runtime.LockOSThread()
-		if err := unix.Prctl(unix.PR_SCHED_CORE, unix.PR_SCHED_CORE_CREATE, 0, unix.PR_SCHED_CORE_SCOPE_THREAD, 0); err != nil {
+		if err := hostunix.Prctl(hostunix.PR_SCHED_CORE, hostunix.PR_SCHED_CORE_CREATE, 0, hostunix.PR_SCHED_CORE_SCOPE_THREAD, 0); err != nil {
 			return
 		}
 		select {}

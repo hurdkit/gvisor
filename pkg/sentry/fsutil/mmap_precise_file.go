@@ -18,8 +18,8 @@ import (
 	"fmt"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -83,7 +83,7 @@ func (f *MmapPreciseFile) RequireAddrEqualsFileOffset() {
 
 func (f *MmapPreciseFile) close() {
 	if f.fd >= 0 {
-		unix.Close(f.fd)
+		hostunix.Close(f.fd)
 		f.fd = -1
 	}
 }
@@ -161,9 +161,9 @@ func (f *MmapPreciseFile) DecRef(fr memmap.FileRange) {
 func (f *MmapPreciseFile) MapInternal(fr memmap.FileRange, at hostarch.AccessType) (safemem.BlockSeq, error) {
 	f.mapsMu.Lock()
 	defer f.mapsMu.Unlock()
-	prot := unix.PROT_READ
+	prot := hostunix.PROT_READ
 	if at.Write {
-		prot |= unix.PROT_WRITE
+		prot |= hostunix.PROT_WRITE
 	}
 
 	origFR := fr
@@ -212,8 +212,8 @@ func (f *MmapPreciseFile) mapInternalSegment(fr *memmap.FileRange, seg mappingIt
 		// VMA, mprotect can fail after it changes the protection of some of
 		// them; this is harmless since the segment stays marked read-only and
 		// the next upgrade retries.
-		_, _, errno := unix.Syscall(
-			unix.SYS_MPROTECT,
+		_, _, errno := hostunix.Syscall(
+			hostunix.SYS_MPROTECT,
 			addr,
 			uintptr(mapRange.Length()),
 			uintptr(prot))
@@ -234,31 +234,31 @@ func (f *MmapPreciseFile) mapInternalGap(fr *memmap.FileRange, gap mappingGapIte
 	newRange := fr.Intersect(gap.Range())
 	var (
 		addr  uintptr
-		errno unix.Errno
+		errno hostunix.Errno
 	)
 	if f.addrMustEqualFileOffset {
-		addr, _, errno = unix.Syscall6(
-			unix.SYS_MMAP,
+		addr, _, errno = hostunix.Syscall6(
+			hostunix.SYS_MMAP,
 			uintptr(newRange.Start),
 			uintptr(newRange.Length()),
 			uintptr(prot),
-			unix.MAP_SHARED|unix.MAP_FIXED_NOREPLACE,
+			hostunix.MAP_SHARED|hostunix.MAP_FIXED_NOREPLACE,
 			uintptr(f.fd),
 			uintptr(newRange.Start))
 		if errno == 0 && uint64(addr) != newRange.Start {
 			// The host kernel predates MAP_FIXED_NOREPLACE and the requested
 			// address would conflict with an existing mapping. Return EEXIST
 			// for consistency with MAP_FIXED_NOREPLACE.
-			errno = unix.EEXIST
-			unix.RawSyscall(unix.SYS_MUNMAP, addr, uintptr(newRange.Length()), 0)
+			errno = hostunix.EEXIST
+			hostunix.RawSyscall(hostunix.SYS_MUNMAP, addr, uintptr(newRange.Length()), 0)
 		}
 	} else {
-		addr, _, errno = unix.Syscall6(
-			unix.SYS_MMAP,
+		addr, _, errno = hostunix.Syscall6(
+			hostunix.SYS_MMAP,
 			0,
 			uintptr(newRange.Length()),
 			uintptr(prot),
-			unix.MAP_SHARED,
+			hostunix.MAP_SHARED,
 			uintptr(f.fd),
 			uintptr(newRange.Start))
 	}
@@ -272,7 +272,7 @@ func (f *MmapPreciseFile) mapInternalGap(fr *memmap.FileRange, gap mappingGapIte
 
 // +checklocks:f.mapsMu
 func (f *MmapPreciseFile) unmapSegmentLocked(mseg mappingIterator) {
-	if _, _, errno := unix.Syscall(unix.SYS_MUNMAP, uintptr(mseg.Value().addr), uintptr(mseg.Range().Length()), 0); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_MUNMAP, uintptr(mseg.Value().addr), uintptr(mseg.Range().Length()), 0); errno != 0 {
 		// This leaks address space and is unexpected, but is otherwise
 		// harmless, so complain but don't panic.
 		log.Warningf("fsutil.MmapPreciseFile: failed to unmap mapping %#x: %v", mseg.Range().Start, errno)

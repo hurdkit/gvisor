@@ -29,12 +29,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
@@ -324,7 +324,7 @@ func openHostDevFile(ctx context.Context, relpath string, useDevGofer bool, open
 		return int32(hostFD), containerName, nil
 	}
 	abspath := filepath.Join("/dev", relpath)
-	hostFD, err := unix.Openat(-1, abspath, int(openFlags&unix.O_ACCMODE|unix.O_NOFOLLOW), 0)
+	hostFD, err := hostunix.Openat(-1, abspath, int(openFlags&hostunix.O_ACCMODE|hostunix.O_NOFOLLOW), 0)
 	if err != nil {
 		ctx.Warningf("nvproxy: failed to open host %s: %v", abspath, err)
 		return -1, "", err

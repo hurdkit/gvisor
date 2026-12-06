@@ -22,9 +22,9 @@ import (
 	"io"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	pb "gvisor.dev/gvisor/pkg/sentry/seccheck/points/points_go_proto"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck/sinks/remote/wire"
@@ -89,17 +89,17 @@ func (s *CommonServer) Init(path string, handler ClientHandler) {
 
 // Start creates the socket file and listens for new connections.
 func (s *CommonServer) Start() error {
-	socket, err := unix.Socket(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	socket, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
 	if err != nil {
 		return fmt.Errorf("socket(AF_UNIX, SOCK_SEQPACKET, 0): %w", err)
 	}
 	cu := cleanup.Make(func() {
-		_ = unix.Close(socket)
+		_ = hostunix.Close(socket)
 	})
 	defer cu.Clean()
 
-	sa := &unix.SockaddrUnix{Name: s.Endpoint}
-	if err := unix.Bind(socket, sa); err != nil {
+	sa := &hostunix.SockaddrUnix{Name: s.Endpoint}
+	if err := hostunix.Bind(socket, sa); err != nil {
 		return fmt.Errorf("bind(%q): %w", s.Endpoint, err)
 	}
 
@@ -123,7 +123,7 @@ func (s *CommonServer) run() {
 		socket, err := s.socket.Accept()
 		if err != nil {
 			// EBADF returns when the socket closes.
-			if !errors.Is(err, unix.EBADF) {
+			if !errors.Is(err, hostunix.EBADF) {
 				log.Warningf("socket.Accept(): %v", err)
 			}
 			return
@@ -185,7 +185,7 @@ func (s *CommonServer) handleClient(client client) {
 	for {
 		read, err := client.socket.Read(buf)
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, unix.EBADF) {
+			if errors.Is(err, io.EOF) || errors.Is(err, hostunix.EBADF) {
 				// Both errors indicate that the socket has been closed.
 				return
 			}

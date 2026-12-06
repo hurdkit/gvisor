@@ -21,11 +21,11 @@ import (
 	"strings"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/bpf"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/safecopy"
@@ -110,10 +110,10 @@ func copySeccompRulesToStub(instrs []bpf.Instruction, stubAddr, size uintptr) {
 	sockProg.Filter = (*linux.BPFInstruction)(unsafe.Pointer(progPtr))
 	// Make the seccomp rules stub read-only.
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_MPROTECT,
+		hostunix.SYS_MPROTECT,
 		stubAddr,
 		size,
-		unix.PROT_READ); errno != 0 {
+		hostunix.PROT_READ); errno != 0 {
 		panic("mprotect failed: " + errno.Error())
 	}
 }
@@ -295,11 +295,11 @@ func stubInit() {
 		stubStart = alignStubStart(stubStart, stubROMapEnd)
 		// Map the target address for the stub.
 		addr, _ := hostsyscall.RawSyscall6(
-			unix.SYS_MMAP,
+			hostunix.SYS_MMAP,
 			stubStart,
 			stubROMapEnd,
-			unix.PROT_WRITE|unix.PROT_READ,
-			unix.MAP_PRIVATE|unix.MAP_ANONYMOUS|unix.MAP_FIXED_NOREPLACE,
+			hostunix.PROT_WRITE|hostunix.PROT_READ,
+			hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS|hostunix.MAP_FIXED_NOREPLACE,
 			0 /* fd */, 0 /* offset */)
 		if addr == stubStart {
 			break
@@ -361,24 +361,24 @@ func stubInit() {
 
 	// Make the stub executable.
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_MPROTECT,
+		hostunix.SYS_MPROTECT,
 		stubStart,
 		stubExecMapEnd-stubStart,
-		unix.PROT_EXEC|unix.PROT_READ); errno != 0 {
+		hostunix.PROT_EXEC|hostunix.PROT_READ); errno != 0 {
 		panic("mprotect failed: " + errno.Error())
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_MPROTECT,
+		hostunix.SYS_MPROTECT,
 		stubExecMapEnd,
 		stubROMapEnd-stubExecMapEnd,
-		unix.PROT_READ); errno != 0 {
+		hostunix.PROT_READ); errno != 0 {
 		panic("mprotect failed: " + errno.Error())
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_MSEAL,
+		hostunix.SYS_MSEAL,
 		stubStart,
 		stubROMapEnd-stubStart,
-		0); errno != 0 && errno != unix.ENOSYS {
+		0); errno != 0 && errno != hostunix.ENOSYS {
 		panic("mseal failed: " + errno.Error())
 	}
 

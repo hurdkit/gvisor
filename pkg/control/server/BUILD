@@ -7,10 +7,15 @@ package(
 
 go_library(
     name = "server",
-    srcs = ["server.go"],
+    srcs = [
+        "procpath_hurd.go",
+        "procpath_linux.go",
+        "server.go",
+    ],
     importpath = "gvisor.dev/gvisor/pkg/control/server",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/sync",
         "//pkg/unet",

@@ -63,6 +63,8 @@ ssize_t plugin_writev(int fd, const struct iovec *iov, int iovcnt, uint64_t *err
 import "C"
 import (
 	"syscall"
+
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -76,7 +78,7 @@ func EpollCreate() int {
 
 // EpollCtl works as a CGO wrapper for plugin_epoll_ctl.
 func EpollCtl(epfd int32, op int, handle, events uint32) {
-	epollEvent := syscall.EpollEvent{
+	epollEvent := hostunix.EpollEvent{
 		Events: events,
 		Fd:     int32(handle),
 	}
@@ -88,7 +90,7 @@ func EpollCtl(epfd int32, op int, handle, events uint32) {
 }
 
 // EpollWait works as a CGO wrapper for plugin_epoll_wait.
-func EpollWait(epfd int32, events []syscall.EpollEvent, n int, us int) int {
+func EpollWait(epfd int32, events []hostunix.EpollEvent, n int, us int) int {
 	if len(events) == 0 {
 		return 0
 	}

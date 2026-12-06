@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
 
@@ -117,7 +117,7 @@ func updateSyscallRegs(regs *arch.Registers) {
 func syscallReturnValue(regs *arch.Registers) (uintptr, error) {
 	rval := int64(regs.Regs[0])
 	if rval < 0 {
-		return 0, unix.Errno(-rval)
+		return 0, hostunix.Errno(-rval)
 	}
 	return uintptr(rval), nil
 }
@@ -197,21 +197,21 @@ func (s *subprocess) arm64SyscallWorkaround(t *thread, regs *arch.Registers) {
 	// signal, resume a stub thread and catch it on a signal handling.
 	t.NotifyInterrupt()
 	for {
-		if _, _, errno := unix.RawSyscall6(
-			unix.SYS_PTRACE,
-			unix.PTRACE_SYSEMU,
+		if _, _, errno := hostunix.RawSyscall6(
+			hostunix.SYS_PTRACE,
+			hostunix.PTRACE_SYSEMU,
 			uintptr(t.tid), 0, 0, 0, 0); errno != 0 {
 			panic(fmt.Sprintf("ptrace sysemu failed: %v", errno))
 		}
 
 		// Wait for the syscall-enter stop.
 		sig := t.wait(stopped)
-		if sig == unix.SIGSTOP {
+		if sig == hostunix.SIGSTOP {
 			// SIGSTOP was delivered to another thread in the same thread
 			// group, which initiated another group stop. Just ignore it.
 			continue
 		}
-		if sig == (syscallEvent | unix.SIGTRAP) {
+		if sig == (syscallEvent | hostunix.SIGTRAP) {
 			t.dumpAndPanic("unexpected syscall event")
 		}
 		break

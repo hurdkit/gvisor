@@ -22,7 +22,6 @@ import (
 	"runtime"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/ib"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -31,6 +30,7 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -49,8 +49,8 @@ const maxMirrorLen = 64 << 30
 // kernel. buf must already have its attribute data pointers rewritten to
 // sentry-side addresses, and every referenced buffer must be kept alive across
 // this call (see the runtime.KeepAlive in handleRDMAVerbsIoctl).
-func invokeUverbsIoctl(hostFD int32, buf []byte) (uintptr, unix.Errno) {
-	n, _, errno := unix.Syscall(unix.SYS_IOCTL,
+func invokeUverbsIoctl(hostFD int32, buf []byte) (uintptr, hostunix.Errno) {
+	n, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL,
 		uintptr(hostFD),
 		uintptr(ib.RDMAVerbsIoctl),
 		uintptr(unsafe.Pointer(&buf[0])))
@@ -67,11 +67,11 @@ func sentryDataPtr(sb []byte) uint64 {
 // readHostFDNonblocking issues a read(2) on hostFD into buf. The host FD is
 // expected to be in O_NONBLOCK mode; callers translate EAGAIN/EWOULDBLOCK into
 // ErrWouldBlock.
-func readHostFDNonblocking(hostFD int32, buf []byte) (int, unix.Errno) {
+func readHostFDNonblocking(hostFD int32, buf []byte) (int, hostunix.Errno) {
 	if len(buf) == 0 {
 		return 0, 0
 	}
-	n, _, errno := unix.RawSyscall(unix.SYS_READ,
+	n, _, errno := hostunix.RawSyscall(hostunix.SYS_READ,
 		uintptr(hostFD),
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(len(buf)))
@@ -102,7 +102,7 @@ func readProxiedEventFD(ctx context.Context, hostFD int32, dst usermem.IOSequenc
 	var buf [eventReadBufLen]byte
 	got, errno := readHostFDNonblocking(hostFD, buf[:n])
 	if errno != 0 {
-		if errno == unix.EAGAIN || errno == unix.EWOULDBLOCK {
+		if errno == hostunix.EAGAIN || errno == hostunix.EWOULDBLOCK {
 			return 0, linuxerr.ErrWouldBlock
 		}
 		return 0, errno
@@ -162,14 +162,14 @@ func MirrorAppPages(t *kernel.Task, addr, length uint64) (*MirroredPages, uintpt
 	// Otherwise reserve a contiguous sentry range and remap each internal
 	// mapping into it.
 	if m == 0 {
-		var errno unix.Errno
-		m, _, errno = unix.RawSyscall6(unix.SYS_MMAP, 0, uintptr(alignedLen), unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS, ^uintptr(0), 0)
+		var errno hostunix.Errno
+		m, _, errno = hostunix.RawSyscall6(hostunix.SYS_MMAP, 0, uintptr(alignedLen), hostunix.PROT_NONE, hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS, ^uintptr(0), 0)
 		if errno != 0 {
 			return nil, 0, errno
 		}
 		mOwned = true
 		cu.Add(func() {
-			unix.RawSyscall(unix.SYS_MUNMAP, m, uintptr(alignedLen), 0)
+			hostunix.RawSyscall(hostunix.SYS_MUNMAP, m, uintptr(alignedLen), 0)
 		})
 		sentryAddr := m
 		for _, pr := range prs {
@@ -179,7 +179,7 @@ func MirrorAppPages(t *kernel.Task, addr, length uint64) (*MirroredPages, uintpt
 			}
 			for !ims.IsEmpty() {
 				im := ims.Head()
-				if _, _, errno := unix.RawSyscall6(unix.SYS_MREMAP, im.Addr(), 0, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
+				if _, _, errno := hostunix.RawSyscall6(hostunix.SYS_MREMAP, im.Addr(), 0, uintptr(im.Len()), linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED, sentryAddr, 0); errno != 0 {
 					return nil, 0, errno
 				}
 				sentryAddr += uintptr(im.Len())
@@ -192,7 +192,7 @@ func MirrorAppPages(t *kernel.Task, addr, length uint64) (*MirroredPages, uintpt
 	// MADV_POPULATE_WRITE needs Linux 5.14; if it is unavailable the failure is
 	// permanent, so stop retrying it after the first failure.
 	if !madvPopulateWriteDisabled.Load() {
-		if _, _, errno := unix.Syscall(unix.SYS_MADVISE, m, uintptr(alignedLen), unix.MADV_POPULATE_WRITE); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_MADVISE, m, uintptr(alignedLen), hostunix.MADV_POPULATE_WRITE); errno != 0 {
 			if !madvPopulateWriteDisabled.Swap(true) {
 				log.Infof("PERF: rdmaproxy: disabling MADV_POPULATE_WRITE pre-fault: %s", errno)
 			}

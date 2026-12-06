@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/bpf"
 )
 
@@ -1162,18 +1161,3 @@ func (sr SyscallRules) ForSingleArgument(sysno uintptr, argNum int, fn func(Valu
 	process(sr.rules[sysno])
 	return err
 }
-
-// DenyNewExecMappings is a set of rules that denies creating new executable
-// mappings and converting existing ones.
-var DenyNewExecMappings = MakeSyscallRules(map[uintptr]SyscallRule{
-	unix.SYS_MMAP: PerArg{
-		AnyValue{},
-		AnyValue{},
-		MaskedEqual(unix.PROT_EXEC, unix.PROT_EXEC),
-	},
-	unix.SYS_MPROTECT: PerArg{
-		AnyValue{},
-		AnyValue{},
-		MaskedEqual(unix.PROT_EXEC, unix.PROT_EXEC),
-	},
-})

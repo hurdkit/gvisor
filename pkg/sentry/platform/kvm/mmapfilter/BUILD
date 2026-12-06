@@ -10,6 +10,7 @@ go_library(
     srcs = ["mmapfilter.go"],
     visibility = ["//pkg/sentry/platform/kvm:__pkg__"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",
         "@org_golang_x_sys//unix:go_default_library",

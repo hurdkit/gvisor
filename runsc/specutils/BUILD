@@ -8,6 +8,8 @@ package(
 go_library(
     name = "specutils",
     srcs = [
+        "nullnetns_const.go",
+        "namespace_hurd.go",
         "cri.go",
         "fs.go",
         "gofer_conf.go",
@@ -23,6 +25,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/runsc/specutils",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/nvgpu",
         "//pkg/cleanup",

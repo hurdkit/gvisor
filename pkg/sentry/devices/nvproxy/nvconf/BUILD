@@ -19,6 +19,7 @@ go_library(
         "//tools:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/nvgpu",
         "//pkg/log",

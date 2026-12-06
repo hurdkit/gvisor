@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/sysmsg"
@@ -148,11 +148,11 @@ func (sc *sharedContext) interruptStub() (*thread, error) {
 	}
 
 	t := sysmsgThread.thread
-	errno := hostsyscall.RawSyscallErrno(unix.SYS_TGKILL, uintptr(t.tgid), uintptr(t.tid), uintptr(platform.SignalInterrupt))
+	errno := hostsyscall.RawSyscallErrno(hostunix.SYS_TGKILL, uintptr(t.tgid), uintptr(t.tid), uintptr(platform.SignalInterrupt))
 	switch errno {
 	case 0:
 		return t, nil
-	case unix.ESRCH:
+	case hostunix.ESRCH:
 		return t, errStubThreadGone
 	default:
 		panic(fmt.Sprintf("failed to interrupt the child process %d: %v", t.tid, errno))
@@ -257,7 +257,7 @@ var (
 	errDeadSubprocess        = fmt.Errorf("subprocess died")
 	errDeadSubprocessContext = &platform.ContextError{
 		Err:   errDeadSubprocess,
-		Errno: unix.ECHILD,
+		Errno: hostunix.ECHILD,
 	}
 	errNoStubThread   = fmt.Errorf("no stub thread to interrupt")
 	errStubThreadGone = fmt.Errorf("stub thread does not exist")
@@ -281,7 +281,7 @@ func (sc *sharedContext) sleepOnState(state sysmsg.ContextState) error {
 
 func (sc *sharedContext) sleepOnStateWithTimeout(state sysmsg.ContextState, stuckTimeout, checkupTimeout time.Duration) error {
 	sleep := contextPreemptTimeout
-	timeout := unix.NsecToTimespec(sleep.Nanoseconds())
+	timeout := hostunix.NsecToTimespec(sleep.Nanoseconds())
 	interruptsSent := 0
 	var now, deadline time.Time
 	for sc.state() == state {
@@ -292,7 +292,7 @@ func (sc *sharedContext) sleepOnStateWithTimeout(state sysmsg.ContextState, stuc
 		if errno == 0 && sc.state() != state {
 			return nil
 		}
-		if errno != 0 && errno != unix.ETIMEDOUT {
+		if errno != 0 && errno != hostunix.ETIMEDOUT {
 			panic(fmt.Sprintf("error waiting for state: %v", errno))
 		}
 		// The clock is read only on wakeups that do not end the wait, so
@@ -338,7 +338,7 @@ func (sc *sharedContext) sleepOnStateWithTimeout(state sysmsg.ContextState, stuc
 				deadline = checkupDeadline
 			}
 			sleep = checkupTimeout
-			timeout = unix.NsecToTimespec(sleep.Nanoseconds())
+			timeout = hostunix.NsecToTimespec(sleep.Nanoseconds())
 		}
 		interruptsSent++
 	}

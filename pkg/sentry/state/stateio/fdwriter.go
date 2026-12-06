@@ -17,10 +17,10 @@ package stateio
 import (
 	"io"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/aio"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/hostfd"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -90,11 +90,11 @@ func NewFDWriter(fd int32, maxWriteBytes uint64, maxRanges, maxParallel int) *FD
 	}
 
 	direct := false
-	if statusFlags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0); err != nil {
+	if statusFlags, err := hostunix.FcntlInt(uintptr(fd), hostunix.F_GETFL, 0); err != nil {
 		log.Warningf("PERF: stateio.FDWriter: failed to get file status flags for FD %d: %v; falling back to serial aio.GoQueue", fd, err)
 		// leave direct false
 	} else {
-		direct = (statusFlags & unix.O_DIRECT) != 0
+		direct = (statusFlags & hostunix.O_DIRECT) != 0
 	}
 
 	var q aio.Queue
@@ -144,7 +144,7 @@ func (w *FDWriter) Close() error {
 		return nil
 	}
 	w.q.Destroy()
-	return unix.Close(int(fd))
+	return hostunix.Close(int(fd))
 }
 
 // MaxWriteBytes implements AsyncWriter.MaxWriteBytes.
@@ -174,7 +174,7 @@ func (w *FDWriter) AddWrite(id int, _ SourceFile, _ memmap.FileRange, srcMap []b
 }
 
 // AddWritev implements AsyncWriter.AddWritev.
-func (w *FDWriter) AddWritev(id int, total uint64, _ SourceFile, _ []memmap.FileRange, srcMaps []unix.Iovec) {
+func (w *FDWriter) AddWritev(id int, total uint64, _ SourceFile, _ []memmap.FileRange, srcMaps []hostunix.Iovec) {
 	aio.Writev(w.q, uint64(id), w.fd.Load(), w.off, srcMaps)
 	w.inflight[id] = fdWrite{
 		off:   w.off,
@@ -191,7 +191,7 @@ func (w *FDWriter) Wait(cs []Completion, minCompletions int) ([]Completion, erro
 	if w.preextend && w.fileSize < w.off {
 		newSize := max(w.off, w.reserved)
 		w.reserved = 0
-		if err := unix.Ftruncate(int(w.fd.Load()), newSize); err != nil {
+		if err := hostunix.Ftruncate(int(w.fd.Load()), newSize); err != nil {
 			// This can occur if e.g. the file is FUSE-backed, and the FUSE
 			// server doesn't support file extension.
 			log.Infof("PERF: stateio.FDWriter: ftruncate(%d, %d) failed: %v; disabling file pre-extension", w.fd.Load(), newSize, err)

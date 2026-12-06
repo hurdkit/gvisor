@@ -20,10 +20,10 @@ package syserr
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
 	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/safecopy"
 )
 
@@ -51,7 +51,7 @@ func New(message string, linuxTranslation errno.Errno) *Error {
 		panic(fmt.Sprint("invalid errno: ", err.errno))
 	}
 
-	e := error(unix.Errno(err.errno))
+	e := error(hostunix.Errno(err.errno))
 	// linuxerr.ErrWouldBlock gets translated to linuxerr.EWOULDBLOCK and
 	// enables proper blocking semantics. This should temporary address the
 	// class of blocking bugs that keep popping up with the current state of
@@ -74,7 +74,7 @@ func NewDynamic(message string, linuxTranslation errno.Errno) *Error {
 	return &Error{message: message, errno: linuxTranslation}
 }
 
-func newWithHost(message string, linuxTranslation errno.Errno, hostErrno unix.Errno) *Error {
+func newWithHost(message string, linuxTranslation errno.Errno, hostErrno hostunix.Errno) *Error {
 	e := New(message, linuxTranslation)
 	addHostTranslation(hostErrno, e)
 	return e
@@ -153,100 +153,100 @@ func (e *AnnotatedError) GetError() *Error {
 //
 // Note that some errors are declared in platform-specific files.
 var (
-	ErrNotPermitted               = newWithHost("operation not permitted", errno.EPERM, unix.EPERM)
-	ErrNoFileOrDir                = newWithHost("no such file or directory", errno.ENOENT, unix.ENOENT)
-	ErrNoProcess                  = newWithHost("no such process", errno.ESRCH, unix.ESRCH)
-	ErrInterrupted                = newWithHost("interrupted system call", errno.EINTR, unix.EINTR)
-	ErrIO                         = newWithHost("I/O error", errno.EIO, unix.EIO)
-	ErrDeviceOrAddress            = newWithHost("no such device or address", errno.ENXIO, unix.ENXIO)
-	ErrTooManyArgs                = newWithHost("argument list too long", errno.E2BIG, unix.E2BIG)
-	ErrEcec                       = newWithHost("exec format error", errno.ENOEXEC, unix.ENOEXEC)
-	ErrBadFD                      = newWithHost("bad file number", errno.EBADF, unix.EBADF)
-	ErrNoChild                    = newWithHost("no child processes", errno.ECHILD, unix.ECHILD)
-	ErrTryAgain                   = newWithHost("try again", errno.EAGAIN, unix.EAGAIN)
-	ErrNoMemory                   = newWithHost("out of memory", errno.ENOMEM, unix.ENOMEM)
-	ErrPermissionDenied           = newWithHost("permission denied", errno.EACCES, unix.EACCES)
-	ErrBadAddress                 = newWithHost("bad address", errno.EFAULT, unix.EFAULT)
-	ErrNotBlockDevice             = newWithHost("block device required", errno.ENOTBLK, unix.ENOTBLK)
-	ErrBusy                       = newWithHost("device or resource busy", errno.EBUSY, unix.EBUSY)
-	ErrExists                     = newWithHost("file exists", errno.EEXIST, unix.EEXIST)
-	ErrCrossDeviceLink            = newWithHost("cross-device link", errno.EXDEV, unix.EXDEV)
-	ErrNoDevice                   = newWithHost("no such device", errno.ENODEV, unix.ENODEV)
-	ErrNotDir                     = newWithHost("not a directory", errno.ENOTDIR, unix.ENOTDIR)
-	ErrIsDir                      = newWithHost("is a directory", errno.EISDIR, unix.EISDIR)
-	ErrInvalidArgument            = newWithHost("invalid argument", errno.EINVAL, unix.EINVAL)
-	ErrFileTableOverflow          = newWithHost("file table overflow", errno.ENFILE, unix.ENFILE)
-	ErrTooManyOpenFiles           = newWithHost("too many open files", errno.EMFILE, unix.EMFILE)
-	ErrNotTTY                     = newWithHost("not a typewriter", errno.ENOTTY, unix.ENOTTY)
-	ErrTestFileBusy               = newWithHost("text file busy", errno.ETXTBSY, unix.ETXTBSY)
-	ErrFileTooBig                 = newWithHost("file too large", errno.EFBIG, unix.EFBIG)
-	ErrNoSpace                    = newWithHost("no space left on device", errno.ENOSPC, unix.ENOSPC)
-	ErrIllegalSeek                = newWithHost("illegal seek", errno.ESPIPE, unix.ESPIPE)
-	ErrReadOnlyFS                 = newWithHost("read-only file system", errno.EROFS, unix.EROFS)
-	ErrTooManyLinks               = newWithHost("too many links", errno.EMLINK, unix.EMLINK)
-	ErrBrokenPipe                 = newWithHost("broken pipe", errno.EPIPE, unix.EPIPE)
-	ErrDomain                     = newWithHost("math argument out of domain of func", errno.EDOM, unix.EDOM)
-	ErrRange                      = newWithHost("math result not representable", errno.ERANGE, unix.ERANGE)
-	ErrNameTooLong                = newWithHost("file name too long", errno.ENAMETOOLONG, unix.ENAMETOOLONG)
-	ErrNoLocksAvailable           = newWithHost("no record locks available", errno.ENOLCK, unix.ENOLCK)
-	ErrInvalidSyscall             = newWithHost("invalid system call number", errno.ENOSYS, unix.ENOSYS)
-	ErrDirNotEmpty                = newWithHost("directory not empty", errno.ENOTEMPTY, unix.ENOTEMPTY)
-	ErrLinkLoop                   = newWithHost("too many symbolic links encountered", errno.ELOOP, unix.ELOOP)
-	ErrNoMessage                  = newWithHost("no message of desired type", errno.ENOMSG, unix.ENOMSG)
-	ErrIdentifierRemoved          = newWithHost("identifier removed", errno.EIDRM, unix.EIDRM)
-	ErrNotStream                  = newWithHost("device not a stream", errno.ENOSTR, unix.ENOSTR)
-	ErrNoDataAvailable            = newWithHost("no data available", errno.ENODATA, unix.ENODATA)
-	ErrTimerExpired               = newWithHost("timer expired", errno.ETIME, unix.ETIME)
-	ErrStreamsResourceDepleted    = newWithHost("out of streams resources", errno.ENOSR, unix.ENOSR)
-	ErrIsRemote                   = newWithHost("object is remote", errno.EREMOTE, unix.EREMOTE)
-	ErrNoLink                     = newWithHost("link has been severed", errno.ENOLINK, unix.ENOLINK)
-	ErrProtocol                   = newWithHost("protocol error", errno.EPROTO, unix.EPROTO)
-	ErrMultihopAttempted          = newWithHost("multihop attempted", errno.EMULTIHOP, unix.EMULTIHOP)
-	ErrInvalidDataMessage         = newWithHost("not a data message", errno.EBADMSG, unix.EBADMSG)
-	ErrOverflow                   = newWithHost("value too large for defined data type", errno.EOVERFLOW, unix.EOVERFLOW)
-	ErrIllegalByteSequence        = newWithHost("illegal byte sequence", errno.EILSEQ, unix.EILSEQ)
-	ErrTooManyUsers               = newWithHost("too many users", errno.EUSERS, unix.EUSERS)
-	ErrNotASocket                 = newWithHost("socket operation on non-socket", errno.ENOTSOCK, unix.ENOTSOCK)
-	ErrDestinationAddressRequired = newWithHost("destination address required", errno.EDESTADDRREQ, unix.EDESTADDRREQ)
-	ErrMessageTooLong             = newWithHost("message too long", errno.EMSGSIZE, unix.EMSGSIZE)
-	ErrWrongProtocolForSocket     = newWithHost("protocol wrong type for socket", errno.EPROTOTYPE, unix.EPROTOTYPE)
-	ErrProtocolNotAvailable       = newWithHost("protocol not available", errno.ENOPROTOOPT, unix.ENOPROTOOPT)
-	ErrProtocolNotSupported       = newWithHost("protocol not supported", errno.EPROTONOSUPPORT, unix.EPROTONOSUPPORT)
-	ErrSocketNotSupported         = newWithHost("socket type not supported", errno.ESOCKTNOSUPPORT, unix.ESOCKTNOSUPPORT)
-	ErrEndpointOperation          = newWithHost("operation not supported on transport endpoint", errno.EOPNOTSUPP, unix.EOPNOTSUPP)
-	ErrProtocolFamilyNotSupported = newWithHost("protocol family not supported", errno.EPFNOSUPPORT, unix.EPFNOSUPPORT)
-	ErrAddressFamilyNotSupported  = newWithHost("address family not supported by protocol", errno.EAFNOSUPPORT, unix.EAFNOSUPPORT)
-	ErrAddressInUse               = newWithHost("address already in use", errno.EADDRINUSE, unix.EADDRINUSE)
-	ErrAddressNotAvailable        = newWithHost("cannot assign requested address", errno.EADDRNOTAVAIL, unix.EADDRNOTAVAIL)
-	ErrNetworkDown                = newWithHost("network is down", errno.ENETDOWN, unix.ENETDOWN)
-	ErrNetworkUnreachable         = newWithHost("network is unreachable", errno.ENETUNREACH, unix.ENETUNREACH)
-	ErrNetworkReset               = newWithHost("network dropped connection because of reset", errno.ENETRESET, unix.ENETRESET)
-	ErrConnectionAborted          = newWithHost("software caused connection abort", errno.ECONNABORTED, unix.ECONNABORTED)
-	ErrConnectionReset            = newWithHost("connection reset by peer", errno.ECONNRESET, unix.ECONNRESET)
-	ErrNoBufferSpace              = newWithHost("no buffer space available", errno.ENOBUFS, unix.ENOBUFS)
-	ErrAlreadyConnected           = newWithHost("transport endpoint is already connected", errno.EISCONN, unix.EISCONN)
-	ErrNotConnected               = newWithHost("transport endpoint is not connected", errno.ENOTCONN, unix.ENOTCONN)
-	ErrShutdown                   = newWithHost("cannot send after transport endpoint shutdown", errno.ESHUTDOWN, unix.ESHUTDOWN)
-	ErrTooManyRefs                = newWithHost("too many references: cannot splice", errno.ETOOMANYREFS, unix.ETOOMANYREFS)
-	ErrTimedOut                   = newWithHost("connection timed out", errno.ETIMEDOUT, unix.ETIMEDOUT)
-	ErrConnectionRefused          = newWithHost("connection refused", errno.ECONNREFUSED, unix.ECONNREFUSED)
-	ErrHostDown                   = newWithHost("host is down", errno.EHOSTDOWN, unix.EHOSTDOWN)
-	ErrHostUnreachable            = newWithHost("no route to host", errno.EHOSTUNREACH, unix.EHOSTUNREACH)
-	ErrAlreadyInProgress          = newWithHost("operation already in progress", errno.EALREADY, unix.EALREADY)
-	ErrInProgress                 = newWithHost("operation now in progress", errno.EINPROGRESS, unix.EINPROGRESS)
-	ErrStaleFileHandle            = newWithHost("stale file handle", errno.ESTALE, unix.ESTALE)
-	ErrQuotaExceeded              = newWithHost("quota exceeded", errno.EDQUOT, unix.EDQUOT)
-	ErrCanceled                   = newWithHost("operation canceled", errno.ECANCELED, unix.ECANCELED)
-	ErrOwnerDied                  = newWithHost("owner died", errno.EOWNERDEAD, unix.EOWNERDEAD)
-	ErrNotRecoverable             = newWithHost("state not recoverable", errno.ENOTRECOVERABLE, unix.ENOTRECOVERABLE)
+	ErrNotPermitted               = newWithHost("operation not permitted", errno.EPERM, hostunix.EPERM)
+	ErrNoFileOrDir                = newWithHost("no such file or directory", errno.ENOENT, hostunix.ENOENT)
+	ErrNoProcess                  = newWithHost("no such process", errno.ESRCH, hostunix.ESRCH)
+	ErrInterrupted                = newWithHost("interrupted system call", errno.EINTR, hostunix.EINTR)
+	ErrIO                         = newWithHost("I/O error", errno.EIO, hostunix.EIO)
+	ErrDeviceOrAddress            = newWithHost("no such device or address", errno.ENXIO, hostunix.ENXIO)
+	ErrTooManyArgs                = newWithHost("argument list too long", errno.E2BIG, hostunix.E2BIG)
+	ErrEcec                       = newWithHost("exec format error", errno.ENOEXEC, hostunix.ENOEXEC)
+	ErrBadFD                      = newWithHost("bad file number", errno.EBADF, hostunix.EBADF)
+	ErrNoChild                    = newWithHost("no child processes", errno.ECHILD, hostunix.ECHILD)
+	ErrTryAgain                   = newWithHost("try again", errno.EAGAIN, hostunix.EAGAIN)
+	ErrNoMemory                   = newWithHost("out of memory", errno.ENOMEM, hostunix.ENOMEM)
+	ErrPermissionDenied           = newWithHost("permission denied", errno.EACCES, hostunix.EACCES)
+	ErrBadAddress                 = newWithHost("bad address", errno.EFAULT, hostunix.EFAULT)
+	ErrNotBlockDevice             = newWithHost("block device required", errno.ENOTBLK, hostunix.ENOTBLK)
+	ErrBusy                       = newWithHost("device or resource busy", errno.EBUSY, hostunix.EBUSY)
+	ErrExists                     = newWithHost("file exists", errno.EEXIST, hostunix.EEXIST)
+	ErrCrossDeviceLink            = newWithHost("cross-device link", errno.EXDEV, hostunix.EXDEV)
+	ErrNoDevice                   = newWithHost("no such device", errno.ENODEV, hostunix.ENODEV)
+	ErrNotDir                     = newWithHost("not a directory", errno.ENOTDIR, hostunix.ENOTDIR)
+	ErrIsDir                      = newWithHost("is a directory", errno.EISDIR, hostunix.EISDIR)
+	ErrInvalidArgument            = newWithHost("invalid argument", errno.EINVAL, hostunix.EINVAL)
+	ErrFileTableOverflow          = newWithHost("file table overflow", errno.ENFILE, hostunix.ENFILE)
+	ErrTooManyOpenFiles           = newWithHost("too many open files", errno.EMFILE, hostunix.EMFILE)
+	ErrNotTTY                     = newWithHost("not a typewriter", errno.ENOTTY, hostunix.ENOTTY)
+	ErrTestFileBusy               = newWithHost("text file busy", errno.ETXTBSY, hostunix.ETXTBSY)
+	ErrFileTooBig                 = newWithHost("file too large", errno.EFBIG, hostunix.EFBIG)
+	ErrNoSpace                    = newWithHost("no space left on device", errno.ENOSPC, hostunix.ENOSPC)
+	ErrIllegalSeek                = newWithHost("illegal seek", errno.ESPIPE, hostunix.ESPIPE)
+	ErrReadOnlyFS                 = newWithHost("read-only file system", errno.EROFS, hostunix.EROFS)
+	ErrTooManyLinks               = newWithHost("too many links", errno.EMLINK, hostunix.EMLINK)
+	ErrBrokenPipe                 = newWithHost("broken pipe", errno.EPIPE, hostunix.EPIPE)
+	ErrDomain                     = newWithHost("math argument out of domain of func", errno.EDOM, hostunix.EDOM)
+	ErrRange                      = newWithHost("math result not representable", errno.ERANGE, hostunix.ERANGE)
+	ErrNameTooLong                = newWithHost("file name too long", errno.ENAMETOOLONG, hostunix.ENAMETOOLONG)
+	ErrNoLocksAvailable           = newWithHost("no record locks available", errno.ENOLCK, hostunix.ENOLCK)
+	ErrInvalidSyscall             = newWithHost("invalid system call number", errno.ENOSYS, hostunix.ENOSYS)
+	ErrDirNotEmpty                = newWithHost("directory not empty", errno.ENOTEMPTY, hostunix.ENOTEMPTY)
+	ErrLinkLoop                   = newWithHost("too many symbolic links encountered", errno.ELOOP, hostunix.ELOOP)
+	ErrNoMessage                  = newWithHost("no message of desired type", errno.ENOMSG, hostunix.ENOMSG)
+	ErrIdentifierRemoved          = newWithHost("identifier removed", errno.EIDRM, hostunix.EIDRM)
+	ErrNotStream                  = newWithHost("device not a stream", errno.ENOSTR, hostunix.ENOSTR)
+	ErrNoDataAvailable            = newWithHost("no data available", errno.ENODATA, hostunix.ENODATA)
+	ErrTimerExpired               = newWithHost("timer expired", errno.ETIME, hostunix.ETIME)
+	ErrStreamsResourceDepleted    = newWithHost("out of streams resources", errno.ENOSR, hostunix.ENOSR)
+	ErrIsRemote                   = newWithHost("object is remote", errno.EREMOTE, hostunix.EREMOTE)
+	ErrNoLink                     = newWithHost("link has been severed", errno.ENOLINK, hostunix.ENOLINK)
+	ErrProtocol                   = newWithHost("protocol error", errno.EPROTO, hostunix.EPROTO)
+	ErrMultihopAttempted          = newWithHost("multihop attempted", errno.EMULTIHOP, hostunix.EMULTIHOP)
+	ErrInvalidDataMessage         = newWithHost("not a data message", errno.EBADMSG, hostunix.EBADMSG)
+	ErrOverflow                   = newWithHost("value too large for defined data type", errno.EOVERFLOW, hostunix.EOVERFLOW)
+	ErrIllegalByteSequence        = newWithHost("illegal byte sequence", errno.EILSEQ, hostunix.EILSEQ)
+	ErrTooManyUsers               = newWithHost("too many users", errno.EUSERS, hostunix.EUSERS)
+	ErrNotASocket                 = newWithHost("socket operation on non-socket", errno.ENOTSOCK, hostunix.ENOTSOCK)
+	ErrDestinationAddressRequired = newWithHost("destination address required", errno.EDESTADDRREQ, hostunix.EDESTADDRREQ)
+	ErrMessageTooLong             = newWithHost("message too long", errno.EMSGSIZE, hostunix.EMSGSIZE)
+	ErrWrongProtocolForSocket     = newWithHost("protocol wrong type for socket", errno.EPROTOTYPE, hostunix.EPROTOTYPE)
+	ErrProtocolNotAvailable       = newWithHost("protocol not available", errno.ENOPROTOOPT, hostunix.ENOPROTOOPT)
+	ErrProtocolNotSupported       = newWithHost("protocol not supported", errno.EPROTONOSUPPORT, hostunix.EPROTONOSUPPORT)
+	ErrSocketNotSupported         = newWithHost("socket type not supported", errno.ESOCKTNOSUPPORT, hostunix.ESOCKTNOSUPPORT)
+	ErrEndpointOperation          = newWithHost("operation not supported on transport endpoint", errno.EOPNOTSUPP, hostunix.EOPNOTSUPP)
+	ErrProtocolFamilyNotSupported = newWithHost("protocol family not supported", errno.EPFNOSUPPORT, hostunix.EPFNOSUPPORT)
+	ErrAddressFamilyNotSupported  = newWithHost("address family not supported by protocol", errno.EAFNOSUPPORT, hostunix.EAFNOSUPPORT)
+	ErrAddressInUse               = newWithHost("address already in use", errno.EADDRINUSE, hostunix.EADDRINUSE)
+	ErrAddressNotAvailable        = newWithHost("cannot assign requested address", errno.EADDRNOTAVAIL, hostunix.EADDRNOTAVAIL)
+	ErrNetworkDown                = newWithHost("network is down", errno.ENETDOWN, hostunix.ENETDOWN)
+	ErrNetworkUnreachable         = newWithHost("network is unreachable", errno.ENETUNREACH, hostunix.ENETUNREACH)
+	ErrNetworkReset               = newWithHost("network dropped connection because of reset", errno.ENETRESET, hostunix.ENETRESET)
+	ErrConnectionAborted          = newWithHost("software caused connection abort", errno.ECONNABORTED, hostunix.ECONNABORTED)
+	ErrConnectionReset            = newWithHost("connection reset by peer", errno.ECONNRESET, hostunix.ECONNRESET)
+	ErrNoBufferSpace              = newWithHost("no buffer space available", errno.ENOBUFS, hostunix.ENOBUFS)
+	ErrAlreadyConnected           = newWithHost("transport endpoint is already connected", errno.EISCONN, hostunix.EISCONN)
+	ErrNotConnected               = newWithHost("transport endpoint is not connected", errno.ENOTCONN, hostunix.ENOTCONN)
+	ErrShutdown                   = newWithHost("cannot send after transport endpoint shutdown", errno.ESHUTDOWN, hostunix.ESHUTDOWN)
+	ErrTooManyRefs                = newWithHost("too many references: cannot splice", errno.ETOOMANYREFS, hostunix.ETOOMANYREFS)
+	ErrTimedOut                   = newWithHost("connection timed out", errno.ETIMEDOUT, hostunix.ETIMEDOUT)
+	ErrConnectionRefused          = newWithHost("connection refused", errno.ECONNREFUSED, hostunix.ECONNREFUSED)
+	ErrHostDown                   = newWithHost("host is down", errno.EHOSTDOWN, hostunix.EHOSTDOWN)
+	ErrHostUnreachable            = newWithHost("no route to host", errno.EHOSTUNREACH, hostunix.EHOSTUNREACH)
+	ErrAlreadyInProgress          = newWithHost("operation already in progress", errno.EALREADY, hostunix.EALREADY)
+	ErrInProgress                 = newWithHost("operation now in progress", errno.EINPROGRESS, hostunix.EINPROGRESS)
+	ErrStaleFileHandle            = newWithHost("stale file handle", errno.ESTALE, hostunix.ESTALE)
+	ErrQuotaExceeded              = newWithHost("quota exceeded", errno.EDQUOT, hostunix.EDQUOT)
+	ErrCanceled                   = newWithHost("operation canceled", errno.ECANCELED, hostunix.ECANCELED)
+	ErrOwnerDied                  = newWithHost("owner died", errno.EOWNERDEAD, hostunix.EOWNERDEAD)
+	ErrNotRecoverable             = newWithHost("state not recoverable", errno.ENOTRECOVERABLE, hostunix.ENOTRECOVERABLE)
 
 	// ErrWouldBlock translates to EWOULDBLOCK which is the same as EAGAIN
 	// on Linux.
 	ErrWouldBlock = New("operation would block", errno.EWOULDBLOCK)
 )
 
-// FromHost translates a unix.Errno to a corresponding Error value.
-func FromHost(err unix.Errno) *Error {
+// FromHost translates a hostunix.Errno to a corresponding Error value.
+func FromHost(err hostunix.Errno) *Error {
 	got := getHostTranslation(err)
 	if got == nil {
 		panic(fmt.Sprintf("unknown host errno %q (%d)", err.Error(), err))
@@ -256,7 +256,7 @@ func FromHost(err unix.Errno) *Error {
 
 // IsValid checks if the given errno is a valid errno which can be translated
 // to an Error.
-func IsValid(err unix.Errno) bool {
+func IsValid(err hostunix.Errno) bool {
 	return getHostTranslation(err) != nil
 }
 
@@ -269,15 +269,15 @@ func FromError(err error) *Error {
 	}
 
 	switch e := err.(type) {
-	case unix.Errno:
+	case hostunix.Errno:
 		return FromHost(e)
 	case *errors.Error:
 		if linuxerr.IsRestartError(e) {
 			return ErrInterrupted
 		}
-		return FromHost(unix.Errno(e.Errno()))
+		return FromHost(hostunix.Errno(e.Errno()))
 	case safecopy.SegvError, safecopy.BusError, safecopy.AlignmentError:
-		return FromHost(unix.EFAULT)
+		return FromHost(hostunix.EFAULT)
 	}
 
 	msg := fmt.Sprintf("err: %s type: %T", err.Error(), err)

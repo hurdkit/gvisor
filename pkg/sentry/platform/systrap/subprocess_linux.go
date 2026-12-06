@@ -21,9 +21,9 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/bpf"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/stubfilter"
@@ -40,7 +40,7 @@ func createStub() (*thread, error) {
 	// transitively) will be killed as well. It's simply not possible to
 	// safely handle a single stub getting killed: the exact state of
 	// execution is unknown and not recoverable.
-	t, err := attachedThread(unix.CLONE_FILES | uintptr(unix.SIGCHLD))
+	t, err := attachedThread(hostunix.CLONE_FILES | uintptr(hostunix.SIGCHLD))
 	if err != nil {
 		return nil, err
 	}
@@ -74,17 +74,17 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	var (
 		pid   uintptr
 		ppid  uintptr
-		errno unix.Errno
+		errno hostunix.Errno
 	)
 
 	// Remember the current ppid for the pdeathsig race.
-	ppid, _ = hostsyscall.RawSyscall(unix.SYS_GETPID, 0, 0, 0)
+	ppid, _ = hostsyscall.RawSyscall(hostunix.SYS_GETPID, 0, 0, 0)
 
 	// Among other things, beforeFork masks all signals.
 	beforeFork()
 
 	// Do the clone.
-	pid, errno = hostsyscall.RawSyscall(unix.SYS_CLONE, flags, 0, 0)
+	pid, errno = hostsyscall.RawSyscall(hostunix.SYS_CLONE, flags, 0, 0)
 	if errno != 0 {
 		afterFork()
 		return nil, errno
@@ -102,14 +102,14 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 		}
 		if sig, err := t.wait(stopped); err != nil {
 			return nil, fmt.Errorf("wait failed: %w", err)
-		} else if sig != unix.SIGSTOP {
+		} else if sig != hostunix.SIGSTOP {
 			return nil, fmt.Errorf("wait failed: expected SIGSTOP, got %v", sig)
 		}
 		if err := t.attach(); err != nil {
 			return nil, err
 		}
 		t.grabInitRegs()
-		_, err := t.syscallIgnoreInterrupt(&t.initRegs, unix.SYS_MUNMAP,
+		_, err := t.syscallIgnoreInterrupt(&t.initRegs, hostunix.SYS_MUNMAP,
 			arch.SyscallArgument{Value: stubROMapEnd},
 			arch.SyscallArgument{Value: maximumUserAddress - stubROMapEnd})
 		if err != nil {
@@ -123,8 +123,8 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	// prevents the stub from getting PTY job control signals intended only
 	// for the sentry process. We must call this before restoring signal
 	// mask.
-	if errno := hostsyscall.RawSyscallErrno(unix.SYS_SETSID, 0, 0, 0); errno != 0 {
-		hostsyscall.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+	if errno := hostsyscall.RawSyscallErrno(hostunix.SYS_SETSID, 0, 0, 0); errno != 0 {
+		hostsyscall.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// afterForkInChild resets all signals to their default dispositions
@@ -132,13 +132,13 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	afterForkInChild()
 
 	if errno := sysmsgSigactions(stubSysmsgStart); errno != 0 {
-		hostsyscall.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+		hostsyscall.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// Explicitly unmask all signals to ensure that the tracer can see
 	// them.
 	if errno := unmaskAllSignals(); errno != 0 {
-		hostsyscall.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+		hostsyscall.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// Enable CPUID faulting before installing the seccomp filter, so that
@@ -148,7 +148,7 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	// Set an aggressive BPF filter for the stub and all its children. See
 	// stubfilter.StubProcess.
 	if errno := seccomp.SetFilterInChild(instrs); errno != 0 {
-		hostsyscall.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+		hostsyscall.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// Call the stub; should not return.
@@ -169,11 +169,11 @@ func detachForked(pid uintptr) error {
 	// pending `SIGSTOP`.
 	if sig, err := child.wait(stopped); err != nil {
 		return fmt.Errorf("cannot wait for the first stop of the new process: %w", err)
-	} else if sig != unix.SIGSTOP {
+	} else if sig != hostunix.SIGSTOP {
 		child.destroy()
 		return fmt.Errorf("first stop of the new process: expected SIGSTOP, got %v", sig)
 	}
-	if errno := hostsyscall.RawSyscallErrno(unix.SYS_PTRACE, unix.PTRACE_DETACH, uintptr(child.tid), 0); errno != 0 {
+	if errno := hostsyscall.RawSyscallErrno(hostunix.SYS_PTRACE, hostunix.PTRACE_DETACH, uintptr(child.tid), 0); errno != 0 {
 		return fmt.Errorf("cannot detach from the new process: %w", errno)
 	}
 	return nil
@@ -204,8 +204,8 @@ func (t *thread) createStub() (*thread, error) {
 	// itself with SIGSTOP.
 	//
 	// See above re: SIGKILL.
-	cloneRegs := createSyscallRegs(&regs, unix.SYS_CLONE,
-		arch.SyscallArgument{Value: uintptr(unix.CLONE_FILES | unix.CLONE_PARENT | uintptr(unix.SIGCHLD))})
+	cloneRegs := createSyscallRegs(&regs, hostunix.SYS_CLONE,
+		arch.SyscallArgument{Value: uintptr(hostunix.CLONE_FILES | hostunix.CLONE_PARENT | uintptr(hostunix.SIGCHLD))})
 	_, childPID, err := t.syscall(&cloneRegs)
 	if err != nil {
 		return nil, fmt.Errorf("creating stub process: %w", err)

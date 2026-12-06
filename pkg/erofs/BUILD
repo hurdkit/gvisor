@@ -15,6 +15,7 @@ go_library(
     marshal = True,
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/cleanup",
         "//pkg/errors/linuxerr",

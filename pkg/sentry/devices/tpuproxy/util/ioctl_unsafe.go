@@ -18,7 +18,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/exp/constraints"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // IOCTLInvokePtrArg makes ioctl syscalls with the command of the integer type
@@ -29,7 +29,7 @@ func IOCTLInvokePtrArg[Cmd constraints.Integer, Params any](hostFd int32, cmd Cm
 
 // IOCTLInvoke makes ioctl syscalls with the arg of the integer type.
 func IOCTLInvoke[Cmd, Arg constraints.Integer](hostFd int32, cmd Cmd, arg Arg) (uintptr, error) {
-	n, _, errno := unix.RawSyscall(unix.SYS_IOCTL, uintptr(hostFd), uintptr(cmd), uintptr(arg))
+	n, _, errno := hostunix.RawSyscall(hostunix.SYS_IOCTL, uintptr(hostFd), uintptr(cmd), uintptr(arg))
 	if errno != 0 {
 		return n, errno
 	}

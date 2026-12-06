@@ -14,6 +14,7 @@ go_library(
     ],
     visibility = ["//pkg/sentry/platform/systrap:__pkg__"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",

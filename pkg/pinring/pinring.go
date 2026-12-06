@@ -36,7 +36,7 @@ package pinring
 import (
 	"sync"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -66,7 +66,7 @@ func (r *PinRing) Add(fd int) {
 	if !r.Exists() {
 		return
 	}
-	dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+	dup, err := hostunix.FcntlInt(uintptr(fd), hostunix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		log.Warningf("PERF: Pin ring: cannot dup FD %d, not pinning it: %v", fd, err)
 		return
@@ -92,13 +92,13 @@ func (r *PinRing) Finalize() error {
 	}
 	r.finalized = true
 	log.Debugf("Pin ring: finalizing with %d FDs (ring at FD %d)", len(r.fds), r.FD)
-	defer unix.Close(r.FD)
+	defer hostunix.Close(r.FD)
 	if len(r.fds) == 0 {
 		return nil
 	}
 	err := registerFiles(r.FD, r.fds)
 	for _, fd := range r.fds {
-		unix.Close(int(fd))
+		hostunix.Close(int(fd))
 	}
 	return err
 }

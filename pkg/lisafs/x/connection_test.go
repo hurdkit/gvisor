@@ -18,9 +18,9 @@ import (
 	"reflect"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -133,7 +133,7 @@ func TestMountTwice(t *testing.T) {
 			req  lisafs.MountReq
 			resp lisafs.MountResp
 		)
-		if err := c.SndRcvMessage(lisafs.Mount, uint32(req.SizeBytes()), req.MarshalBytes, resp.CheckedUnmarshal, nil, req.String, resp.String); err != unix.EBUSY {
+		if err := c.SndRcvMessage(lisafs.Mount, uint32(req.SizeBytes()), req.MarshalBytes, resp.CheckedUnmarshal, nil, req.String, resp.String); err != hostunix.EBUSY {
 			t.Errorf("second Mount got error %v, want EBUSY", err)
 		}
 	})
@@ -143,7 +143,7 @@ func TestUnsupportedMessage(t *testing.T) {
 	unsupportedM := lisafs.MID(len(handlers))
 	var em lisafs.EmptyMessage
 	runServerClient(t, func(c *lisafs.Client) {
-		if err := c.SndRcvMessage(unsupportedM, uint32(em.SizeBytes()), em.MarshalBytes, em.CheckedUnmarshal, nil, em.String, em.String); err != unix.EOPNOTSUPP {
+		if err := c.SndRcvMessage(unsupportedM, uint32(em.SizeBytes()), em.MarshalBytes, em.CheckedUnmarshal, nil, em.String, em.String); err != hostunix.EOPNOTSUPP {
 			t.Errorf("expected EOPNOTSUPP but got err: %v", err)
 		}
 	})
@@ -152,7 +152,7 @@ func TestUnsupportedMessage(t *testing.T) {
 func dynamicMsgHandler(c *lisafs.Connection, comm lisafs.Communicator, payloadLen uint32) (uint32, error) {
 	var req lisafs.MsgDynamic
 	if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	// Just echo back the message.
@@ -198,7 +198,7 @@ func versionHandler(c *lisafs.Connection, comm lisafs.Communicator, payloadLen u
 	// pointer to those. Might be tempting to reuse above variables, but don't.
 	var rv lisafs.P9Version
 	if _, ok := rv.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-		return 0, unix.EIO
+		return 0, hostunix.EIO
 	}
 
 	// Create a new response.
@@ -262,31 +262,31 @@ func TestWalkMultipleResponseValidation(t *testing.T) {
 			name:      "more inodes than path components",
 			status:    lisafs.WalkSuccess,
 			numInodes: 3,
-			wantErr:   unix.EIO,
+			wantErr:   hostunix.EIO,
 		},
 		{
 			name:      "success with fewer inodes than path components",
 			status:    lisafs.WalkSuccess,
 			numInodes: 1,
-			wantErr:   unix.EIO,
+			wantErr:   hostunix.EIO,
 		},
 		{
 			name:      "component does not exist with all inodes",
 			status:    lisafs.WalkComponentDoesNotExist,
 			numInodes: 2,
-			wantErr:   unix.EIO,
+			wantErr:   hostunix.EIO,
 		},
 		{
 			name:      "component symlink with more inodes than path components",
 			status:    lisafs.WalkComponentSymlink,
 			numInodes: 3,
-			wantErr:   unix.EIO,
+			wantErr:   hostunix.EIO,
 		},
 		{
 			name:      "unknown status",
 			status:    lisafs.WalkComponentSymlink + 1,
 			numInodes: 1,
-			wantErr:   unix.EIO,
+			wantErr:   hostunix.EIO,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -314,7 +314,7 @@ func TestWalkMultipleResponseValidation(t *testing.T) {
 			walkHandlers[lisafs.Close] = func(c *lisafs.Connection, comm lisafs.Communicator, payloadLen uint32) (uint32, error) {
 				var req lisafs.CloseReq
 				if _, ok := req.CheckedUnmarshal(comm.PayloadBuf(payloadLen)); !ok {
-					return 0, unix.EIO
+					return 0, hostunix.EIO
 				}
 				closedMu.Lock()
 				defer closedMu.Unlock()
@@ -392,7 +392,7 @@ func (fd *unlinkRaceFD) allocateChild(name string) *unlinkRaceFD {
 
 // Open implements lisafs.ControlFDImpl.Open.
 func (fd *unlinkRaceFD) Open(flags uint32) (*lisafs.OpenFD, int, error) {
-	return nil, -1, unix.EPERM
+	return nil, -1, hostunix.EPERM
 }
 
 // Unlink implements lisafs.ControlFDImpl.Unlink.
@@ -482,7 +482,7 @@ func TestUnlinkCloseRace(t *testing.T) {
 		unlinkWg.Add(1)
 		go func() {
 			defer unlinkWg.Done()
-			if err := rootFD.UnlinkAt(ctx, "dir", unix.AT_REMOVEDIR); err != nil {
+			if err := rootFD.UnlinkAt(ctx, "dir", hostunix.AT_REMOVEDIR); err != nil {
 				t.Errorf("UnlinkAt(\"dir\") failed: %v", err)
 			}
 		}()
@@ -501,8 +501,8 @@ func TestUnlinkCloseRace(t *testing.T) {
 
 		// retainedSubFD's node must have been marked deleted by UnlinkAtHandler, so
 		// OpenAt on it must return EINVAL rather than reaching unlinkRaceFD.Open (EPERM).
-		if _, _, err := retainedClientFD.OpenAt(ctx, unix.O_RDONLY); err != unix.EINVAL {
-			t.Errorf("OpenAt on child under unlinked node got err = %v, want %v (EINVAL)", err, unix.EINVAL)
+		if _, _, err := retainedClientFD.OpenAt(ctx, hostunix.O_RDONLY); err != hostunix.EINVAL {
+			t.Errorf("OpenAt on child under unlinked node got err = %v, want %v (EINVAL)", err, hostunix.EINVAL)
 		}
 	})
 }

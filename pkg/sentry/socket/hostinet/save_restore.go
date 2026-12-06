@@ -18,8 +18,8 @@ import (
 	"context"
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -63,7 +63,7 @@ func (s *Socket) beforeSave() {
 	if s.fd < 0 {
 		return
 	}
-	accepting, err := unix.GetsockoptInt(s.fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
+	accepting, err := hostunix.GetsockoptInt(s.fd, hostunix.SOL_SOCKET, hostunix.SO_ACCEPTCONN)
 	if err != nil || accepting == 0 {
 		return
 	}
@@ -76,18 +76,18 @@ func (s *Socket) beforeSave() {
 		addr:    addr,
 		backlog: s.listenBacklog.Load(),
 	}
-	if v, err := unix.GetsockoptInt(s.fd, unix.SOL_SOCKET, unix.SO_REUSEADDR); err == nil {
+	if v, err := hostunix.GetsockoptInt(s.fd, hostunix.SOL_SOCKET, hostunix.SO_REUSEADDR); err == nil {
 		l.reuseAddr = int32(v)
 	}
-	if v, err := unix.GetsockoptInt(s.fd, unix.SOL_SOCKET, unix.SO_REUSEPORT); err == nil {
+	if v, err := hostunix.GetsockoptInt(s.fd, hostunix.SOL_SOCKET, hostunix.SO_REUSEPORT); err == nil {
 		l.reusePort = int32(v)
 	}
-	if s.family == unix.AF_INET6 {
-		if v, err := unix.GetsockoptInt(s.fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY); err == nil {
+	if s.family == hostunix.AF_INET6 {
+		if v, err := hostunix.GetsockoptInt(s.fd, hostunix.IPPROTO_IPV6, hostunix.IPV6_V6ONLY); err == nil {
 			l.v6Only = int32(v)
 		}
 	}
-	if dev, err := unix.GetsockoptString(s.fd, unix.SOL_SOCKET, unix.SO_BINDTODEVICE); err == nil {
+	if dev, err := hostunix.GetsockoptString(s.fd, hostunix.SOL_SOCKET, hostunix.SO_BINDTODEVICE); err == nil {
 		l.bindToDevice = dev
 	}
 	s.savedListener = l
@@ -126,44 +126,44 @@ func restoreListeners() {
 // continues with other sockets.
 func (s *Socket) restoreListener() error {
 	l := s.savedListener
-	fd, err := unix.Socket(s.family, int(s.stype)|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, s.protocol)
+	fd, err := hostunix.Socket(s.family, int(s.stype)|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, s.protocol)
 	if err != nil {
 		return fmt.Errorf("creating socket: %w", err)
 	}
 	if l.reuseAddr != 0 {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, int(l.reuseAddr)); err != nil {
-			_ = unix.Close(fd)
+		if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_REUSEADDR, int(l.reuseAddr)); err != nil {
+			_ = hostunix.Close(fd)
 			return fmt.Errorf("setting SO_REUSEADDR: %w", err)
 		}
 	}
 	if l.reusePort != 0 {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEPORT, int(l.reusePort)); err != nil {
-			_ = unix.Close(fd)
+		if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_REUSEPORT, int(l.reusePort)); err != nil {
+			_ = hostunix.Close(fd)
 			return fmt.Errorf("setting SO_REUSEPORT: %w", err)
 		}
 	}
-	if s.family == unix.AF_INET6 {
-		if err := unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, int(l.v6Only)); err != nil {
-			_ = unix.Close(fd)
+	if s.family == hostunix.AF_INET6 {
+		if err := hostunix.SetsockoptInt(fd, hostunix.IPPROTO_IPV6, hostunix.IPV6_V6ONLY, int(l.v6Only)); err != nil {
+			_ = hostunix.Close(fd)
 			return fmt.Errorf("setting IPV6_V6ONLY: %w", err)
 		}
 	}
 	if l.bindToDevice != "" {
-		if err := unix.SetsockoptString(fd, unix.SOL_SOCKET, unix.SO_BINDTODEVICE, l.bindToDevice); err != nil {
-			_ = unix.Close(fd)
+		if err := hostunix.SetsockoptString(fd, hostunix.SOL_SOCKET, hostunix.SO_BINDTODEVICE, l.bindToDevice); err != nil {
+			_ = hostunix.Close(fd)
 			return fmt.Errorf("setting SO_BINDTODEVICE to %q: %w", l.bindToDevice, err)
 		}
 	}
 	if err := bind(fd, l.addr); err != nil {
-		_ = unix.Close(fd)
+		_ = hostunix.Close(fd)
 		return fmt.Errorf("binding: %w", err)
 	}
-	if err := unix.Listen(fd, int(l.backlog)); err != nil {
-		_ = unix.Close(fd)
+	if err := hostunix.Listen(fd, int(l.backlog)); err != nil {
+		_ = hostunix.Close(fd)
 		return fmt.Errorf("listening: %w", err)
 	}
 	if err := fdnotifier.AddFD(int32(fd), &s.queue); err != nil {
-		_ = unix.Close(fd)
+		_ = hostunix.Close(fd)
 		return fmt.Errorf("registering with fdnotifier: %w", err)
 	}
 	s.fd = fd

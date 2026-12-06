@@ -27,7 +27,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -172,12 +172,12 @@ func (n *Netgofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subc
 		if config.CgoEnabled {
 			log.Warningf("PERF: Need to re-exec in order to drop capabilities, due to cgo build. This slows down gVisor startup. Use a pure-Go gVisor build for faster startup.")
 			// Clear FD_CLOEXEC so udsFD and passtFD survive re-exec.
-			if _, _, errno := unix.RawSyscall(unix.SYS_FCNTL, uintptr(n.udsFD), unix.F_SETFD, 0); errno != 0 {
+			if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(n.udsFD), hostunix.F_SETFD, 0); errno != 0 {
 				n.closeFDs()
 				return util.Errorf("error clearing CLOEXEC on udsFD: %v", errno)
 			}
 			if n.passtFD >= 0 {
-				if _, _, errno := unix.RawSyscall(unix.SYS_FCNTL, uintptr(n.passtFD), unix.F_SETFD, 0); errno != 0 {
+				if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(n.passtFD), hostunix.F_SETFD, 0); errno != 0 {
 					n.closeFDs()
 					return util.Errorf("error clearing CLOEXEC on passtFD: %v", errno)
 				}
@@ -207,10 +207,10 @@ func (n *Netgofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subc
 // on error paths before the FDs are handed to a run mode.
 func (n *Netgofer) closeFDs() {
 	if n.udsFD >= 0 {
-		_ = unix.Close(n.udsFD)
+		_ = hostunix.Close(n.udsFD)
 	}
 	if n.passtFD >= 0 {
-		_ = unix.Close(n.passtFD)
+		_ = hostunix.Close(n.passtFD)
 	}
 }
 
@@ -255,7 +255,7 @@ func (n *Netgofer) runProxyMode(conf *config.Config) subcommands.ExitStatus {
 		st.Close()
 		wg.Wait()
 		st.Wait()
-		_ = unix.Close(n.udsFD)
+		_ = hostunix.Close(n.udsFD)
 	}()
 
 	if n.mtu <= 0 {
@@ -540,7 +540,7 @@ func (n *Netgofer) handleOutboundUDPRequest(ctx context.Context, wg *sync.WaitGr
 func disableUDPBroadcastControl(_, _ string, c syscall.RawConn) error {
 	var sockoptErr error
 	if err := c.Control(func(fd uintptr) {
-		sockoptErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_BROADCAST, 0)
+		sockoptErr = hostunix.SetsockoptInt(int(fd), hostunix.SOL_SOCKET, hostunix.SO_BROADCAST, 0)
 	}); err != nil {
 		return err
 	}

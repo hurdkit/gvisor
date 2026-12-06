@@ -17,8 +17,8 @@ package slimvm
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
 
@@ -49,8 +49,8 @@ func printHex(title []byte, val uint64) {
 		val = val >> 4
 	}
 	str[17] = '\n'
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&str[0])), 18)
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&str[0])), 18)
 }
 
 // bluepillDieCleanly reports a fatal condition encountered inside
@@ -65,9 +65,9 @@ func printHex(title []byte, val uint64) {
 //
 //go:nosplit
 func bluepillDieCleanly(msg []byte, status uint64) {
-	hostsyscall.RawSyscallErrno(unix.SYS_WRITE, uintptr(unix.Stderr), uintptr(unsafe.Pointer(&msg[0])), uintptr(len(msg)))
+	hostsyscall.RawSyscallErrno(hostunix.SYS_WRITE, uintptr(hostunix.Stderr), uintptr(unsafe.Pointer(&msg[0])), uintptr(len(msg)))
 	printHex(dieStatusTitle, status)
-	hostsyscall.RawSyscallErrno(unix.SYS_EXIT_GROUP, 99, 0, 0)
+	hostsyscall.RawSyscallErrno(hostunix.SYS_EXIT_GROUP, 99, 0, 0)
 }
 
 var dieStatusTitle = []byte("slimvm: fatal in bluepillHandler, status =")
@@ -139,28 +139,28 @@ func bluepillHandler(context unsafe.Pointer) {
 	}
 
 	for {
-		switch errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, slimvmFD, _SLIMVM_RUN, uintptr(unsafe.Pointer(&c.vmxConfig))); errno {
+		switch errno := hostsyscall.RawSyscallErrno(hostunix.SYS_IOCTL, slimvmFD, _SLIMVM_RUN, uintptr(unsafe.Pointer(&c.vmxConfig))); errno {
 		case 0: // Expected case.
-		case unix.EINTR:
+		case hostunix.EINTR:
 			// _SLIMVM_RUN can be interrupted by host signals such as
 			// SIGPROF. SIG_BOUNCE is consumed and injected by the SlimVM
 			// kernel module, including interrupt-window handling, so HR3
 			// should not dequeue it here.
 			continue // Rerun vCPU.
-		case unix.EFAULT:
+		case hostunix.EFAULT:
 			// If a fault is not serviceable due to the host
 			// backing pages having page permissions, instead of an
 			// MMIO exit we receive EFAULT from the run ioctl. We
 			// always inject an NMI here since we may be in kernel
 			// mode and have interrupts disabled.
 			if errno := hostsyscall.RawSyscallErrno(
-				unix.SYS_IOCTL,
+				hostunix.SYS_IOCTL,
 				slimvmFD,
 				_SLIMVM_NMI, uintptr(unsafe.Pointer(&c.vmxConfig.vcpu))); errno != 0 {
 				bluepillDieCleanly(dieMsgNMIInjection, uint64(errno))
 			}
 			continue // Rerun vCPU.
-		case unix.ENOMEM:
+		case hostunix.ENOMEM:
 			// OOM happened. Trigger the OOM killer in HR3.
 			for i := 0; i < nrDummyBytes; i += 4096 {
 				dummyBytes[i] = 0xff
@@ -169,16 +169,16 @@ func bluepillHandler(context unsafe.Pointer) {
 			// We failed to trigger the OOM killer. It's possible that we have
 			// the enough memory now. Release the dummy bytes and try again.
 			if errno := hostsyscall.RawSyscallErrno(
-				unix.SYS_MADVISE,
+				hostunix.SYS_MADVISE,
 				uintptr(unsafe.Pointer(&dummyBytes[0])),
 				uintptr(nrDummyBytes),
-				unix.MADV_DONTNEED); errno != 0 {
+				hostunix.MADV_DONTNEED); errno != 0 {
 				bluepillDieCleanly(dieMsgOOMRelease, uint64(errno))
 			}
 
-			var now unix.Timeval
+			var now hostunix.Timeval
 			if errno := hostsyscall.RawSyscallErrno(
-				unix.SYS_GETTIMEOFDAY,
+				hostunix.SYS_GETTIMEOFDAY,
 				uintptr(unsafe.Pointer(&now)),
 				0, 0); errno != 0 {
 				bluepillDieCleanly(dieMsgOOMTime, uint64(errno))
@@ -247,5 +247,5 @@ func bluepillHandler(context unsafe.Pointer) {
 }
 
 func init() {
-	dummyBytes, _ = unix.Mmap(-1, 0, nrDummyBytes, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANONYMOUS|unix.MAP_PRIVATE)
+	dummyBytes, _ = hostunix.MmapN(-1, 0, nrDummyBytes, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE)
 }

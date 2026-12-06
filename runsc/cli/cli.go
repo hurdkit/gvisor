@@ -28,8 +28,8 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/coverage"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/refs"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -254,7 +254,7 @@ func Run(sidecar *gvisorbinaries.Binary, commands map[util.SubCommand]string, he
 		// want with them. Since Docker and Containerd both eat boot's stderr, we
 		// dup our stderr to the provided log FD so that panics will appear in the
 		// logs, rather than just disappear.
-		if err := unix.Dup3(fd, int(os.Stderr.Fd()), 0); err != nil {
+		if err := hostunix.Dup3(fd, int(os.Stderr.Fd()), 0); err != nil {
 			util.Fatalf("error dup'ing fd %d to stderr: %v", fd, err)
 		}
 	} else if conf.AlsoLogToStderr {
@@ -303,13 +303,13 @@ func Run(sidecar *gvisorbinaries.Binary, commands map[util.SubCommand]string, he
 		// SIGTERM is sent to all processes if a test exceeds its
 		// timeout and this case is handled by syscall_test_runner.
 		log.Warningf("Block the TERM signal. This is only safe in tests!")
-		signal.Ignore(unix.SIGTERM)
+		signal.Ignore(hostunix.SIGTERM)
 	}
 
 	// Call the subcommand and pass in the configuration.
 	var (
 		subCmdCode subcommands.ExitStatus
-		ws         unix.WaitStatus
+		ws         hostunix.WaitStatus
 	)
 	if subCmd != nil {
 		subCmdCode = subCmd.Execute(context.Background(), subCmdFlags, conf, &ws)

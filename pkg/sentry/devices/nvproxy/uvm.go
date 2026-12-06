@@ -17,13 +17,13 @@ package nvproxy
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -52,7 +52,7 @@ func (dev *uvmDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dentry
 		return nil, err
 	}
 	if err := fdnotifier.AddFD(fd.hostFD, &fd.queue); err != nil {
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, vfsd, &vfs.FileDescriptionOptions{
@@ -60,7 +60,7 @@ func (dev *uvmDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dentry
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(fd.hostFD)
-		unix.Close(int(fd.hostFD))
+		hostunix.Close(int(fd.hostFD))
 		return nil, err
 	}
 	fd.memmapFile.SetFD(int(fd.hostFD))
@@ -186,7 +186,7 @@ type uvmIoctlState struct {
 }
 
 func uvmIoctlNoParams(ui *uvmIoctlState) (uintptr, error) {
-	n, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(ui.hostFD), uintptr(ui.cmd), 0 /* params */)
+	n, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(ui.hostFD), uintptr(ui.cmd), 0 /* params */)
 	if errno != 0 {
 		return n, errno
 	}

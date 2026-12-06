@@ -24,7 +24,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/flag"
@@ -272,7 +272,7 @@ func parseBwrapArgs(bwrapArgs []string) (*bwrapConfig, error) {
 // Execute implements subcommands.Command.Execute.
 func (c *Cli) Execute(ctx context.Context, f *flag.FlagSet, args ...any) subcommands.ExitStatus {
 	conf := args[0].(*config.Config)
-	waitStatus := args[1].(*unix.WaitStatus)
+	waitStatus := args[1].(*hostunix.WaitStatus)
 
 	// The bwrap arguments follow the subcommand name, which is the first
 	// argument after the global flags. When runsc runs as "bwrap",

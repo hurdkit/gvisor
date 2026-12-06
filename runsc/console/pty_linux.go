@@ -20,13 +20,13 @@ package console
 import (
 	"os"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // StdioIsPty returns true if all stdio FDs are ptys.
 func StdioIsPty() bool {
 	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
-		if _, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS); err != nil {
+		if _, err := hostunix.IoctlGetTermios(int(f.Fd()), hostunix.TCGETS); err != nil {
 			return false
 		}
 	}

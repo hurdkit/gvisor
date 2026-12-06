@@ -15,8 +15,8 @@
 package kvm
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -24,7 +24,7 @@ import (
 // KVM platform.
 func (k *KVM) archSyscallFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_ARCH_PRCTL: seccomp.Or{
+		hostunix.SYS_ARCH_PRCTL: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.EqualTo(linux.ARCH_GET_FS),
 			},
@@ -32,7 +32,7 @@ func (k *KVM) archSyscallFilters() seccomp.SyscallRules {
 				seccomp.EqualTo(linux.ARCH_GET_GS),
 			},
 		},
-		unix.SYS_IOCTL: seccomp.Or{
+		hostunix.SYS_IOCTL: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.EqualTo(KVM_INTERRUPT),
@@ -60,8 +60,8 @@ func (k *KVM) archSyscallFilters() seccomp.SyscallRules {
 // hottestSyscalls returns the list of hot syscalls for the KVM platform.
 func hottestSyscalls() []uintptr {
 	return []uintptr{
-		unix.SYS_FUTEX,
-		unix.SYS_IOCTL,
-		unix.SYS_RT_SIGRETURN,
+		hostunix.SYS_FUTEX,
+		hostunix.SYS_IOCTL,
+		hostunix.SYS_RT_SIGRETURN,
 	}
 }

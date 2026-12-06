@@ -21,10 +21,10 @@ import (
 	"slices"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // FillDeviceRemapIDsFromMinor fills all DeviceRemapID fields in ids based on
@@ -36,23 +36,23 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 
 	var ctlFD uintptr
 	if ctlDevClient != nil {
-		fd, err := ctlDevClient.OpenAt(ctx, "nvidiactl", unix.O_RDONLY)
+		fd, err := ctlDevClient.OpenAt(ctx, "nvidiactl", hostunix.O_RDONLY)
 		if err != nil {
 			return fmt.Errorf("failed to open nvidiactl: %w", err)
 		}
 		ctlFD = uintptr(fd)
 	} else {
-		fd, err := unix.Openat(-1, "/dev/nvidiactl", unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+		fd, err := hostunix.Openat(-1, "/dev/nvidiactl", hostunix.O_RDONLY|hostunix.O_NOFOLLOW, 0)
 		if err != nil {
 			return fmt.Errorf("failed to open nvidiactl: %w", err)
 		}
 		ctlFD = uintptr(fd)
 	}
-	defer unix.Close(int(ctlFD))
+	defer hostunix.Close(int(ctlFD))
 
 	// Minor => PCIVendorID, PCIDeviceID, GPUID
 	var cardInfos [nvgpu.NV_MAX_DEVICES]nvgpu.IoctlCardInfo
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_CARD_INFO, uint32(unsafe.Sizeof(cardInfos))), uintptr(unsafe.Pointer(&cardInfos))); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_CARD_INFO, uint32(unsafe.Sizeof(cardInfos))), uintptr(unsafe.Pointer(&cardInfos))); errno != 0 {
 		return fmt.Errorf("NV_ESC_CARD_INFO failed: %w", errno)
 	}
 	cardInfoFromMinor := make(map[uint32]*nvgpu.IoctlCardInfo)
@@ -75,7 +75,7 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 
 	// GPUID => DeviceInstance, SubDeviceInstance
 	var allocParams nvgpu.NVOS64_PARAMETERS
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_ALLOC, uint32(unsafe.Sizeof(allocParams))), uintptr(unsafe.Pointer(&allocParams))); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_ALLOC, uint32(unsafe.Sizeof(allocParams))), uintptr(unsafe.Pointer(&allocParams))); errno != 0 {
 		return fmt.Errorf("failed to allocate root client: %w", errno)
 	}
 	if allocParams.Status != nvgpu.NV_OK {
@@ -94,7 +94,7 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 			Params:     p64FromPtr(unsafe.Pointer(&idInfoParams)),
 			ParamsSize: uint32(unsafe.Sizeof(idInfoParams)),
 		}
-		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
 			return fmt.Errorf("NV0000_CTRL_CMD_GPU_GET_ID_INFO for minor=%d gpuId=%#x failed: %w", id.Minor, id.GPUID, errno)
 		}
 		if ctrlParams.Status != nvgpu.NV_OK {
@@ -119,7 +119,7 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 		Params:     p64FromPtr(unsafe.Pointer(&attachIDsParams)),
 		ParamsSize: uint32(unsafe.Sizeof(attachIDsParams)),
 	}
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
 		return fmt.Errorf("NV0000_CTRL_CMD_GPU_ATTACH_IDS failed: %w", errno)
 	}
 	if ctrlParams.Status != nvgpu.NV_OK {
@@ -137,7 +137,7 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 			Params:     p64FromPtr(unsafe.Pointer(&getUUIDParams)),
 			ParamsSize: uint32(unsafe.Sizeof(getUUIDParams)),
 		}
-		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_RM_CONTROL, uint32(unsafe.Sizeof(ctrlParams))), uintptr(unsafe.Pointer(&ctrlParams))); errno != 0 {
 			return fmt.Errorf("NV0000_CTRL_CMD_GPU_GET_UUID_FROM_GPU_ID for minor=%d gpuId=%#x failed: %w", id.Minor, id.GPUID, errno)
 		}
 		if ctrlParams.Status != nvgpu.NV_OK {
@@ -171,7 +171,7 @@ func (c *capturedRmAllocParams) restore() error {
 	}
 
 	h := ioctlParams.HObjectNew
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(c.fd.hostFD), frontendIoctlCmd(nvgpu.NV_ESC_RM_ALLOC, nvgpu.SizeofNVOS64Parameters), uintptr(unsafe.Pointer(&ioctlParams))); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(c.fd.hostFD), frontendIoctlCmd(nvgpu.NV_ESC_RM_ALLOC, nvgpu.SizeofNVOS64Parameters), uintptr(unsafe.Pointer(&ioctlParams))); errno != 0 {
 		return errno
 	}
 	if ioctlParams.Status != 0 {

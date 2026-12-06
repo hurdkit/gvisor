@@ -15,7 +15,7 @@
 package stateio
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // This file contains utilities for implementers of AsyncReader and
@@ -54,7 +54,7 @@ func (NoRegisterClientFD) RegisterSourceFD(fd int32, size uint64, settings []Cli
 type LocalClientRanges struct {
 	// At most one of the following is non-nil:
 	Mapping []byte
-	Iovecs  []unix.Iovec
+	Iovecs  []hostunix.Iovec
 }
 
 // LocalClientMapping returns a LocalClientRanges representing the given
@@ -65,7 +65,7 @@ func LocalClientMapping(m []byte) LocalClientRanges {
 
 // LocalClientMappings returns a LocalClientRanges representing the given
 // mappings.
-func LocalClientMappings(iovecs []unix.Iovec) LocalClientRanges {
+func LocalClientMappings(iovecs []hostunix.Iovec) LocalClientRanges {
 	return LocalClientRanges{Iovecs: iovecs}
 }
 
@@ -105,7 +105,7 @@ func (r *LocalClientRanges) DropFirst(n uint64) (r2 LocalClientRanges) {
 			r2.Mapping = m
 			return
 		}
-		r2.Iovecs = append(r2.Iovecs, unix.Iovec{
+		r2.Iovecs = append(r2.Iovecs, hostunix.Iovec{
 			Base: &m[0],
 			Len:  uint64(len(m)),
 		})

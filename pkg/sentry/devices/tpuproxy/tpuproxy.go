@@ -26,10 +26,10 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/tpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fspath"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/accel"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/vfio"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -60,7 +60,7 @@ func RegisterTPUv4Device(ctx context.Context, creds *auth.Credentials, root vfs.
 	pciPath := strings.TrimSuffix(strings.TrimPrefix(linkContent, "../../devices"), fmt.Sprintf("accel/%s", filepath.Base(devPath)))
 	pciDeviceIDPath := path.Join("/sys/devices", pciPath, "device")
 
-	fd, err := unix.Openat(-1, pciDeviceIDPath, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	fd, err := hostunix.Openat(-1, pciDeviceIDPath, hostunix.O_RDONLY|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

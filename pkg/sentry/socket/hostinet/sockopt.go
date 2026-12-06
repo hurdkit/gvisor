@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -178,7 +178,7 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level, name int, optValAddr hostarch
 	if s.fd < 0 {
 		// Reading SO_ERROR after EPOLLERR must still succeed.
 		if level == linux.SOL_SOCKET && name == linux.SO_ERROR {
-			v := primitive.Int32(int32(unix.ECONNRESET))
+			v := primitive.Int32(int32(hostunix.ECONNRESET))
 			return &v, nil
 		}
 		return nil, syserr.ErrConnectionAborted
@@ -266,7 +266,7 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level, name int, opt []byte) *syserr
 	if level == linux.SOL_SOCKET && name == linux.SO_RCVBUFFORCE && !t.HasRootCapability(linux.CAP_NET_ADMIN) {
 		return syserr.ErrNotPermitted
 	}
-	if _, _, errno := unix.Syscall6(unix.SYS_SETSOCKOPT, uintptr(s.fd), uintptr(level), uintptr(name), uintptr(firstBytePtr(opt)), uintptr(len(opt)), 0); errno != 0 {
+	if _, _, errno := hostunix.Syscall6(hostunix.SYS_SETSOCKOPT, uintptr(s.fd), uintptr(level), uintptr(name), uintptr(firstBytePtr(opt)), uintptr(len(opt)), 0); errno != 0 {
 		return syserr.FromError(errno)
 	}
 	return nil

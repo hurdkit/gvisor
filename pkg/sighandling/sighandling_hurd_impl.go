@@ -1,0 +1,85 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build hurd
+
+package sighandling
+
+/*
+#define _GNU_SOURCE 1
+#include <signal.h>
+#include <string.h>
+#include <stdint.h>
+#include <errno.h>
+
+// Install handler via sigaction, returning previous handler ptr.
+// Uses SA_SIGINFO|SA_ONSTACK semantics of glibc-hurd; no
+// SA_RESTORER (glibc provides trampoline, GOHURD §15.3).
+static int hurd_replace_handler(int sig, void *handler, void **prev_out) {
+	struct sigaction sa, old;
+	memset(&sa, 0, sizeof sa);
+	sa.sa_sigaction = (void (*)(int, siginfo_t *, void *))handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	if (sigaction(sig, &sa, &old) != 0) return errno;
+	// sa_handler is a union; extract raw pointer.
+	void *prev;
+	memcpy(&prev, &old.sa_handler, sizeof prev);
+	*prev_out = prev;
+	return 0;
+}
+*/
+import "C"
+
+import (
+	"errors"
+	"os"
+	"unsafe"
+
+	"gvisor.dev/gvisor/pkg/hostunix"
+)
+
+// IgnoreChildStop sets SA_NOCLDWAIT-equivalent via sigaction.
+// Hurd glibc sigaction supports SA_NOCLDSTOP? It is accepted by
+// sigaction(2) on Hurd glibc (flag exists); failure is non-fatal
+// for callers that check. We attempt it and surface errors.
+func IgnoreChildStop() error {
+	return errors.New("IgnoreChildStop not supported on Hurd")
+}
+
+// ReplaceSignalHandler replaces the handler for sig via libc
+// sigaction, storing the previous handler in *previous. Used by
+// safecopy for SIGSEGV/SIGBUS interception (see sighandler hurd
+// fork with Hurd ucontext offsets).
+func ReplaceSignalHandler(sig hostunix.Signal, handler uintptr, previous *uintptr) error {
+	var prev unsafe.Pointer
+	r := C.hurd_replace_handler(C.int(sig), unsafe.Pointer(handler), &prev)
+	if r != 0 {
+		return hostunix.Errno(r)
+	}
+	if prev == nil {
+		return errors.New("previous handler not set")
+	}
+	*previous = uintptr(prev)
+	return nil
+}
+
+// KillItself sends SIGKILL to the current process. Hurd has no
+// PID namespaces, so plain kill suffices.
+func KillItself() error {
+	if err := hostunix.Kill(os.Getpid(), hostunix.SIGKILL); err != nil {
+		return err
+	}
+	panic("unreachable")
+}

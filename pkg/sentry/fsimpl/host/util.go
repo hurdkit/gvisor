@@ -15,29 +15,29 @@
 package host
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
-func toTimespec(ts linux.StatxTimestamp, omit bool) unix.Timespec {
+func toTimespec(ts linux.StatxTimestamp, omit bool) hostunix.Timespec {
 	if omit {
-		return unix.Timespec{
+		return hostunix.Timespec{
 			Sec:  0,
-			Nsec: unix.UTIME_OMIT,
+			Nsec: hostunix.UTIME_OMIT,
 		}
 	}
-	return unix.Timespec{
+	return hostunix.Timespec{
 		Sec:  ts.Sec,
 		Nsec: int64(ts.Nsec),
 	}
 }
 
-func unixToLinuxStatxTimestamp(ts unix.StatxTimestamp) linux.StatxTimestamp {
+func unixToLinuxStatxTimestamp(ts hostunix.StatxTimestamp) linux.StatxTimestamp {
 	return linux.StatxTimestamp{Sec: ts.Sec, Nsec: ts.Nsec}
 }
 
-func timespecToStatxTimestamp(ts unix.Timespec) linux.StatxTimestamp {
+func timespecToStatxTimestamp(ts hostunix.Timespec) linux.StatxTimestamp {
 	return linux.StatxTimestamp{Sec: int64(ts.Sec), Nsec: uint32(ts.Nsec)}
 }
 

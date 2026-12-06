@@ -17,7 +17,7 @@ package stateio
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 )
 
@@ -26,19 +26,19 @@ import (
 // AsyncReader.RegisterDestinationFD() or AsyncWriter.RegisterSourceFD(), and a
 // mapping of that file. The file descriptor should be closed after
 // registration (it may be closed while the mapping is still in use). The
-// mapping should be released with unix.Munmap() when no longer needed.
+// mapping should be released with hostunix.Munmap() when no longer needed.
 func CreateMappedMemoryFD(name string, size int) (int32, []byte, error) {
 	fd, err := memutil.CreateMemFD(name, 0 /* flags */)
 	if err != nil {
 		return -1, nil, fmt.Errorf("failed to create memfd: %w", err)
 	}
-	if err := unix.Ftruncate(fd, int64(size)); err != nil {
-		unix.Close(fd)
+	if err := hostunix.Ftruncate(fd, int64(size)); err != nil {
+		hostunix.Close(fd)
 		return -1, nil, fmt.Errorf("failed to truncate memfd to %d bytes: %w", size, err)
 	}
-	m, err := unix.Mmap(fd, 0 /* offset */, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	m, err := hostunix.MmapN(fd, 0 /* offset */, size, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 	if err != nil {
-		unix.Close(fd)
+		hostunix.Close(fd)
 		return -1, nil, fmt.Errorf("failed to mmap memfd of size %d bytes: %w", size, err)
 	}
 	return int32(fd), m, nil

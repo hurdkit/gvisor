@@ -20,12 +20,12 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -113,7 +113,7 @@ func (dev *tpuDevice) Open(ctx context.Context, mnt *vfs.Mount, d *vfs.Dentry, o
 		device:        dev,
 	}
 	if err := fdnotifier.AddFD(int32(hostFD), &fd.queue); err != nil {
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, d, &vfs.FileDescriptionOptions{
@@ -121,7 +121,7 @@ func (dev *tpuDevice) Open(ctx context.Context, mnt *vfs.Mount, d *vfs.Dentry, o
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(int32(hostFD))
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	fd.memmapFile.SetFD(hostFD)
@@ -152,7 +152,7 @@ func (dev *vfioDevice) Open(ctx context.Context, mnt *vfs.Mount, d *vfs.Dentry, 
 		device:        dev,
 	}
 	if err := fdnotifier.AddFD(int32(hostFD), &fd.queue); err != nil {
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	if err := fd.vfsfd.Init(fd, opts.Flags, auth.CredentialsFromContext(ctx), mnt, d, &vfs.FileDescriptionOptions{
@@ -160,7 +160,7 @@ func (dev *vfioDevice) Open(ctx context.Context, mnt *vfs.Mount, d *vfs.Dentry, 
 		SpecialFile:       true,
 	}); err != nil {
 		fdnotifier.RemoveFD(int32(hostFD))
-		unix.Close(hostFD)
+		hostunix.Close(hostFD)
 		return nil, err
 	}
 	fd.memmapFile.SetFD(hostFD)
@@ -234,8 +234,8 @@ func openHostFD(ctx context.Context, devName string, flags uint32, useDevGofer b
 		return fd, client.ContainerName(), err
 	}
 	devPath := filepath.Join("/", "dev", devName)
-	openFlags := int(flags&unix.O_ACCMODE | unix.O_NOFOLLOW)
-	fd, err := unix.Openat(-1, devPath, openFlags, 0)
+	openFlags := int(flags&hostunix.O_ACCMODE | hostunix.O_NOFOLLOW)
+	fd, err := hostunix.Openat(-1, devPath, openFlags, 0)
 	return fd, "", err
 }
 

@@ -18,7 +18,7 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
@@ -95,10 +95,10 @@ func NewBufReader(ar AsyncReader, size int) (*BufReader, error) {
 		ar.Close()
 		return nil, err
 	}
-	defer unix.Close(int(memfd))
+	defer hostunix.Close(int(memfd))
 	df, err := ar.RegisterDestinationFD(memfd, uint64(bufSize), nil)
 	if err != nil {
-		unix.Munmap(buf)
+		hostunix.Munmap(buf)
 		ar.Close()
 		return nil, fmt.Errorf("failed to register memfd of size %d bytes: %w", bufSize, err)
 	}
@@ -117,7 +117,7 @@ func NewBufReader(ar AsyncReader, size int) (*BufReader, error) {
 
 // Close implements io.Closer.Close.
 func (r *BufReader) Close() error {
-	return errors.Join(r.ar.Close(), unix.Munmap(r.buf))
+	return errors.Join(r.ar.Close(), hostunix.Munmap(r.buf))
 }
 
 // Read implements io.Reader.Read.

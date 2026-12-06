@@ -20,8 +20,8 @@ import (
 	"os/signal"
 	"reflect"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // numSignals is the number of normal (non-realtime) signals on Linux.
@@ -101,7 +101,7 @@ func StartSignalForwarding(handler func(linux.Signal)) func() {
 		if sig == int(linux.SIGCHLD) {
 			continue
 		}
-		signal.Notify(sigchan, unix.Signal(sig))
+		signal.Notify(sigchan, hostunix.Signal(sig))
 	}
 	// Start up our listener.
 	go handleSignals(sigchans, handler, stop, done) // S/R-SAFE: synchronized by Kernel.extMu.

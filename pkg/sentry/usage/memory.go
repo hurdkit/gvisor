@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/bits"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -279,7 +279,7 @@ func Init() error {
 			// always be the case for a newly mapped page from /dev/shm. If we obtain
 			// the shared memory through some other means in the future, we may have to
 			// explicitly zero the page.
-			mmap, err := memutil.MapFile(0, RTMemoryStatsSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED, file.Fd(), 0)
+			mmap, err := memutil.MapFile(0, RTMemoryStatsSize, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED, file.Fd(), 0)
 			if err != nil {
 				return fmt.Errorf("error mapping usage file: %v", err)
 			}

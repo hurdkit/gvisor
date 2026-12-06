@@ -18,8 +18,8 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // OpenAndTruncateRegularFile opens the regular file at path for writing and
@@ -33,7 +33,7 @@ func OpenAndTruncateRegularFile(path string, perm os.FileMode) (*os.File, error)
 	// O_NOFOLLOW makes open(2) fail with ELOOP if the last component of path
 	// is a symbolic link. O_TRUNC truncates only regular files.
 	// O_NONBLOCK makes open(2) return immediately if path is a FIFO.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|unix.O_NOFOLLOW|unix.O_NONBLOCK, perm)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|hostunix.O_NOFOLLOW|hostunix.O_NONBLOCK, perm)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func OpenAndTruncateRegularFile(path string, perm os.FileMode) (*os.File, error)
 	}
 	// O_NONBLOCK was only for open(2). Clear it so that the file description
 	// is in the default blocking mode.
-	if err := unix.SetNonblock(int(f.Fd()), false); err != nil {
+	if err := hostunix.SetNonblock(int(f.Fd()), false); err != nil {
 		return nil, &os.PathError{Op: "fcntl", Path: path, Err: err}
 	}
 	cu.Release()

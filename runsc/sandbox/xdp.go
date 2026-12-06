@@ -27,7 +27,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/urpc"
 	"gvisor.dev/gvisor/pkg/xdp"
@@ -63,14 +63,14 @@ func createRedirectInterfacesAndRoutes(conn *urpc.Client, conf *config.Config, d
 	}
 
 	// Create an XDP socket. The sentry will mmap the rings.
-	xdpSockFD, err := unix.Socket(unix.AF_XDP, unix.SOCK_RAW, 0)
+	xdpSockFD, err := hostunix.Socket(hostunix.AF_XDP, hostunix.SOCK_RAW, 0)
 	if err != nil {
 		return fmt.Errorf("unable to create AF_XDP socket: %w", err)
 	}
 	xdpSock := os.NewFile(uintptr(xdpSockFD), "xdp-sock-fd")
 
 	// Dup to ensure os.File doesn't close it prematurely.
-	if _, err := unix.Dup(xdpSockFD); err != nil {
+	if _, err := hostunix.Dup(xdpSockFD); err != nil {
 		return fmt.Errorf("failed to dup XDP sock: %w", err)
 	}
 	args.FilePayload.Files = append(args.FilePayload.Files, xdpSock)
@@ -241,7 +241,7 @@ func prepareRedirectInterfaceArgs(bind sentryapi.BindOpt, conf *config.Config, d
 func createSocketXDP(iface net.Interface) ([]*os.File, error) {
 	// Create an XDP socket. The sentry will mmap memory for the various
 	// rings and bind to the device.
-	fd, err := unix.Socket(unix.AF_XDP, unix.SOCK_RAW, 0)
+	fd, err := hostunix.Socket(hostunix.AF_XDP, hostunix.SOCK_RAW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create AF_XDP socket: %v", err)
 	}
@@ -290,15 +290,15 @@ func createSocketXDP(iface net.Interface) ([]*os.File, error) {
 
 	// We need to keep the Program, SockMap, and link FDs open until they
 	// can be passed to the sandbox process.
-	progFD, err := unix.Dup(objects.Program.FD())
+	progFD, err := hostunix.Dup(objects.Program.FD())
 	if err != nil {
 		return nil, fmt.Errorf("failed to dup BPF program: %v", err)
 	}
-	sockMapFD, err := unix.Dup(objects.SockMap.FD())
+	sockMapFD, err := hostunix.Dup(objects.SockMap.FD())
 	if err != nil {
 		return nil, fmt.Errorf("failed to dup BPF map: %v", err)
 	}
-	linkFD, err := unix.Dup(rawLink.FD())
+	linkFD, err := hostunix.Dup(rawLink.FD())
 	if err != nil {
 		return nil, fmt.Errorf("failed to dup BPF link: %v", err)
 	}
@@ -332,7 +332,7 @@ func createXDPTunnel(conn *urpc.Client, nsPath string, conf *config.Config, disa
 
 		// Create an XDP socket. The sentry will mmap memory for the various
 		// rings and bind to the device.
-		fd, err := unix.Socket(unix.AF_XDP, unix.SOCK_RAW, 0)
+		fd, err := hostunix.Socket(hostunix.AF_XDP, hostunix.SOCK_RAW, 0)
 		if err != nil {
 			return nil, fmt.Errorf("unable to create AF_XDP socket: %v", err)
 		}
@@ -399,15 +399,15 @@ func createXDPTunnel(conn *urpc.Client, nsPath string, conf *config.Config, disa
 
 		// We need to keep the Program, SockMap, and link FDs open until they
 		// can be passed to the sandbox process.
-		progFD, err := unix.Dup(objects.Program.FD())
+		progFD, err := hostunix.Dup(objects.Program.FD())
 		if err != nil {
 			return nil, fmt.Errorf("failed to dup BPF program: %v", err)
 		}
-		sockMapFD, err := unix.Dup(objects.SockMap.FD())
+		sockMapFD, err := hostunix.Dup(objects.SockMap.FD())
 		if err != nil {
 			return nil, fmt.Errorf("failed to dup BPF map: %v", err)
 		}
-		linkFD, err := unix.Dup(rawLink.FD())
+		linkFD, err := hostunix.Dup(rawLink.FD())
 		if err != nil {
 			return nil, fmt.Errorf("failed to dup BPF link: %v", err)
 		}

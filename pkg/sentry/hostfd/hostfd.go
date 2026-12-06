@@ -18,7 +18,7 @@ package hostfd
 import (
 	"io"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -91,22 +91,15 @@ func (rw *ReadWriterAt) WriteFromBlocks(srcs safemem.BlockSeq) (uint64, error) {
 //
 // Preconditions: !dsts.IsEmpty().
 func Preadv2(fd int32, dsts safemem.BlockSeq, offset int64, flags uint32) (uint64, error) {
-	// No buffering is necessary regardless of safecopy; host syscalls will
-	// return EFAULT if appropriate, instead of raising SIGBUS.
 	var (
 		n uintptr
-		e unix.Errno
+		e hostunix.Errno
 	)
 	if flags == 0 && dsts.NumBlocks() == 1 {
-		// Use read() or pread() to avoid iovec allocation and copying.
 		dst := dsts.Head()
-		if offset == -1 {
-			n, _, e = unix.Syscall(unix.SYS_READ, uintptr(fd), dst.Addr(), uintptr(dst.Len()))
-		} else {
-			n, _, e = unix.Syscall6(unix.SYS_PREAD64, uintptr(fd), dst.Addr(), uintptr(dst.Len()), uintptr(offset), 0 /* pos_h */, 0 /* unused */)
-		}
+		n, e = preadOnce(fd, dst.Addr(), uintptr(dst.Len()), offset)
 	} else {
-		n, e = iovecsReadWrite(unix.SYS_PREADV2, fd, safemem.IovecsFromBlockSeq(dsts), offset, flags)
+		n, e = iovecsReadv(fd, safemem.IovecsFromBlockSeq(dsts), offset, flags)
 		if e != 0 && n > 0 {
 			// Some bytes were read before the error. Report the partial
 			// read, as Linux does; the error will resurface on the next
@@ -132,18 +125,13 @@ func Pwritev2(fd int32, srcs safemem.BlockSeq, offset int64, flags uint32) (uint
 	// return EFAULT if appropriate, instead of raising SIGBUS.
 	var (
 		n uintptr
-		e unix.Errno
+		e hostunix.Errno
 	)
 	if flags == 0 && srcs.NumBlocks() == 1 {
-		// Use write() or pwrite() to avoid iovec allocation and copying.
 		src := srcs.Head()
-		if offset == -1 {
-			n, _, e = unix.Syscall(unix.SYS_WRITE, uintptr(fd), src.Addr(), uintptr(src.Len()))
-		} else {
-			n, _, e = unix.Syscall6(unix.SYS_PWRITE64, uintptr(fd), src.Addr(), uintptr(src.Len()), uintptr(offset), 0 /* pos_h */, 0 /* unused */)
-		}
+		n, e = pwriteOnce(fd, src.Addr(), uintptr(src.Len()), offset)
 	} else {
-		n, e = iovecsReadWrite(unix.SYS_PWRITEV2, fd, safemem.IovecsFromBlockSeq(srcs), offset, flags)
+		n, e = iovecsWritev(fd, safemem.IovecsFromBlockSeq(srcs), offset, flags)
 		if e != 0 && n > 0 {
 			// Some bytes were written before the error. Report the
 			// partial write, as Linux does; the error will resurface on

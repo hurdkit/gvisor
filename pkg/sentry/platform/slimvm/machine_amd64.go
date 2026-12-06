@@ -22,12 +22,12 @@ import (
 	"reflect"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/ring0/pagetables"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -40,7 +40,7 @@ func (m *machine) initArchState() error {
 	// Set the legacy TSS address. This address is covered by the reserved
 	// range (up to 4GB). In fact, this is a main reason it exists.
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		slimvmFD,
 		_SLIMVM_SET_TSS_ADDR,
 		uintptr(reservedMemory-(3*hostarch.PageSize))); errno != 0 {
@@ -189,7 +189,7 @@ func (c *vCPU) fault(signal int32, info *linux.SignalInfo) (hostarch.AccessType,
 	*info = linux.SignalInfo{Signo: signal}
 	info.SetAddr(uint64(faultAddr))
 	accessType := hostarch.AccessType{}
-	if signal == int32(unix.SIGSEGV) {
+	if signal == int32(hostunix.SIGSEGV) {
 		accessType = hostarch.AccessType{
 			Read:    code&(1<<1) == 0,
 			Write:   code&(1<<1) != 0,

@@ -19,9 +19,10 @@ package aio
 
 import (
 	"fmt"
+	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -94,7 +95,7 @@ func (c Completion) Err() error {
 	if c.Result >= 0 {
 		return nil
 	}
-	return unix.Errno(-c.Result)
+	return hostunix.Errno(-c.Result)
 }
 
 // GoQueue implements Queue using a pool of worker goroutines.
@@ -147,26 +148,24 @@ func (q *GoQueue) workerMain() {
 		case <-q.shutdown:
 			return
 		case r := <-q.requests:
-			var sysno uintptr
+			var n int
+			var e error
+			buf := unsafe.Slice((*byte)(unsafe.Pointer(r.Buf)), int(r.Len))
 			switch r.Op {
-			case OpRead:
-				sysno = unix.SYS_PREAD64
-			case OpWrite:
-				sysno = unix.SYS_PWRITE64
-			case OpReadv:
-				sysno = unix.SYS_PREADV2
-			case OpWritev:
-				sysno = unix.SYS_PWRITEV2
+			case OpRead, OpReadv:
+				n, e = hostunix.Pread(int(r.FD), buf, r.Off)
+			case OpWrite, OpWritev:
+				n, e = hostunix.Pwrite(int(r.FD), buf, r.Off)
 			default:
 				panic(fmt.Sprintf("unknown op %v", r.Op))
 			}
-			n, _, e := unix.Syscall6(sysno, uintptr(r.FD), uintptr(r.Buf), uintptr(r.Len), uintptr(r.Off), 0 /* pos_h */, 0 /* flags/unused */)
+			_ = n
 			c := Completion{
 				ID:     r.ID,
 				Result: int64(n),
 			}
-			if e != 0 {
-				c.Result = -int64(e)
+			if e != nil {
+				c.Result = -int64(errnoOf(e))
 			}
 			q.completions <- c
 		}
@@ -209,4 +208,11 @@ func (q *GoQueue) Wait(cs []Completion, minCompletions int) ([]Completion, error
 			}
 		}
 	}
+}
+
+func errnoOf(err error) hostunix.Errno {
+	if e, ok := err.(hostunix.Errno); ok {
+		return e
+	}
+	return hostunix.EIO
 }

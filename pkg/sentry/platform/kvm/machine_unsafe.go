@@ -28,10 +28,10 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 //go:linkname entersyscall runtime.entersyscall
@@ -46,7 +46,7 @@ func exitsyscall()
 // directly (instead of wrapping in an error) to avoid allocations.
 //
 //go:nosplit
-func (m *machine) setMemoryRegion(slot int, physical, length, virtual uintptr, flags uint32) unix.Errno {
+func (m *machine) setMemoryRegion(slot int, physical, length, virtual uintptr, flags uint32) hostunix.Errno {
 	userRegion := userMemoryRegion{
 		slot:          uint32(slot),
 		flags:         uint32(flags),
@@ -57,7 +57,7 @@ func (m *machine) setMemoryRegion(slot int, physical, length, virtual uintptr, f
 
 	// Set the region.
 	errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(m.fd),
 		KVM_SET_USER_MEMORY_REGION,
 		uintptr(unsafe.Pointer(&userRegion)))
@@ -67,11 +67,11 @@ func (m *machine) setMemoryRegion(slot int, physical, length, virtual uintptr, f
 // mapRunData maps the vCPU run data.
 func mapRunData(fd int) (*runData, error) {
 	r, errno := hostsyscall.RawSyscall6(
-		unix.SYS_MMAP,
+		hostunix.SYS_MMAP,
 		0,
 		uintptr(runDataSize),
-		unix.PROT_READ|unix.PROT_WRITE,
-		unix.MAP_SHARED,
+		hostunix.PROT_READ|hostunix.PROT_WRITE,
+		hostunix.MAP_SHARED,
 		uintptr(fd),
 		0)
 	if errno != 0 {
@@ -83,7 +83,7 @@ func mapRunData(fd int) (*runData, error) {
 // unmapRunData unmaps the vCPU run data.
 func unmapRunData(r *runData) error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_MUNMAP,
+		hostunix.SYS_MUNMAP,
 		uintptr(unsafe.Pointer(r)),
 		uintptr(runDataSize),
 		0); errno != 0 {
@@ -121,7 +121,7 @@ func (a *atomicAddressSpace) get() *addressSpace {
 //go:nosplit
 func (c *vCPU) notify() {
 	errno := hostsyscall.RawSyscallErrno( // escapes: no.
-		unix.SYS_FUTEX,
+		hostunix.SYS_FUTEX,
 		uintptr(unsafe.Pointer(&c.state)),
 		linux.FUTEX_WAKE|linux.FUTEX_PRIVATE_FLAG,
 		// Number of waiters.
@@ -138,13 +138,13 @@ func (c *vCPU) notify() {
 //
 // This panics on error.
 func (c *vCPU) waitUntilNot(state uint32) {
-	_, _, errno := unix.Syscall6(
-		unix.SYS_FUTEX,
+	_, _, errno := hostunix.Syscall6(
+		hostunix.SYS_FUTEX,
 		uintptr(unsafe.Pointer(&c.state)),
 		linux.FUTEX_WAIT|linux.FUTEX_PRIVATE_FLAG,
 		uintptr(state),
 		0, 0, 0)
-	if errno != 0 && errno != unix.EINTR && errno != unix.EAGAIN {
+	if errno != 0 && errno != hostunix.EINTR && errno != hostunix.EAGAIN {
 		panic("futex wait error")
 	}
 }
@@ -165,7 +165,7 @@ func (c *vCPU) setSignalMask() error {
 	data.mask1 = ^uint32(bounceSignalMask & 0xffffffff)
 	data.mask2 = ^uint32(bounceSignalMask >> 32)
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_SET_SIGNAL_MASK,
 		uintptr(unsafe.Pointer(&data))); errno != 0 {
@@ -198,7 +198,7 @@ func seccompMmapSync() {
 // disableAsyncPreemption disables asynchronous preemption of go-routines.
 func disableAsyncPreemption() {
 	set := linux.MakeSignalSet(linux.SIGURG)
-	errno := hostsyscall.RawSyscallErrno6(unix.SYS_RT_SIGPROCMASK, linux.SIG_BLOCK,
+	errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_RT_SIGPROCMASK, linux.SIG_BLOCK,
 		uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
 	if errno != 0 {
 		panic(fmt.Sprintf("sigprocmask failed: %d", errno))
@@ -208,7 +208,7 @@ func disableAsyncPreemption() {
 // enableAsyncPreemption enables asynchronous preemption of go-routines.
 func enableAsyncPreemption() {
 	set := linux.MakeSignalSet(linux.SIGURG)
-	errno := hostsyscall.RawSyscallErrno6(unix.SYS_RT_SIGPROCMASK, linux.SIG_UNBLOCK,
+	errno := hostsyscall.RawSyscallErrno6(hostunix.SYS_RT_SIGPROCMASK, linux.SIG_UNBLOCK,
 		uintptr(unsafe.Pointer(&set)), 0, linux.SignalSetSize, 0, 0)
 	if errno != 0 {
 		panic(fmt.Sprintf("sigprocmask failed: %d", errno))

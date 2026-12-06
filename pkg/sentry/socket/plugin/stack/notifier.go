@@ -20,8 +20,8 @@ import (
 	"sync"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/socket/plugin"
 	"gvisor.dev/gvisor/pkg/sentry/socket/plugin/cgo"
 	"gvisor.dev/gvisor/pkg/waiter"
@@ -119,7 +119,7 @@ func (n *Notifier) waitAndNotify(ioInit chan int32) error {
 	// If current thread is not the main thread, change the thread name.
 	if syscall.Getpid() != syscall.Gettid() {
 		threadName := []byte("io-thread\x00")
-		if err := unix.Prctl(unix.PR_SET_NAME, uintptr(cgo.GetPtr(threadName)), 0, 0, 0); err != nil {
+		if err := hostunix.Prctl(hostunix.PR_SET_NAME, uintptr(cgo.GetPtr(threadName)), 0, 0, 0); err != nil {
 			return err
 		}
 	}
@@ -128,7 +128,7 @@ func (n *Notifier) waitAndNotify(ioInit chan int32) error {
 
 	ioInit <- n.epFD
 
-	var events [MaxEpollEvents]syscall.EpollEvent
+	var events [MaxEpollEvents]hostunix.EpollEvent
 	for {
 		num := cgo.EpollWait(n.epFD, events[:], MaxEpollEvents, SleepInMsecond)
 		if num <= 0 {
@@ -175,14 +175,14 @@ func (n *Notifier) waitFD(fd uint32, eventInfo *plugin.EventInfo) {
 
 	switch {
 	case !eventInfo.Waiting && mask != 0:
-		cgo.EpollCtl(n.epFD, syscall.EPOLL_CTL_ADD, fd, uint32(mask))
+		cgo.EpollCtl(n.epFD, hostunix.EPOLL_CTL_ADD, fd, uint32(mask))
 		eventInfo.Waiting = true
 	case eventInfo.Waiting && mask == 0:
-		cgo.EpollCtl(n.epFD, syscall.EPOLL_CTL_DEL, fd, uint32(mask))
+		cgo.EpollCtl(n.epFD, hostunix.EPOLL_CTL_DEL, fd, uint32(mask))
 		eventInfo.Ready.Store(0)
 		eventInfo.Waiting = false
 	case eventInfo.Waiting && mask != 0:
-		cgo.EpollCtl(n.epFD, syscall.EPOLL_CTL_MOD, fd, uint32(mask))
+		cgo.EpollCtl(n.epFD, hostunix.EPOLL_CTL_MOD, fd, uint32(mask))
 		atomicbitops.AndUint64(&eventInfo.Ready, uint64(mask))
 	}
 }

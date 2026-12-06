@@ -20,8 +20,8 @@ package arch
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/rand"
@@ -292,7 +292,7 @@ func mmapRand(max uint64) hostarch.Addr {
 func (c *Context64) NewMmapLayout(min, max hostarch.Addr, r *limits.LimitSet) (MmapLayout, error) {
 	min, ok := min.RoundUp()
 	if !ok {
-		return MmapLayout{}, unix.EINVAL
+		return MmapLayout{}, hostunix.EINVAL
 	}
 	if max > maxAddr64 {
 		max = maxAddr64
@@ -300,7 +300,7 @@ func (c *Context64) NewMmapLayout(min, max hostarch.Addr, r *limits.LimitSet) (M
 	max = max.RoundDown()
 
 	if min > max {
-		return MmapLayout{}, unix.EINVAL
+		return MmapLayout{}, hostunix.EINVAL
 	}
 
 	stackSize := r.Get(limits.Stack)

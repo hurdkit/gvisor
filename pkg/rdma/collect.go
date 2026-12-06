@@ -24,8 +24,8 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // UverbsSpec identifies one /dev/infiniband/uverbs* device from the
@@ -365,8 +365,8 @@ func (d *Device) collectNetDevs(sysRoot, netDir string) error {
 			if err != nil {
 				// The kernel fails reads of some attributes with EINVAL while
 				// the link is down. Record the errno so the sandbox reproduces it.
-				if errors.Is(err, unix.EINVAL) {
-					nd.ErrAttrs[attr] = int32(unix.EINVAL)
+				if errors.Is(err, hostunix.EINVAL) {
+					nd.ErrAttrs[attr] = int32(hostunix.EINVAL)
 					continue
 				}
 				return fmt.Errorf("reading %q: %w", p, err)

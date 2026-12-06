@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sentry/fdcollector"
@@ -122,7 +122,7 @@ func setSaveOptsForLocalCheckpointFiles(o *controlapi.SaveOpts, saveOpts *state.
 		// compressio.Writer or compressio.NewSimpleWriter().
 		saveOpts.PagesMetadata = stateio.NewBufioWriteCloser(pagesMetadataFile)
 
-		pagesFileFD, err := unix.Dup(int(o.Files[2].Fd()))
+		pagesFileFD, err := hostunix.Dup(int(o.Files[2].Fd()))
 		if err != nil {
 			return err
 		}
@@ -153,7 +153,7 @@ func setSaveOptsForLocalCheckpointFiles(o *controlapi.SaveOpts, saveOpts *state.
 				return err
 			}
 			bundle.PagesMetadataFile = stateio.NewBufioWriteCloser(pagesMetadataFile)
-			pagesFileFD, err := unix.Dup(int(o.Files[offset+3].Fd()))
+			pagesFileFD, err := hostunix.Dup(int(o.Files[offset+3].Fd()))
 			if err != nil {
 				return err
 			}
@@ -167,13 +167,13 @@ func setSaveOptsForCheckpointGofer(o *controlapi.SaveOpts, saveOpts *state.SaveO
 	if gotFiles := len(o.Files); gotFiles != 1 {
 		return fmt.Errorf("got %d files, wanted 1", gotFiles)
 	}
-	clientFD, err := unix.Dup(int(o.Files[0].Fd()))
+	clientFD, err := hostunix.Dup(int(o.Files[0].Fd()))
 	if err != nil {
 		return fmt.Errorf("failed to dup checkpoint gofer client FD: %w", err)
 	}
 	clientSock, err := unet.NewSocket(clientFD)
 	if err != nil {
-		unix.Close(clientFD)
+		hostunix.Close(clientFD)
 		return fmt.Errorf("failed to create unet.Socket for checkpoint gofer client FD: %w", err)
 	}
 	afc, err := stateipc.NewAsyncFileClient(urpc.NewClient(clientSock))

@@ -20,9 +20,9 @@ import (
 	"maps"
 	"slices"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fd"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/host"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -129,11 +129,11 @@ func Import(ctx context.Context, fdTable *kernel.FDTable, fds map[int]*fd.FD, op
 }
 
 func getFDFlags(f *fd.FD) (kernel.FDFlags, error) {
-	fdflags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(f.FD()), unix.F_GETFD, 0)
+	fdflags, _, errno := hostunix.Syscall(hostunix.SYS_FCNTL, uintptr(f.FD()), hostunix.F_GETFD, 0)
 	if errno != 0 {
 		return kernel.FDFlags{}, fmt.Errorf("failed to get fd flags for fd %d (errno=%d)", f, errno)
 	}
 	return kernel.FDFlags{
-		CloseOnExec: fdflags&unix.O_CLOEXEC != 0,
+		CloseOnExec: fdflags&hostunix.O_CLOEXEC != 0,
 	}, nil
 }

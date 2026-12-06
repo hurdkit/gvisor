@@ -19,10 +19,10 @@ import (
 	"math"
 	"strconv"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -192,7 +192,7 @@ func (fsType FilesystemType) getFilesystemHostFD(ctx context.Context, vfsObj *vf
 	// Dup the host FD so that the FUSE connection owns its own copy.
 	// The original may be shared with or closed by the host import path
 	// (e.g. socket endpoints take ownership of the FD).
-	dupFD, err := unix.Dup(int(hostFD))
+	dupFD, err := hostunix.Dup(int(hostFD))
 	if err != nil {
 		log.Warningf("%s.getFilesystemHostFD: dup failed: %v", fsType.Name(), err)
 		return nil, nil, err
@@ -200,15 +200,15 @@ func (fsType FilesystemType) getFilesystemHostFD(ctx context.Context, vfsObj *vf
 	// The host import path sets the FD to non-blocking for epoll-based I/O.
 	// The FUSE passthrough connection uses synchronous blocking I/O, so
 	// clear the non-blocking flag.
-	if err := unix.SetNonblock(dupFD, false); err != nil {
-		unix.Close(dupFD)
+	if err := hostunix.SetNonblock(dupFD, false); err != nil {
+		hostunix.Close(dupFD)
 		log.Warningf("%s.getFilesystemHostFD: SetNonblock failed: %v", fsType.Name(), err)
 		return nil, nil, err
 	}
 
 	conn, err := newFUSEConnectionOpts(fsopts)
 	if err != nil {
-		unix.Close(dupFD)
+		hostunix.Close(dupFD)
 		log.Warningf("%s.getFilesystemHostFD: newFUSEConnection failed: %v", fsType.Name(), err)
 		return nil, nil, err
 	}

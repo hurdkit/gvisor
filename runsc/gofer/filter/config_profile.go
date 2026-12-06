@@ -18,26 +18,26 @@
 package filter
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 // ProfileFilters returns additional syscall rules required when profiling is enabled.
 func ProfileFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_OPENAT: seccomp.PerArg{
+		hostunix.SYS_OPENAT: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.O_RDONLY | unix.O_LARGEFILE | unix.O_CLOEXEC),
+			seccomp.EqualTo(hostunix.O_RDONLY | hostunix.O_LARGEFILE | hostunix.O_CLOEXEC),
 		},
-		unix.SYS_SETITIMER: seccomp.MatchAll{},
-		unix.SYS_TIMER_CREATE: seccomp.PerArg{
-			seccomp.EqualTo(unix.CLOCK_THREAD_CPUTIME_ID), /* which */
+		hostunix.SYS_SETITIMER: seccomp.MatchAll{},
+		hostunix.SYS_TIMER_CREATE: seccomp.PerArg{
+			seccomp.EqualTo(hostunix.CLOCK_THREAD_CPUTIME_ID), /* which */
 			seccomp.AnyValue{}, /* sevp */
 			seccomp.AnyValue{}, /* timerid */
 		},
-		unix.SYS_TIMER_DELETE: seccomp.MatchAll{},
-		unix.SYS_TIMER_SETTIME: seccomp.PerArg{
+		hostunix.SYS_TIMER_DELETE: seccomp.MatchAll{},
+		hostunix.SYS_TIMER_SETTIME: seccomp.PerArg{
 			seccomp.AnyValue{}, /* timerid */
 			seccomp.EqualTo(0), /* flags */
 			seccomp.AnyValue{}, /* new_value */

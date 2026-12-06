@@ -57,6 +57,7 @@ go_library(
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/cleanup",
         "//pkg/eventfd",

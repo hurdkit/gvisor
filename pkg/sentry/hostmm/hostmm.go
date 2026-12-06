@@ -14,6 +14,8 @@
 
 // Package hostmm provides tools for interacting with the host Linux kernel's
 // virtual memory management subsystem.
+//go:build linux
+
 package hostmm
 
 import (
@@ -22,9 +24,9 @@ import (
 	"path"
 	"regexp"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/eventfd"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -136,12 +138,12 @@ func NotifyCurrentMemcgPressureCallback(f func(), level string) (func(), error) 
 // large, it will allocate all of the sparse pages and quickly exhaust all
 // memory.
 func IMAWorkAroundForMemFile(fd uintptr) {
-	m, _, errno := unix.Syscall6(
-		unix.SYS_MMAP,
+	m, _, errno := hostunix.Syscall6(
+		hostunix.SYS_MMAP,
 		0,
 		hostarch.PageSize,
-		unix.PROT_EXEC,
-		unix.MAP_SHARED,
+		hostunix.PROT_EXEC,
+		hostunix.MAP_SHARED,
 		fd,
 		0)
 	if errno != 0 {
@@ -149,8 +151,8 @@ func IMAWorkAroundForMemFile(fd uintptr) {
 		// don't return it.
 		log.Warningf("Failed to pre-map MemoryFile PROT_EXEC: %v", errno)
 	} else {
-		if _, _, errno := unix.Syscall(
-			unix.SYS_MUNMAP,
+		if _, _, errno := hostunix.Syscall(
+			hostunix.SYS_MUNMAP,
 			m,
 			hostarch.PageSize,
 			0); errno != 0 {

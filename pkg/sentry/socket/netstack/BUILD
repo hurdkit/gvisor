@@ -32,6 +32,7 @@ go_library(
         "//pkg/sentry:internal",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         ":events_go_proto",
         "//pkg/abi/linux",
         "//pkg/abi/linux/errno",

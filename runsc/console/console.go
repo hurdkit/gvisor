@@ -13,6 +13,8 @@
 // limitations under the License.
 
 // Package console contains utilities for working with pty consols in runsc.
+//go:build linux
+
 package console
 
 import (

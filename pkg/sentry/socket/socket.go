@@ -22,11 +22,11 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
@@ -424,15 +424,15 @@ func (to *SendReceiveTimeout) SendTimeout() int64 {
 func UnmarshalSockAddr(family int, data []byte) linux.SockAddr {
 	var addr linux.SockAddr
 	switch family {
-	case unix.AF_INET:
+	case hostunix.AF_INET:
 		addr = &linux.SockAddrInet{}
-	case unix.AF_INET6:
+	case hostunix.AF_INET6:
 		addr = &linux.SockAddrInet6{}
-	case unix.AF_UNIX:
+	case hostunix.AF_UNIX:
 		addr = &linux.SockAddrUnix{}
-	case unix.AF_NETLINK:
+	case hostunix.AF_NETLINK:
 		addr = &linux.SockAddrNetlink{}
-	case unix.AF_PACKET:
+	case hostunix.AF_PACKET:
 		addr = &linux.SockAddrLink{}
 	default:
 		panic(fmt.Sprintf("Unsupported socket family %v", family))

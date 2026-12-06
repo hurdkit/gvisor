@@ -21,12 +21,13 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 
 	"golang.org/x/mod/semver"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // Version represents a semantic version of the form "%d.%d[.%d]".
@@ -64,8 +65,8 @@ var (
 // KernelVersion returns the version of the kernel using uname().
 func KernelVersion() (Version, error) {
 	once.Do(func() {
-		var utsname unix.Utsname
-		if err := unix.Uname(&utsname); err != nil {
+		var utsname hostunix.Utsname
+		if err := hostunix.Uname(&utsname); err != nil {
 			unameErr = err
 			return
 		}
@@ -91,7 +92,11 @@ func KernelVersion() (Version, error) {
 }
 
 // TotalSystemMemory extracts "MemTotal" from "/proc/meminfo".
+// On Hurd there is no /proc/meminfo; returns 0 (unknown).
 func TotalSystemMemory() (uint64, error) {
+	if runtime.GOOS == "hurd" {
+		return 0, nil
+	}
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
 		return 0, err

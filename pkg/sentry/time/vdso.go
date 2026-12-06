@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package time
 
 import (
 	_ "runtime" // For facts in assembly files.
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // vdsoClockGettime invokes clock_gettime via the host VDSO when available,
@@ -25,4 +27,4 @@ import (
 // negative errno value on failure.
 //
 //go:noescape
-func vdsoClockGettime(clockid ClockID, ts *unix.Timespec) int
+func vdsoClockGettime(clockid ClockID, ts *hostunix.Timespec) int

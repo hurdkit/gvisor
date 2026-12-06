@@ -17,12 +17,12 @@ package host
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
-func setTimestamps(fd int, ts *[2]unix.Timespec) error {
-	_, _, errno := unix.Syscall6(
-		unix.SYS_UTIMENSAT,
+func setTimestamps(fd int, ts *[2]hostunix.Timespec) error {
+	_, _, errno := hostunix.Syscall6(
+		hostunix.SYS_UTIMENSAT,
 		uintptr(fd),
 		0, /* path */
 		uintptr(unsafe.Pointer(ts)),

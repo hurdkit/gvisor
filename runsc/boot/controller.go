@@ -23,7 +23,7 @@ import (
 	"strings"
 	gtime "time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -519,8 +519,8 @@ func getRestoreReadersForLocalCheckpointFiles(o *sentryapi.RestoreOpts, cpus int
 	}
 	cu := cleanup.Make(func() { stateFile.Close() })
 	defer cu.Clean()
-	var stat unix.Stat_t
-	if err := unix.Fstat(stateFile.FD(), &stat); err != nil {
+	var stat hostunix.Stat_t
+	if err := hostunix.Fstat(stateFile.FD(), &stat); err != nil {
 		return nil, nil, nil, err
 	}
 	if stat.Size == 0 {
@@ -552,13 +552,13 @@ func getRestoreReadersForLocalCheckpointFiles(o *sentryapi.RestoreOpts, cpus int
 }
 
 func getRestoreReadersForCheckpointGofer(o *sentryapi.RestoreOpts) (io.ReadCloser, io.ReadCloser, stateio.AsyncReader, error) {
-	clientFD, err := unix.Dup(int(o.Files[0].Fd()))
+	clientFD, err := hostunix.Dup(int(o.Files[0].Fd()))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to dup checkpoint gofer client FD: %w", err)
 	}
 	clientSock, err := unet.NewSocket(clientFD)
 	if err != nil {
-		unix.Close(clientFD)
+		hostunix.Close(clientFD)
 		return nil, nil, nil, fmt.Errorf("failed to create unet.Socket for checkpoint gofer client FD: %w", err)
 	}
 	afc, err := stateipc.NewAsyncFileClient(urpc.NewClient(clientSock) /* transfers ownership */)
@@ -578,7 +578,7 @@ func getRestoreReadersForCheckpointGofer(o *sentryapi.RestoreOpts) (io.ReadClose
 
 	pagesMetadataAsync, err := afc.OpenRead(checkpointfiles.PagesMetadataFileName)
 	if err != nil {
-		// This might be fs.ErrNotExist or unix.ENOENT, but this detail is lost
+		// This might be fs.ErrNotExist or hostunix.ENOENT, but this detail is lost
 		// by URPC (which only preserves the error string), so log and continue
 		// under the assumption that it is.
 		log.Infof("Failed to open pages metadata file: %v", err)
@@ -907,11 +907,11 @@ func (cm *containerManager) Mount(args *sentryapi.MountArgs, _ *struct{}) error 
 			return fmt.Errorf("exactly one image file must be provided")
 		}
 
-		imageFD, err := unix.Dup(int(args.FilePayload.Files[0].Fd()))
+		imageFD, err := hostunix.Dup(int(args.FilePayload.Files[0].Fd()))
 		if err != nil {
 			return fmt.Errorf("failed to dup image FD: %v", err)
 		}
-		cu.Add(func() { unix.Close(imageFD) })
+		cu.Add(func() { hostunix.Close(imageFD) })
 
 		opts = vfs.MountOptions{
 			ReadOnly: true,

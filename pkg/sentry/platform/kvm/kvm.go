@@ -18,10 +18,10 @@ package kvm
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fd"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/ring0/pagetables"
@@ -97,11 +97,11 @@ func New(deviceFile *fd.FD, config Config) (*KVM, error) {
 	// Create a new VM fd.
 	var (
 		vm    uintptr
-		errno unix.Errno
+		errno hostunix.Errno
 	)
 	for {
-		vm, _, errno = unix.Syscall(unix.SYS_IOCTL, uintptr(fd), KVM_CREATE_VM, 0)
-		if errno == unix.EINTR {
+		vm, _, errno = hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), KVM_CREATE_VM, 0)
+		if errno == hostunix.EINTR {
 			continue
 		}
 		if errno != 0 {

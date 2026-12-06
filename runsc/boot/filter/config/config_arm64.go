@@ -18,19 +18,19 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func init() {
-	allowedSyscalls.Set(unix.SYS_CLONE, seccomp.PerArg{
+	allowedSyscalls.Set(hostunix.SYS_CLONE, seccomp.PerArg{
 		seccomp.EqualTo(
-			unix.CLONE_VM |
-				unix.CLONE_FS |
-				unix.CLONE_FILES |
-				unix.CLONE_SIGHAND |
-				unix.CLONE_SYSVSEM |
-				unix.CLONE_THREAD),
+			hostunix.CLONE_VM |
+				hostunix.CLONE_FS |
+				hostunix.CLONE_FILES |
+				hostunix.CLONE_SIGHAND |
+				hostunix.CLONE_SYSVSEM |
+				hostunix.CLONE_THREAD),
 		seccomp.AnyValue{}, // newsp
 		// These arguments are left uninitialized by the Go
 		// runtime, so they may be anything (and are unused by
@@ -42,7 +42,7 @@ func init() {
 }
 
 func archFstatAtSysNo() uintptr {
-	return unix.SYS_FSTATAT
+	return hostunix.SYS_FSTATAT
 }
 
 func archSpecificHotSyscalls() []uintptr {

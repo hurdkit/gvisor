@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
@@ -28,6 +27,7 @@ import (
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
@@ -108,18 +108,18 @@ func (v *virtualOwner) atomicMode() uint32 {
 }
 
 func isEpollable(fd int) bool {
-	epollfd, err := unix.EpollCreate1(0)
+	epollfd, err := hostunix.EpollCreate1(0)
 	if err != nil {
 		// This shouldn't happen. If it does, just say file doesn't support epoll.
 		return false
 	}
-	defer unix.Close(epollfd)
+	defer hostunix.Close(epollfd)
 
-	event := unix.EpollEvent{
+	event := hostunix.EpollEvent{
 		Fd:     int32(fd),
-		Events: unix.EPOLLIN,
+		Events: hostunix.EPOLLIN,
 	}
-	err = unix.EpollCtl(epollfd, unix.EPOLL_CTL_ADD, fd, &event)
+	err = hostunix.EpollCtl(epollfd, hostunix.EPOLL_CTL_ADD, fd, &event)
 	return err == nil
 }
 
@@ -246,11 +246,11 @@ type inode struct {
 
 func newInode(ctx context.Context, fs *filesystem, hostFD int, savable bool, restoreKey checkpoint.ResourceID, fileType linux.FileMode, isTTY bool, readonly bool) (*inode, error) {
 	// Determine if hostFD is seekable.
-	_, err := unix.Seek(hostFD, 0, linux.SEEK_CUR)
+	_, err := hostunix.Seek(hostFD, 0, linux.SEEK_CUR)
 	seekable := !linuxerr.Equals(linuxerr.ESPIPE, err)
 	// We expect regular files to be seekable, as this is required for them to
 	// be memory-mappable.
-	if !seekable && fileType == unix.S_IFREG {
+	if !seekable && fileType == hostunix.S_IFREG {
 		ctx.Infof("host.newInode: host FD %d is a non-seekable regular file", hostFD)
 		return nil, linuxerr.ESPIPE
 	}
@@ -281,7 +281,7 @@ func newInode(ctx context.Context, fs *filesystem, hostFD int, savable bool, res
 	// If the hostFD can return EWOULDBLOCK when set to non-blocking, do so and
 	// handle blocking behavior in the sentry.
 	if i.epollable {
-		if err := unix.SetNonblock(i.hostFD, true); err != nil {
+		if err := hostunix.SetNonblock(i.hostFD, true); err != nil {
 			return nil, err
 		}
 		if err := fdnotifier.AddFD(int32(i.hostFD), &i.queue); err != nil {
@@ -340,26 +340,26 @@ func NewFD(ctx context.Context, mnt *vfs.Mount, hostFD int, opts *NewFDOptions) 
 			return nil, fmt.Errorf("readonly file descriptor may currently not be a TTY")
 		}
 
-		flagsInt, err := unix.FcntlInt(uintptr(hostFD), unix.F_GETFL, 0)
+		flagsInt, err := hostunix.FcntlInt(uintptr(hostFD), hostunix.F_GETFL, 0)
 		if err != nil {
 			return nil, err
 		}
-		accessMode := uint32(flagsInt) & unix.O_ACCMODE
-		if accessMode != unix.O_RDONLY {
+		accessMode := uint32(flagsInt) & hostunix.O_ACCMODE
+		if accessMode != hostunix.O_RDONLY {
 			return nil, fmt.Errorf("readonly file descriptor may only be opened as O_RDONLY on the host")
 		}
 	}
 
 	// Retrieve metadata.
-	var stat unix.Stat_t
-	if err := unix.Fstat(hostFD, &stat); err != nil {
+	var stat hostunix.Stat_t
+	if err := hostunix.Fstat(hostFD, &stat); err != nil {
 		return nil, err
 	}
 
 	flags := opts.Flags
 	if !opts.HaveFlags {
 		// Get flags for the imported FD.
-		flagsInt, err := unix.FcntlInt(uintptr(hostFD), unix.F_GETFL, 0)
+		flagsInt, err := hostunix.FcntlInt(uintptr(hostFD), hostunix.F_GETFL, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -367,7 +367,7 @@ func NewFD(ctx context.Context, mnt *vfs.Mount, hostFD int, opts *NewFDOptions) 
 	}
 
 	fileType := linux.FileMode(stat.Mode).FileType()
-	if fileType == 0 && isHostEventFdDevice(stat.Dev) {
+	if fileType == 0 && isHostEventFdDevice(hostunix.StatDev(&stat)) {
 		// This is an event fd. No inode needed.
 		vfsObj := mnt.Filesystem().VirtualFilesystem()
 		return eventfd.NewFromHost(ctx, vfsObj, hostFD, flags)
@@ -460,7 +460,7 @@ func (fs *filesystem) MountOptions() string {
 
 // CheckPermissions implements kernfs.Inode.CheckPermissions.
 func (i *inode) CheckPermissions(ctx context.Context, creds *auth.Credentials, ats vfs.AccessTypes) error {
-	var s unix.Stat_t
+	var s hostunix.Stat_t
 	if err := i.stat(&s); err != nil {
 		return err
 	}
@@ -469,7 +469,7 @@ func (i *inode) CheckPermissions(ctx context.Context, creds *auth.Credentials, a
 
 // Mode implements kernfs.Inode.Mode.
 func (i *inode) Mode() linux.FileMode {
-	var s unix.Stat_t
+	var s hostunix.Stat_t
 	if err := i.stat(&s); err != nil {
 		// Retrieving the mode from the host fd using fstat(2) should not fail.
 		// If the syscall does not succeed, something is fundamentally wrong.
@@ -499,8 +499,8 @@ func (i *inode) Stat(ctx context.Context, vfsfs *vfs.Filesystem, opts vfs.StatOp
 
 	// Limit our host call only to known flags.
 	mask := opts.Mask & linux.STATX_ALL
-	var s unix.Statx_t
-	err := unix.Statx(i.hostFD, "", int(unix.AT_EMPTY_PATH|opts.Sync), int(mask), &s)
+	var s hostunix.Statx_t
+	err := hostunix.Statx(i.hostFD, "", int(hostunix.AT_EMPTY_PATH|opts.Sync), int(mask), &s)
 	if linuxerr.Equals(linuxerr.ENOSYS, err) {
 		// Fallback to fstat(2), if statx(2) is not supported on the host.
 		//
@@ -594,7 +594,7 @@ func (i *inode) Stat(ctx context.Context, vfsfs *vfs.Filesystem, opts vfs.StatOp
 // equivalent to Statx.Attributes, Statx.AttributesMask, or Statx.Btime, so
 // those fields remain empty.
 func (i *inode) statxFromStat(devMinor uint32) (linux.Statx, error) {
-	var s unix.Stat_t
+	var s hostunix.Stat_t
 	if err := i.stat(&s); err != nil {
 		return linux.Statx{}, err
 	}
@@ -619,8 +619,8 @@ func (i *inode) statxFromStat(devMinor uint32) (linux.Statx, error) {
 	}, nil
 }
 
-func (i *inode) stat(stat *unix.Stat_t) error {
-	if err := unix.Fstat(i.hostFD, stat); err != nil {
+func (i *inode) stat(stat *hostunix.Stat_t) error {
+	if err := hostunix.Fstat(i.hostFD, stat); err != nil {
 		return err
 	}
 	if i.virtualOwner.enabled {
@@ -661,7 +661,7 @@ func (i *inode) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *auth.Cre
 		return linuxerr.EPERM
 	}
 
-	var hostStat unix.Stat_t
+	var hostStat hostunix.Stat_t
 	if err := i.stat(&hostStat); err != nil {
 		return err
 	}
@@ -676,14 +676,14 @@ func (i *inode) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *auth.Cre
 			i.virtualOwner.setModeLocked(opts.Stat.Mode) // +checklocksignore
 		} else {
 			log.Warningf("sentry seccomp filters don't allow making fchmod(2) syscall")
-			return unix.EPERM
+			return hostunix.EPERM
 		}
 	}
 	if m&linux.STATX_SIZE != 0 {
 		if hostStat.Mode&linux.S_IFMT != linux.S_IFREG {
 			return linuxerr.EINVAL
 		}
-		if err := unix.Ftruncate(i.hostFD, int64(s.Size)); err != nil {
+		if err := hostunix.Ftruncate(i.hostFD, int64(s.Size)); err != nil {
 			return err
 		}
 		oldSize := uint64(hostStat.Size)
@@ -703,7 +703,7 @@ func (i *inode) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *auth.Cre
 		}
 	}
 	if m&(linux.STATX_ATIME|linux.STATX_MTIME) != 0 {
-		ts := [2]unix.Timespec{
+		ts := [2]hostunix.Timespec{
 			toTimespec(s.Atime, m&linux.STATX_ATIME == 0),
 			toTimespec(s.Mtime, m&linux.STATX_MTIME == 0),
 		}
@@ -750,7 +750,7 @@ func (i *inode) Open(ctx context.Context, rp *vfs.ResolvingPath, d *kernfs.Dentr
 	if i.Mode().FileType() == linux.S_IFSOCK {
 		return nil, linuxerr.ENXIO
 	}
-	var stat unix.Stat_t
+	var stat hostunix.Stat_t
 	if err := i.stat(&stat); err != nil {
 		return nil, err
 	}
@@ -761,12 +761,12 @@ func (i *inode) Open(ctx context.Context, rp *vfs.ResolvingPath, d *kernfs.Dentr
 // Supported flags for Open.
 //
 // TODO(gvisor.dev/issue/2601): Support O_NONBLOCK by adding RWF_NOWAIT to pread/pwrite calls.
-const supportedOpenFlags = unix.O_ACCMODE | unix.O_NONBLOCK | unix.O_DSYNC | unix.O_SYNC | unix.O_APPEND
+const supportedOpenFlags = hostunix.O_ACCMODE | hostunix.O_NONBLOCK | hostunix.O_DSYNC | hostunix.O_SYNC | hostunix.O_APPEND
 
 func (i *inode) open(ctx context.Context, d *kernfs.Dentry, mnt *vfs.Mount, fileType linux.FileMode, flags uint32) (*vfs.FileDescription, error) {
 	flags &= supportedOpenFlags
 	switch fileType {
-	case unix.S_IFSOCK:
+	case hostunix.S_IFSOCK:
 		if i.tty != nil {
 			log.Warningf("cannot use host socket fd %d as TTY", i.hostFD)
 			return nil, linuxerr.ENOTTY
@@ -779,7 +779,7 @@ func (i *inode) open(ctx context.Context, d *kernfs.Dentry, mnt *vfs.Mount, file
 		// Currently, we only allow Unix sockets to be imported.
 		return unixsocket.NewFileDescription(ep, ep.Type(), flags, nil, mnt, d.VFSDentry(), &i.locks, auth.CredentialsFromContext(ctx))
 
-	case unix.S_IFREG, unix.S_IFIFO, unix.S_IFCHR:
+	case hostunix.S_IFREG, hostunix.S_IFIFO, hostunix.S_IFCHR:
 		if i.tty != nil {
 			return i.OpenTTY(ctx, mnt, d.VFSDentry(), vfs.OpenOptions{Flags: flags})
 		}
@@ -907,7 +907,7 @@ func (f *fileDescription) Allocate(ctx context.Context, mode, offset, length uin
 	if f.inode.readonly {
 		return linuxerr.EPERM
 	}
-	return unix.Fallocate(f.inode.hostFD, uint32(mode), int64(offset), int64(length))
+	return hostunix.Fallocate(f.inode.hostFD, uint32(mode), int64(offset), int64(length))
 }
 
 // PRead implements vfs.FileDescriptionImpl.PRead.
@@ -1021,8 +1021,8 @@ func (f *fileDescription) Write(ctx context.Context, src usermem.IOSequence, opt
 	// and writing to the host fd. This is an unavoidable race condition because
 	// we cannot enforce synchronization on the host.
 	if f.vfsfd.StatusFlags()&linux.O_APPEND != 0 {
-		var s unix.Stat_t
-		if err := unix.Fstat(i.hostFD, &s); err != nil {
+		var s hostunix.Stat_t
+		if err := hostunix.Fstat(i.hostFD, &s); err != nil {
 			f.offsetMu.Unlock()
 			return 0, err
 		}
@@ -1049,11 +1049,11 @@ func (f *fileDescription) writeToHostFD(ctx context.Context, src usermem.IOSeque
 	if n > 0 {
 		statusFlags := f.vfsfd.StatusFlags()
 		if statusFlags&linux.O_SYNC != 0 {
-			if syncErr := unix.Fsync(hostFD); syncErr != nil {
+			if syncErr := hostunix.Fsync(hostFD); syncErr != nil {
 				return int64(n), syncErr
 			}
 		} else if statusFlags&linux.O_DSYNC != 0 {
-			if syncErr := unix.Fdatasync(hostFD); syncErr != nil {
+			if syncErr := hostunix.Fdatasync(hostFD); syncErr != nil {
 				return int64(n), syncErr
 			}
 		}
@@ -1094,8 +1094,8 @@ func (f *fileDescription) Seek(_ context.Context, offset int64, whence int32) (i
 		f.offset += offset
 
 	case linux.SEEK_END:
-		var s unix.Stat_t
-		if err := unix.Fstat(i.hostFD, &s); err != nil {
+		var s hostunix.Stat_t
+		if err := hostunix.Fstat(i.hostFD, &s); err != nil {
 			return f.offset, err
 		}
 		size := s.Size
@@ -1114,7 +1114,7 @@ func (f *fileDescription) Seek(_ context.Context, offset int64, whence int32) (i
 		// this is the only place where we use it.
 		//
 		// For reading and writing, we always rely on our internal offset.
-		n, err := unix.Seek(i.hostFD, offset, int(whence))
+		n, err := hostunix.Seek(i.hostFD, offset, int(whence))
 		if err != nil {
 			return f.offset, err
 		}
@@ -1134,16 +1134,16 @@ func (f *fileDescription) Sync(ctx context.Context, opts vfs.SyncOptions) error 
 		return linuxerr.EPERM
 	}
 	if opts.DataOnly {
-		return unix.Fdatasync(f.inode.hostFD)
+		return hostunix.Fdatasync(f.inode.hostFD)
 	}
-	return unix.Fsync(f.inode.hostFD)
+	return hostunix.Fsync(f.inode.hostFD)
 }
 
 // ConfigureMMap implements vfs.FileDescriptionImpl.ConfigureMMap.
 func (f *fileDescription) ConfigureMMap(_ context.Context, opts *memmap.MMapOpts) error {
 	// NOTE(b/38213152): Technically, some obscure char devices can be memory
 	// mapped, but we only allow regular files.
-	if f.inode.ftype != unix.S_IFREG {
+	if f.inode.ftype != hostunix.S_IFREG {
 		return linuxerr.ENODEV
 	}
 	return vfs.GenericConfigureMMap(&f.vfsfd, f.inode, opts)
@@ -1260,18 +1260,18 @@ var hostEventFdDeviceOnce sync.Once
 // given host device id.
 func isHostEventFdDevice(dev uint64) bool {
 	hostEventFdDeviceOnce.Do(func() {
-		efd, _, err := unix.RawSyscall(unix.SYS_EVENTFD2, 0, 0, 0)
+		efd, _, err := hostunix.RawSyscall(hostunix.SYS_EVENTFD2, 0, 0, 0)
 		if err != 0 {
 			log.Warningf("failed to create dummy eventfd: %v. Importing eventfds will fail", error(err))
 			return
 		}
-		defer unix.Close(int(efd))
-		var stat unix.Stat_t
-		if err := unix.Fstat(int(efd), &stat); err != nil {
+		defer hostunix.Close(int(efd))
+		var stat hostunix.Stat_t
+		if err := hostunix.Fstat(int(efd), &stat); err != nil {
 			log.Warningf("failed to stat dummy eventfd: %v. Importing eventfds will fail", error(err))
 			return
 		}
-		hostEventFdDevice = stat.Dev
+		hostEventFdDevice = hostunix.StatDev(&stat)
 	})
 	return dev == hostEventFdDevice
 }

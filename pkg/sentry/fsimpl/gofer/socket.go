@@ -15,9 +15,9 @@
 package gofer
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/socket/unix/transport"
 	"gvisor.dev/gvisor/pkg/syserr"
@@ -30,7 +30,7 @@ func (i *inode) isSocket() bool {
 
 func isSocketTypeSupported(sockType linux.SockType) bool {
 	switch sockType {
-	case unix.SOCK_STREAM, unix.SOCK_DGRAM, unix.SOCK_SEQPACKET:
+	case hostunix.SOCK_STREAM, hostunix.SOCK_DGRAM, hostunix.SOCK_SEQPACKET:
 		return true
 	default:
 		return false
@@ -112,7 +112,7 @@ func (e *endpoint) newSender(ctx context.Context, sockType linux.SockType, queue
 
 	c, serr := transport.NewSCMSender(hostSockFD, queue, e.path)
 	if serr != nil {
-		unix.Close(hostSockFD)
+		hostunix.Close(hostSockFD)
 		log.Warningf("NewSCMSender failed: path=%q, err=%v", e.path, serr)
 		return nil, serr
 	}

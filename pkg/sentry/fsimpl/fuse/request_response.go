@@ -15,11 +15,11 @@
 package fuse
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -245,10 +245,10 @@ func (r *Response) Error() error {
 	}
 
 	// If we get a bad error in the response, warn and convert it to EINVAL.
-	sysErrNo := unix.Errno(-errno)
+	sysErrNo := hostunix.Errno(-errno)
 	if !syserr.IsValid(sysErrNo) {
 		log.Warningf("fusefs: invalid response error %d does not correspond to a Linux error", sysErrNo)
-		sysErrNo = unix.EINVAL
+		sysErrNo = hostunix.EINVAL
 	}
 	return linuxerr.ErrorFromUnix(sysErrNo)
 }

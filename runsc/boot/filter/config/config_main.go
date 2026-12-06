@@ -15,8 +15,8 @@
 package config
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
@@ -24,17 +24,17 @@ import (
 
 // allowedSyscalls is the set of syscalls executed by the Sentry to the host OS.
 var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-	unix.SYS_CLOCK_GETTIME: seccomp.MatchAll{},
-	unix.SYS_CLOSE:         seccomp.MatchAll{},
-	unix.SYS_DUP:           seccomp.MatchAll{},
-	unix.SYS_DUP3: seccomp.PerArg{
+	hostunix.SYS_CLOCK_GETTIME: seccomp.MatchAll{},
+	hostunix.SYS_CLOSE:         seccomp.MatchAll{},
+	hostunix.SYS_DUP:           seccomp.MatchAll{},
+	hostunix.SYS_DUP3: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
-		seccomp.EqualTo(unix.O_CLOEXEC),
+		seccomp.EqualTo(hostunix.O_CLOEXEC),
 	},
-	unix.SYS_EPOLL_CREATE1: seccomp.MatchAll{},
-	unix.SYS_EPOLL_CTL:     seccomp.MatchAll{},
-	unix.SYS_EPOLL_PWAIT: seccomp.PerArg{
+	hostunix.SYS_EPOLL_CREATE1: seccomp.MatchAll{},
+	hostunix.SYS_EPOLL_CTL:     seccomp.MatchAll{},
+	hostunix.SYS_EPOLL_PWAIT: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
@@ -44,55 +44,55 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 	// eventfd2(2) must create an empty counter, with one of these flag values:
 	// 0 or EFD_NONBLOCK from gVisor code, or EFD_CLOEXEC|EFD_NONBLOCK from the
 	// Go runtime network poller.
-	unix.SYS_EVENTFD2: seccomp.Or{
+	hostunix.SYS_EVENTFD2: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.EqualTo(0), /* initval */
 			seccomp.EqualTo(0), /* flags */
 		},
 		seccomp.PerArg{
-			seccomp.EqualTo(0),                 /* initval */
-			seccomp.EqualTo(unix.EFD_NONBLOCK), /* flags */
+			seccomp.EqualTo(0),                     /* initval */
+			seccomp.EqualTo(hostunix.EFD_NONBLOCK), /* flags */
 		},
 		seccomp.PerArg{
 			seccomp.EqualTo(0), /* initval */
-			seccomp.EqualTo(unix.EFD_CLOEXEC | unix.EFD_NONBLOCK), /* flags */
+			seccomp.EqualTo(hostunix.EFD_CLOEXEC | hostunix.EFD_NONBLOCK), /* flags */
 		},
 	},
-	unix.SYS_EXIT:       seccomp.MatchAll{},
-	unix.SYS_EXIT_GROUP: seccomp.MatchAll{},
-	unix.SYS_FALLOCATE: seccomp.Or{
+	hostunix.SYS_EXIT:       seccomp.MatchAll{},
+	hostunix.SYS_EXIT_GROUP: seccomp.MatchAll{},
+	hostunix.SYS_FALLOCATE: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{}, /* fd */
 			seccomp.EqualTo(0), /* mode */
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{}, /* fd */
-			seccomp.EqualTo(unix.FALLOC_FL_PUNCH_HOLE | unix.FALLOC_FL_KEEP_SIZE), /* mode */
+			seccomp.EqualTo(hostunix.FALLOC_FL_PUNCH_HOLE | hostunix.FALLOC_FL_KEEP_SIZE), /* mode */
 		},
 	},
-	unix.SYS_FCNTL: seccomp.Or{
+	hostunix.SYS_FCNTL: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_GETFL),
+			seccomp.EqualTo(hostunix.F_GETFL),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_SETFL),
+			seccomp.EqualTo(hostunix.F_SETFL),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.F_GETFD),
+			seccomp.EqualTo(hostunix.F_GETFD),
 		},
 	},
-	unix.SYS_FSTAT: seccomp.MatchAll{},
-	unix.SYS_FSTATFS: seccomp.PerArg{
+	hostunix.SYS_FSTAT: seccomp.MatchAll{},
+	hostunix.SYS_FSTATFS: seccomp.PerArg{
 		seccomp.NonNegativeFD{},
 		seccomp.AnyValue{},
 	},
-	unix.SYS_FSYNC:     seccomp.MatchAll{},
-	unix.SYS_FDATASYNC: seccomp.MatchAll{},
-	unix.SYS_FTRUNCATE: seccomp.MatchAll{},
-	unix.SYS_FUTEX: seccomp.PerArg{
+	hostunix.SYS_FSYNC:     seccomp.MatchAll{},
+	hostunix.SYS_FDATASYNC: seccomp.MatchAll{},
+	hostunix.SYS_FTRUNCATE: seccomp.MatchAll{},
+	hostunix.SYS_FUTEX: seccomp.PerArg{
 		seccomp.AnyValue{},
 		// Allow any combination of FUTEX_{WAIT,WAKE,PRIVATE_FLAG}, but no other.
 		// Non-private variants are included for flipcall support. They are
@@ -104,43 +104,43 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 	},
 	// getcpu is used by some versions of the Go runtime and by the hostcpu
 	// package on arm64.
-	unix.SYS_GETCPU: seccomp.PerArg{
+	hostunix.SYS_GETCPU: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.EqualTo(0),
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_GETPID:    seccomp.MatchAll{},
-	unix.SYS_GETRANDOM: seccomp.MatchAll{},
-	unix.SYS_GETSOCKOPT: seccomp.Or{
+	hostunix.SYS_GETPID:    seccomp.MatchAll{},
+	hostunix.SYS_GETRANDOM: seccomp.MatchAll{},
+	hostunix.SYS_GETSOCKOPT: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_DOMAIN),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_DOMAIN),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_TYPE),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_TYPE),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_ERROR),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_ERROR),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_SNDBUF),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_SNDBUF),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_PASSCRED),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_PASSCRED),
 		},
 	},
-	unix.SYS_GETTID:       seccomp.MatchAll{},
-	unix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
-	unix.SYS_IOCTL: seccomp.Or{
+	hostunix.SYS_GETTID:       seccomp.MatchAll{},
+	hostunix.SYS_GETTIMEOFDAY: seccomp.MatchAll{},
+	hostunix.SYS_IOCTL: seccomp.Or{
 		// These commands are needed for host FD.
 		seccomp.PerArg{
 			seccomp.NonNegativeFD{}, /* fd */
@@ -200,153 +200,153 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 			seccomp.AnyValue{}, /* winsize struct */
 		},
 	},
-	unix.SYS_IO_SETUP:     seccomp.MatchAll{},
-	unix.SYS_IO_DESTROY:   seccomp.MatchAll{},
-	unix.SYS_IO_GETEVENTS: seccomp.MatchAll{},
-	unix.SYS_IO_SUBMIT:    seccomp.MatchAll{},
-	unix.SYS_LSEEK:        seccomp.MatchAll{},
-	unix.SYS_MADVISE:      seccomp.MatchAll{},
-	unix.SYS_MEMBARRIER: seccomp.PerArg{
+	hostunix.SYS_IO_SETUP:     seccomp.MatchAll{},
+	hostunix.SYS_IO_DESTROY:   seccomp.MatchAll{},
+	hostunix.SYS_IO_GETEVENTS: seccomp.MatchAll{},
+	hostunix.SYS_IO_SUBMIT:    seccomp.MatchAll{},
+	hostunix.SYS_LSEEK:        seccomp.MatchAll{},
+	hostunix.SYS_MADVISE:      seccomp.MatchAll{},
+	hostunix.SYS_MEMBARRIER: seccomp.PerArg{
 		seccomp.EqualTo(linux.MEMBARRIER_CMD_GLOBAL),
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_MEMFD_CREATE: seccomp.PerArg{
+	hostunix.SYS_MEMFD_CREATE: seccomp.PerArg{
 		seccomp.AnyValue{}, /* name */
 		seccomp.EqualTo(0), /* flags */
 	},
-	unix.SYS_MINCORE: seccomp.MatchAll{},
-	unix.SYS_MLOCK:   seccomp.MatchAll{},
-	unix.SYS_MMAP: seccomp.Or{
+	hostunix.SYS_MINCORE: seccomp.MatchAll{},
+	hostunix.SYS_MLOCK:   seccomp.MatchAll{},
+	hostunix.SYS_MMAP: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_SHARED),
+			seccomp.EqualTo(hostunix.MAP_SHARED),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_SHARED | unix.MAP_FIXED),
+			seccomp.EqualTo(hostunix.MAP_SHARED | hostunix.MAP_FIXED),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_STACK),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_STACK),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_NORESERVE),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_NORESERVE),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.PROT_WRITE | unix.PROT_READ),
-			seccomp.EqualTo(unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_FIXED),
+			seccomp.EqualTo(hostunix.PROT_WRITE | hostunix.PROT_READ),
+			seccomp.EqualTo(hostunix.MAP_PRIVATE | hostunix.MAP_ANONYMOUS | hostunix.MAP_FIXED),
 		},
 		seccomp.PerArg{ // Used by vdso getrandom().
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.PROT_WRITE | unix.PROT_READ),
-			seccomp.EqualTo(linux.MAP_DROPPABLE | unix.MAP_ANONYMOUS),
+			seccomp.EqualTo(hostunix.PROT_WRITE | hostunix.PROT_READ),
+			seccomp.EqualTo(linux.MAP_DROPPABLE | hostunix.MAP_ANONYMOUS),
 		},
 	},
-	unix.SYS_MPROTECT:  seccomp.MatchAll{},
-	unix.SYS_MUNLOCK:   seccomp.MatchAll{},
-	unix.SYS_MUNMAP:    seccomp.MatchAll{},
-	unix.SYS_NANOSLEEP: seccomp.MatchAll{},
-	unix.SYS_PPOLL:     seccomp.MatchAll{},
-	unix.SYS_PRCTL: seccomp.PerArg{
-		seccomp.EqualTo(unix.PR_SET_VMA),
-		seccomp.EqualTo(unix.PR_SET_VMA_ANON_NAME),
+	hostunix.SYS_MPROTECT:  seccomp.MatchAll{},
+	hostunix.SYS_MUNLOCK:   seccomp.MatchAll{},
+	hostunix.SYS_MUNMAP:    seccomp.MatchAll{},
+	hostunix.SYS_NANOSLEEP: seccomp.MatchAll{},
+	hostunix.SYS_PPOLL:     seccomp.MatchAll{},
+	hostunix.SYS_PRCTL: seccomp.PerArg{
+		seccomp.EqualTo(hostunix.PR_SET_VMA),
+		seccomp.EqualTo(hostunix.PR_SET_VMA_ANON_NAME),
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 	},
-	unix.SYS_PREAD64:  seccomp.MatchAll{},
-	unix.SYS_PREADV2:  seccomp.MatchAll{},
-	unix.SYS_PWRITE64: seccomp.MatchAll{},
-	unix.SYS_PWRITEV2: seccomp.MatchAll{},
-	unix.SYS_READ:     seccomp.MatchAll{},
-	unix.SYS_READV:    seccomp.MatchAll{}, // Used by TAP/TUN fdbased links.
-	unix.SYS_RECVMSG: seccomp.Or{
+	hostunix.SYS_PREAD64:  seccomp.MatchAll{},
+	hostunix.SYS_PREADV2:  seccomp.MatchAll{},
+	hostunix.SYS_PWRITE64: seccomp.MatchAll{},
+	hostunix.SYS_PWRITEV2: seccomp.MatchAll{},
+	hostunix.SYS_READ:     seccomp.MatchAll{},
+	hostunix.SYS_READV:    seccomp.MatchAll{}, // Used by TAP/TUN fdbased links.
+	hostunix.SYS_RECVMSG: seccomp.Or{
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MSG_DONTWAIT | unix.MSG_TRUNC),
+			seccomp.EqualTo(hostunix.MSG_DONTWAIT | hostunix.MSG_TRUNC),
 		},
 		seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.MSG_DONTWAIT | unix.MSG_TRUNC | unix.MSG_PEEK),
+			seccomp.EqualTo(hostunix.MSG_DONTWAIT | hostunix.MSG_TRUNC | hostunix.MSG_PEEK),
 		},
 	},
-	unix.SYS_RECVMMSG: seccomp.PerArg{
+	hostunix.SYS_RECVMMSG: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.EqualTo(fdbased.MaxMsgsPerRecv),
-		seccomp.EqualTo(unix.MSG_DONTWAIT),
+		seccomp.EqualTo(hostunix.MSG_DONTWAIT),
 		seccomp.EqualTo(0),
 	},
-	unix.SYS_SENDMMSG: seccomp.PerArg{
+	hostunix.SYS_SENDMMSG: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
-		seccomp.EqualTo(unix.MSG_DONTWAIT),
+		seccomp.EqualTo(hostunix.MSG_DONTWAIT),
 	},
-	unix.SYS_RESTART_SYSCALL: seccomp.MatchAll{},
-	unix.SYS_RT_SIGACTION:    seccomp.MatchAll{},
-	unix.SYS_RT_SIGPROCMASK:  seccomp.MatchAll{},
-	unix.SYS_RT_SIGRETURN:    seccomp.MatchAll{},
-	unix.SYS_SCHED_YIELD:     seccomp.MatchAll{},
-	unix.SYS_SENDMSG: seccomp.PerArg{
+	hostunix.SYS_RESTART_SYSCALL: seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGACTION:    seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGPROCMASK:  seccomp.MatchAll{},
+	hostunix.SYS_RT_SIGRETURN:    seccomp.MatchAll{},
+	hostunix.SYS_SCHED_YIELD:     seccomp.MatchAll{},
+	hostunix.SYS_SENDMSG: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
-		seccomp.EqualTo(unix.MSG_DONTWAIT | unix.MSG_NOSIGNAL),
+		seccomp.EqualTo(hostunix.MSG_DONTWAIT | hostunix.MSG_NOSIGNAL),
 	},
-	unix.SYS_SHUTDOWN: seccomp.Or{
+	hostunix.SYS_SHUTDOWN: seccomp.Or{
 		// Used by fs/host to shutdown host sockets.
-		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(unix.SHUT_RD)},
-		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(unix.SHUT_WR)},
+		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(hostunix.SHUT_RD)},
+		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(hostunix.SHUT_WR)},
 		// Used by unet to shutdown connections.
-		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(unix.SHUT_RDWR)},
+		seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(hostunix.SHUT_RDWR)},
 	},
-	unix.SYS_SIGALTSTACK: seccomp.MatchAll{},
-	unix.SYS_STATX: seccomp.PerArg{
+	hostunix.SYS_SIGALTSTACK: seccomp.MatchAll{},
+	hostunix.SYS_STATX: seccomp.PerArg{
 		seccomp.NonNegativeFD{},
 		seccomp.AnyValue{},
-		seccomp.MaskedEqual(unix.AT_EMPTY_PATH, unix.AT_EMPTY_PATH),
+		seccomp.MaskedEqual(hostunix.AT_EMPTY_PATH, hostunix.AT_EMPTY_PATH),
 	},
-	unix.SYS_TEE: seccomp.PerArg{
+	hostunix.SYS_TEE: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
-		seccomp.EqualTo(1),                      /* len */
-		seccomp.EqualTo(unix.SPLICE_F_NONBLOCK), /* flags */
+		seccomp.EqualTo(1),                          /* len */
+		seccomp.EqualTo(hostunix.SPLICE_F_NONBLOCK), /* flags */
 	},
-	unix.SYS_UTIMENSAT: seccomp.PerArg{
+	hostunix.SYS_UTIMENSAT: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.EqualTo(0), /* null pathname */
 		seccomp.AnyValue{},
 		seccomp.EqualTo(0), /* flags */
 	},
-	unix.SYS_WRITE: seccomp.MatchAll{},
+	hostunix.SYS_WRITE: seccomp.MatchAll{},
 	// For rawfile.NonBlockingWriteIovec.
-	unix.SYS_WRITEV: seccomp.PerArg{
+	hostunix.SYS_WRITEV: seccomp.PerArg{
 		seccomp.AnyValue{},
 		seccomp.AnyValue{},
 		seccomp.GreaterThan(0),
@@ -355,17 +355,17 @@ var allowedSyscalls = seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 
 func controlServerFilters(fd uint32) seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_ACCEPT4: seccomp.PerArg{
+		hostunix.SYS_ACCEPT4: seccomp.PerArg{
 			seccomp.EqualTo(fd),
 		},
-		unix.SYS_LISTEN: seccomp.PerArg{
+		hostunix.SYS_LISTEN: seccomp.PerArg{
 			seccomp.EqualTo(fd),
 			seccomp.EqualTo(16 /* unet.backlog */),
 		},
-		unix.SYS_GETSOCKOPT: seccomp.PerArg{
+		hostunix.SYS_GETSOCKOPT: seccomp.PerArg{
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.SOL_SOCKET),
-			seccomp.EqualTo(unix.SO_PEERCRED),
+			seccomp.EqualTo(hostunix.SOL_SOCKET),
+			seccomp.EqualTo(hostunix.SO_PEERCRED),
 		},
 	})
 }
@@ -373,7 +373,7 @@ func controlServerFilters(fd uint32) seccomp.SyscallRules {
 // selfPIDFilters contains syscall filters that depend on the process's PID.
 func selfPIDFilters(pid uint64) seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_TGKILL: seccomp.PerArg{
+		hostunix.SYS_TGKILL: seccomp.PerArg{
 			seccomp.EqualTo(pid),
 		},
 	})
@@ -383,14 +383,14 @@ func selfPIDFilters(pid uint64) seccomp.SyscallRules {
 // while it collects a CPU profile.
 func cpuProfilerFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_SETITIMER: seccomp.MatchAll{},
-		unix.SYS_TIMER_CREATE: seccomp.PerArg{
-			seccomp.EqualTo(unix.CLOCK_THREAD_CPUTIME_ID), /* which */
+		hostunix.SYS_SETITIMER: seccomp.MatchAll{},
+		hostunix.SYS_TIMER_CREATE: seccomp.PerArg{
+			seccomp.EqualTo(hostunix.CLOCK_THREAD_CPUTIME_ID), /* which */
 			seccomp.AnyValue{}, /* sevp */
 			seccomp.AnyValue{}, /* timerid */
 		},
-		unix.SYS_TIMER_DELETE: seccomp.MatchAll{},
-		unix.SYS_TIMER_SETTIME: seccomp.PerArg{
+		hostunix.SYS_TIMER_DELETE: seccomp.MatchAll{},
+		hostunix.SYS_TIMER_SETTIME: seccomp.PerArg{
 			seccomp.AnyValue{}, /* timerid */
 			seccomp.EqualTo(0), /* flags */
 			seccomp.AnyValue{}, /* new_value */
@@ -408,23 +408,23 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 	// Below HostFSReadWrite, openat(2) on a directory FD can only look up a
 	// file that exists.
 	openChildFlags := seccomp.MaskedEqual(
-		unix.O_ACCMODE|unix.O_CREAT|unix.O_TRUNC|(unix.O_TMPFILE&^unix.O_DIRECTORY)|unix.O_NOFOLLOW,
-		unix.O_RDONLY|unix.O_NOFOLLOW,
+		hostunix.O_ACCMODE|hostunix.O_CREAT|hostunix.O_TRUNC|(hostunix.O_TMPFILE&^hostunix.O_DIRECTORY)|hostunix.O_NOFOLLOW,
+		hostunix.O_RDONLY|hostunix.O_NOFOLLOW,
 	)
 	if access >= HostFSReadWrite {
-		openChildFlags = seccomp.MaskedEqual(unix.O_NOFOLLOW, unix.O_NOFOLLOW)
+		openChildFlags = seccomp.MaskedEqual(hostunix.O_NOFOLLOW, hostunix.O_NOFOLLOW)
 	}
 	// Directfs allows FD-based filesystem syscalls. We deny these syscalls with
 	// negative FD values (like AT_FDCWD or invalid FD numbers). We try to be as
 	// restrictive as possible because any restriction here improves security. We
 	// don't know what set of arguments will trigger a future vulnerability.
 	rules := seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_GETDENTS64: seccomp.PerArg{
+		hostunix.SYS_GETDENTS64: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_OPENAT: seccomp.Or{
+		hostunix.SYS_OPENAT: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.AnyValue{},
@@ -439,20 +439,20 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 			seccomp.PerArg{
 				seccomp.EqualTo(procSelfFD),
 				seccomp.AnyValue{},
-				seccomp.MaskedEqual(unix.O_CREAT|(unix.O_TMPFILE&^unix.O_DIRECTORY), 0),
+				seccomp.MaskedEqual(hostunix.O_CREAT|(hostunix.O_TMPFILE&^hostunix.O_DIRECTORY), 0),
 				seccomp.AnyValue{},
 			},
 		},
-		unix.SYS_READLINKAT: seccomp.PerArg{
+		hostunix.SYS_READLINKAT: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_STATX: seccomp.PerArg{
+		hostunix.SYS_STATX: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.AT_SYMLINK_NOFOLLOW | unix.AT_NO_AUTOMOUNT),
+			seccomp.EqualTo(hostunix.AT_SYMLINK_NOFOLLOW | hostunix.AT_NO_AUTOMOUNT),
 		},
 		archFstatAtSysNo(): seccomp.PerArg{
 			seccomp.NonNegativeFD{},
@@ -460,22 +460,22 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_FGETXATTR: seccomp.PerArg{
+		hostunix.SYS_FGETXATTR: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_FLISTXATTR: seccomp.PerArg{
+		hostunix.SYS_FLISTXATTR: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_FREMOVEXATTR: seccomp.PerArg{
+		hostunix.SYS_FREMOVEXATTR: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_FSETXATTR: seccomp.PerArg{
+		hostunix.SYS_FSETXATTR: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
@@ -487,18 +487,18 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 		return rules
 	}
 	rules.Merge(seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_FCHOWNAT: seccomp.PerArg{
+		hostunix.SYS_FCHOWNAT: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.AT_EMPTY_PATH | unix.AT_SYMLINK_NOFOLLOW),
+			seccomp.EqualTo(hostunix.AT_EMPTY_PATH | hostunix.AT_SYMLINK_NOFOLLOW),
 		},
-		unix.SYS_FCHMOD: seccomp.PerArg{
+		hostunix.SYS_FCHMOD: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_FCHMODAT: seccomp.PerArg{
+		hostunix.SYS_FCHMODAT: seccomp.PerArg{
 			seccomp.EqualTo(procSelfFD),
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
@@ -509,51 +509,51 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 	}
 	return rules.Merge(seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 		// Directfs gives a path to utimensat(2) only for a symlink.
-		unix.SYS_UTIMENSAT: seccomp.PerArg{
+		hostunix.SYS_UTIMENSAT: seccomp.PerArg{
 			seccomp.EqualTo(procSelfFD),
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_UNLINKAT: seccomp.PerArg{
+		hostunix.SYS_UNLINKAT: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_LINKAT: seccomp.PerArg{
+		hostunix.SYS_LINKAT: seccomp.PerArg{
 			seccomp.EqualTo(procSelfFD),
 			seccomp.AnyValue{},
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
-			seccomp.EqualTo(unix.AT_SYMLINK_FOLLOW),
+			seccomp.EqualTo(hostunix.AT_SYMLINK_FOLLOW),
 		},
-		unix.SYS_MKDIRAT: seccomp.PerArg{
+		hostunix.SYS_MKDIRAT: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.AnyValue{},
 		},
 		// Allow creating only regular files and (0, 0) character device
 		// whiteouts.
-		unix.SYS_MKNODAT: seccomp.Or{
+		hostunix.SYS_MKNODAT: seccomp.Or{
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.AnyValue{},
-				seccomp.MaskedEqual(unix.S_IFMT, unix.S_IFREG),
+				seccomp.MaskedEqual(hostunix.S_IFMT, hostunix.S_IFREG),
 				seccomp.EqualTo(0),
 			},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.AnyValue{},
-				seccomp.MaskedEqual(unix.S_IFMT, unix.S_IFCHR),
+				seccomp.MaskedEqual(hostunix.S_IFMT, hostunix.S_IFCHR),
 				seccomp.EqualTo(0),
 			},
 		},
-		unix.SYS_SYMLINKAT: seccomp.PerArg{
+		hostunix.SYS_SYMLINKAT: seccomp.PerArg{
 			seccomp.AnyValue{},
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 		},
-		unix.SYS_RENAMEAT2: seccomp.PerArg{
+		hostunix.SYS_RENAMEAT2: seccomp.PerArg{
 			seccomp.NonNegativeFD{},
 			seccomp.AnyValue{},
 			seccomp.NonNegativeFD{},

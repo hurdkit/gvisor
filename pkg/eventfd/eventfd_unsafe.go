@@ -17,7 +17,7 @@ package eventfd
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func (ev Eventfd) mmioPtr() unsafe.Pointer {
@@ -27,14 +27,9 @@ func (ev Eventfd) mmioPtr() unsafe.Pointer {
 // nonBlockingWrite writes the given buffer to a file descriptor. It fails if
 // partial data is written.
 func nonBlockingWrite(fd int, buf []byte) (int, error) {
-	var ptr unsafe.Pointer
-	if len(buf) > 0 {
-		ptr = unsafe.Pointer(&buf[0])
+	n, err := hostunix.Write(fd, buf)
+	if err != nil {
+		return n, err
 	}
-
-	nwritten, _, errno := unix.RawSyscall(unix.SYS_WRITE, uintptr(fd), uintptr(ptr), uintptr(len(buf)))
-	if errno != 0 {
-		return int(nwritten), errno
-	}
-	return int(nwritten), nil
+	return n, nil
 }

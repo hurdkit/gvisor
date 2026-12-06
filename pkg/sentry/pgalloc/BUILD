@@ -154,6 +154,8 @@ go_template_instance(
 go_library(
     name = "pgalloc",
     srcs = [
+        "mincore_linux.go",
+        "mincore_hurd.go",
         "amfl_list.go",
         "amfls_mutex.go",
         "apfl_mutex.go",
@@ -173,6 +175,7 @@ go_library(
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
+        "//pkg/hostunix:hostunix",
         ":pgalloc_metadata_go_proto",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",

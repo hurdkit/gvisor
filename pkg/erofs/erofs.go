@@ -29,12 +29,12 @@ import (
 	"math"
 	"os"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/gohacks"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 )
@@ -251,11 +251,11 @@ func OpenImage(src *os.File) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	i.bytes, err = unix.Mmap(int(i.src.Fd()), 0, int(stat.Size()), unix.PROT_READ, unix.MAP_SHARED)
+	i.bytes, err = hostunix.MmapN(int(i.src.Fd()), 0, int(stat.Size()), hostunix.PROT_READ, hostunix.MAP_SHARED)
 	if err != nil {
 		return nil, err
 	}
-	cu.Add(func() { unix.Munmap(i.bytes) })
+	cu.Add(func() { hostunix.Munmap(i.bytes) })
 
 	if err := i.initSuperBlock(); err != nil {
 		return nil, err
@@ -266,7 +266,7 @@ func OpenImage(src *os.File) (*Image, error) {
 
 // Close closes the image.
 func (i *Image) Close() {
-	unix.Munmap(i.bytes)
+	hostunix.Munmap(i.bytes)
 	i.src.Close()
 }
 

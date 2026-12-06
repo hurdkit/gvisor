@@ -17,9 +17,9 @@ package kvm
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/bitmap"
 	"gvisor.dev/gvisor/pkg/eventfd"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -134,12 +134,12 @@ func initIoeventfdMMIO() {
 		// Make a shared anonymous mapping, rather than a private anonymous
 		// one, to prevent it from being merged with other VMAs.
 		mapLen := uintptr(maxIoeventfds) * 8
-		mapping, _, errno := unix.Syscall6(
-			unix.SYS_MMAP,
+		mapping, _, errno := hostunix.Syscall6(
+			hostunix.SYS_MMAP,
 			0,
 			mapLen,
-			unix.PROT_NONE,
-			unix.MAP_SHARED|unix.MAP_ANONYMOUS,
+			hostunix.PROT_NONE,
+			hostunix.MAP_SHARED|hostunix.MAP_ANONYMOUS,
 			^uintptr(0),
 			0)
 		if errno != 0 {

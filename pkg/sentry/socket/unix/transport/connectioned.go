@@ -15,10 +15,10 @@
 package transport
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/uniqueid"
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -523,7 +523,7 @@ func (e *connectionedEndpoint) getAcceptedEndpointLocked(ctx context.Context) (*
 
 	// Check for external connections.
 	nfd, err := e.boundSocketFD.Accept(ctx)
-	if err == unix.EWOULDBLOCK {
+	if err == hostunix.EWOULDBLOCK {
 		return nil, syserr.ErrWouldBlock
 	}
 	if err != nil {
@@ -532,7 +532,7 @@ func (e *connectionedEndpoint) getAcceptedEndpointLocked(ctx context.Context) (*
 	q := &waiter.Queue{}
 	scme, serr := NewSCMSender(nfd, q, e.path)
 	if serr != nil {
-		unix.Close(nfd)
+		hostunix.Close(nfd)
 		return nil, serr
 	}
 	scme.Init()

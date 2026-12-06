@@ -15,8 +15,8 @@
 package slimvm
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
@@ -26,16 +26,16 @@ func (*SlimVM) SeccompInfo() platform.SeccompInfo {
 	return platform.StaticSeccompInfo{
 		PlatformName: "slimvm",
 		Filters: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-			unix.SYS_ARCH_PRCTL: seccomp.MatchAll{},
-			unix.SYS_FUTEX:      seccomp.MatchAll{},
-			unix.SYS_IOCTL:      seccomp.MatchAll{},
-			unix.SYS_MEMBARRIER: seccomp.PerArg{
+			hostunix.SYS_ARCH_PRCTL: seccomp.MatchAll{},
+			hostunix.SYS_FUTEX:      seccomp.MatchAll{},
+			hostunix.SYS_IOCTL:      seccomp.MatchAll{},
+			hostunix.SYS_MEMBARRIER: seccomp.PerArg{
 				seccomp.EqualTo(linux.MEMBARRIER_CMD_PRIVATE_EXPEDITED),
 				seccomp.EqualTo(0),
 			},
-			unix.SYS_MMAP:          seccomp.MatchAll{},
-			unix.SYS_RT_SIGSUSPEND: seccomp.MatchAll{},
-			redpillSyscall:         seccomp.MatchAll{},
+			hostunix.SYS_MMAP:          seccomp.MatchAll{},
+			hostunix.SYS_RT_SIGSUSPEND: seccomp.MatchAll{},
+			redpillSyscall:             seccomp.MatchAll{},
 		}),
 		HotSyscalls: hottestSyscalls(),
 	}
@@ -44,8 +44,8 @@ func (*SlimVM) SeccompInfo() platform.SeccompInfo {
 // hottestSyscalls returns the list of hot syscalls for the SlimVM platform.
 func hottestSyscalls() []uintptr {
 	return []uintptr{
-		unix.SYS_FUTEX,
-		unix.SYS_MMAP,
+		hostunix.SYS_FUTEX,
+		hostunix.SYS_MMAP,
 	}
 }
 

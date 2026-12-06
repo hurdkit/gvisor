@@ -20,7 +20,7 @@ package kvm
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sighandling"
@@ -28,7 +28,7 @@ import (
 
 var (
 	// The action for bluepillSignal is changed by sigaction().
-	bluepillSignal = unix.SIGILL
+	bluepillSignal = hostunix.SIGILL
 )
 
 // bluepill enters guest mode.

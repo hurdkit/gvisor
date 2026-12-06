@@ -23,8 +23,8 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tpuproxy/vfio"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -147,16 +147,16 @@ func getTPUBDFsInGroup(groupNum uint32) ([]string, error) {
 }
 
 func safeReadDir(path string) ([]string, error) {
-	fd, err := unix.Openat(-1, path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	fd, err := hostunix.Openat(-1, path, hostunix.O_RDONLY|hostunix.O_DIRECTORY|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open directory %s: %w", path, err)
 	}
-	defer unix.Close(fd)
+	defer hostunix.Close(fd)
 
 	var names []string
 	buf := make([]byte, 4096)
 	for {
-		n, err := unix.Getdents(fd, buf)
+		n, err := hostunix.Getdents(fd, buf)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get dents for %s: %w", path, err)
 		}
@@ -164,7 +164,7 @@ func safeReadDir(path string) ([]string, error) {
 			break
 		}
 		var count int
-		_, count, names = unix.ParseDirent(buf[:n], -1, names)
+		_, count, names = hostunix.ParseDirent(buf[:n], -1, names)
 		if count == 0 {
 			break
 		}
@@ -179,14 +179,14 @@ func safeReadDir(path string) ([]string, error) {
 }
 
 func safeReadFile(path string) ([]byte, error) {
-	fd, err := unix.Openat(-1, path, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	fd, err := hostunix.Openat(-1, path, hostunix.O_RDONLY|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %s: %w", path, err)
 	}
-	defer unix.Close(fd)
+	defer hostunix.Close(fd)
 
 	var buf [256]byte
-	n, err := unix.Read(fd, buf[:])
+	n, err := hostunix.Read(fd, buf[:])
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file %s: %w", path, err)
 	}

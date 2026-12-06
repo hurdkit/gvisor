@@ -21,9 +21,9 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/sysmsg"
 )
@@ -118,7 +118,7 @@ func updateSyscallRegs(regs *arch.Registers, ctxState sysmsg.ContextState) {
 func syscallReturnValue(regs *arch.Registers) (uintptr, error) {
 	rval := int64(regs.Regs[0])
 	if rval < 0 {
-		return 0, unix.Errno(-rval)
+		return 0, hostunix.Errno(-rval)
 	}
 	return uintptr(rval), nil
 }

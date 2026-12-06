@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"slices"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
@@ -50,35 +50,35 @@ func Program(defaultAction seccomp.Action) *seccomp.Program {
 	if defaultAction != seccomp.Allow {
 		rules = []seccomp.RuleSet{{
 			Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-				unix.SYS_CLONE: seccomp.Or{
+				hostunix.SYS_CLONE: seccomp.Or{
 					// Allow creation of new subprocesses (used by the master).
-					seccomp.PerArg{seccomp.EqualTo(unix.CLONE_FILES | unix.SIGKILL)},
+					seccomp.PerArg{seccomp.EqualTo(hostunix.CLONE_FILES | hostunix.SIGKILL)},
 					// Allow creation of new threads within a single address space (used by address spaces).
 					seccomp.PerArg{
 						seccomp.EqualTo(
-							unix.CLONE_FILES |
-								unix.CLONE_FS |
-								unix.CLONE_SIGHAND |
-								unix.CLONE_THREAD |
-								unix.CLONE_PTRACE |
-								unix.CLONE_VM)},
+							hostunix.CLONE_FILES |
+								hostunix.CLONE_FS |
+								hostunix.CLONE_SIGHAND |
+								hostunix.CLONE_THREAD |
+								hostunix.CLONE_PTRACE |
+								hostunix.CLONE_VM)},
 				},
 
 				// For the initial process creation.
-				unix.SYS_WAIT4: seccomp.MatchAll{},
-				unix.SYS_EXIT:  seccomp.MatchAll{},
+				hostunix.SYS_WAIT4: seccomp.MatchAll{},
+				hostunix.SYS_EXIT:  seccomp.MatchAll{},
 
 				// For the stub prctl dance (all).
-				unix.SYS_PRCTL:   seccomp.PerArg{seccomp.EqualTo(unix.PR_SET_PDEATHSIG), seccomp.EqualTo(unix.SIGKILL)},
-				unix.SYS_GETPPID: seccomp.MatchAll{},
+				hostunix.SYS_PRCTL:   seccomp.PerArg{seccomp.EqualTo(hostunix.PR_SET_PDEATHSIG), seccomp.EqualTo(hostunix.SIGKILL)},
+				hostunix.SYS_GETPPID: seccomp.MatchAll{},
 
 				// For the stub to stop itself (all).
-				unix.SYS_GETPID: seccomp.MatchAll{},
-				unix.SYS_KILL:   seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(unix.SIGSTOP)},
+				hostunix.SYS_GETPID: seccomp.MatchAll{},
+				hostunix.SYS_KILL:   seccomp.PerArg{seccomp.AnyValue{}, seccomp.EqualTo(hostunix.SIGSTOP)},
 
 				// Injected to support the address space operations.
-				unix.SYS_MMAP:   seccomp.MatchAll{},
-				unix.SYS_MUNMAP: seccomp.MatchAll{},
+				hostunix.SYS_MMAP:   seccomp.MatchAll{},
+				hostunix.SYS_MUNMAP: seccomp.MatchAll{},
 			}),
 			Action: seccomp.Allow,
 		}}

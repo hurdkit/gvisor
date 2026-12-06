@@ -8,6 +8,8 @@ package(
 go_library(
     name = "metricserver",
     srcs = [
+        "statdev_linux.go",
+        "statdev_hurd.go",
         "metricserver.go",
         "metricserver_http.go",
         "metricserver_lifecycle.go",
@@ -19,6 +21,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
         "//pkg/log",

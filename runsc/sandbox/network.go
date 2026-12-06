@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package sandbox
 
 import (
@@ -29,7 +31,7 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netlink/nl"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/log"
@@ -68,15 +70,16 @@ func (s *Sandbox) setupNetwork(conn *urpc.Client, pid int, spec *specs.Spec, con
 		udsSandbox *os.File
 	)
 	if conf.Netgofer.Enabled() && conf.Network == config.NetworkSandbox {
-		fds, sockErr := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+		fa, fb, sockErr := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
 		if sockErr != nil {
 			return fmt.Errorf("creating socket pair: %w", sockErr)
 		}
+		fds := [2]int{fa, fb}
 		for _, fd := range fds {
 			setUDSBufSizes(fd)
 		}
-		udsHost = os.NewFile(uintptr(fds[0]), "uds-host")
-		udsSandbox = os.NewFile(uintptr(fds[1]), "uds-sandbox")
+		udsHost = os.NewFile(uintptr(fa), "uds-host")
+		udsSandbox = os.NewFile(uintptr(fb), "uds-sandbox")
 		defer udsHost.Close()
 		defer udsSandbox.Close()
 	}
@@ -180,13 +183,13 @@ func primaryInterface(args *sentryapi.CreateLinksAndRoutesArgs) (string, error) 
 // simply keeps the smaller default buffer.
 func setUDSBufSizes(fd int) {
 	const bufSize = 4 << 20 // 4MB.
-	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, bufSize); err != nil {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, bufSize); err != nil {
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUFFORCE, bufSize); err != nil {
+		if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUF, bufSize); err != nil {
 			log.Warningf("PERF: Failed to set UDS receive buffer to %d: %v", bufSize, err)
 		}
 	}
-	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUFFORCE, bufSize); err != nil {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, bufSize); err != nil {
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUFFORCE, bufSize); err != nil {
+		if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF, bufSize); err != nil {
 			log.Warningf("PERF: Failed to set UDS send buffer to %d: %v", bufSize, err)
 		}
 	}
@@ -201,31 +204,31 @@ func setUDSBufSizes(fd int) {
 // is no retry, the peer is expected to be listening before the sandbox starts.
 // SO_SNDTIMEO bounds connect() in case the peer's accept backlog is full.
 func dialExternalUDS(path string) (*os.File, error) {
-	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	fd, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("creating SOCK_SEQPACKET socket: %w", err)
 	}
 	const connectTimeoutSec = 5
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &unix.Timeval{Sec: connectTimeoutSec}); err != nil {
+	if err := hostunix.SetsockoptTimeval(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDTIMEO, &hostunix.Timeval{Sec: connectTimeoutSec}); err != nil {
 		log.Warningf("Failed to set SO_SNDTIMEO on UDS socket: %v", err)
 	}
 	for {
-		err = unix.Connect(fd, &unix.SockaddrUnix{Name: path})
-		if !errors.Is(err, unix.EINTR) {
+		err = hostunix.Connect(fd, &hostunix.SockaddrUnix{Name: path})
+		if !errors.Is(err, hostunix.EINTR) {
 			break
 		}
 	}
 	if err != nil {
-		_ = unix.Close(fd)
-		if errors.Is(err, unix.EPROTOTYPE) {
+		_ = hostunix.Close(fd)
+		if errors.Is(err, hostunix.EPROTOTYPE) {
 			return nil, fmt.Errorf("connecting to %q: %w (the peer must listen on a SOCK_SEQPACKET socket)", path, err)
 		}
-		if errors.Is(err, unix.EAGAIN) {
+		if errors.Is(err, hostunix.EAGAIN) {
 			return nil, fmt.Errorf("connecting to %q timed out (peer accept backlog may be full): %w", path, err)
 		}
 		return nil, fmt.Errorf("connecting to %q: %w", path, err)
 	}
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &unix.Timeval{}); err != nil {
+	if err := hostunix.SetsockoptTimeval(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDTIMEO, &hostunix.Timeval{}); err != nil {
 		log.Warningf("Failed to clear SO_SNDTIMEO on UDS socket: %v", err)
 	}
 	setUDSBufSizes(fd)
@@ -282,11 +285,11 @@ func joinNetNS(nsPath string) (func(), error) {
 // isRootNetNS determines whether we are running in the root net namespace.
 // /proc/sys/net/core/dev_weight only exists in root network namespace.
 func isRootNetNS() (bool, error) {
-	err := unix.Access("/proc/sys/net/core/dev_weight", unix.F_OK)
+	err := hostunix.Access("/proc/sys/net/core/dev_weight", hostunix.F_OK)
 	switch err {
 	case nil:
 		return true, nil
-	case unix.ENOENT:
+	case hostunix.ENOENT:
 		return false, nil
 	default:
 		return false, fmt.Errorf("failed to access /proc/sys/net/core/dev_weight: %v", err)
@@ -307,7 +310,7 @@ func addrBitLength(ip net.IP) int {
 // bond interfaces)
 func rdmaNetdevs() (map[string]bool, error) {
 	devices, err := netlink.RdmaLinkList()
-	if errors.Is(err, unix.EPROTONOSUPPORT) || errors.Is(err, unix.EOPNOTSUPP) {
+	if errors.Is(err, hostunix.EPROTONOSUPPORT) || errors.Is(err, hostunix.EOPNOTSUPP) {
 		return nil, nil
 	}
 	if err != nil {
@@ -317,9 +320,9 @@ func rdmaNetdevs() (map[string]bool, error) {
 	netdevs := make(map[string]bool, len(devices))
 	for _, device := range devices {
 		proto := int(linux.RDMANetlinkTypeFor(linux.RDMA_NLDEV_CMD_PORT_GET))
-		req := nl.NewNetlinkRequest(proto, unix.NLM_F_ACK|unix.NLM_F_DUMP)
+		req := nl.NewNetlinkRequest(proto, hostunix.NLM_F_ACK|hostunix.NLM_F_DUMP)
 		req.AddData(nl.NewRtAttr(nl.RDMA_NLDEV_ATTR_DEV_INDEX, nl.Uint32Attr(device.Attrs.Index)))
-		msgs, err := req.Execute(unix.NETLINK_RDMA, 0)
+		msgs, err := req.Execute(hostunix.NETLINK_RDMA, 0)
 		if err != nil {
 			return nil, fmt.Errorf("listing ports for RDMA device %q: %w", device.Attrs.Name, err)
 		}
@@ -738,7 +741,7 @@ func (s *Sandbox) startProxy(conf *config.Config, spec *specs.Spec, udsHost *os.
 
 	cmd := exec.Command(binPath, conf.ToFlags()...)
 	cmd.Env = gvisorbinaries.WithEnforceRelease(slices.DeleteFunc(os.Environ(), func(env string) bool { return strings.HasPrefix(env, "GOMAXPROCS=") }))
-	cmd.SysProcAttr = &unix.SysProcAttr{
+	cmd.SysProcAttr = &hostunix.SysProcAttr{
 		Setsid: true,
 	}
 	cmd.Args[0] = gvisorbinaries.Netgofer.Name
@@ -765,8 +768,7 @@ func (s *Sandbox) startProxy(conf *config.Config, spec *specs.Spec, udsHost *os.
 
 	if err := cgroup.RunInCgroup(s.CgroupJSON.Cgroup, func(cloneIntoCgroupFD *os.File) error {
 		if cloneIntoCgroupFD != nil {
-			cmd.SysProcAttr.UseCgroupFD = true
-			cmd.SysProcAttr.CgroupFD = int(cloneIntoCgroupFD.Fd())
+			setCmdCgroupFD(cmd, int(cloneIntoCgroupFD.Fd()))
 		}
 		return specutils.StartInNS(cmd, nss)
 	}); err != nil {
@@ -847,18 +849,18 @@ type socketEntry struct {
 // fd.
 func createSocket(iface net.Interface, ifaceLink netlink.Link, enableGSO bool) (*socketEntry, error) {
 	// Create the socket.
-	const protocol = 0x0300                                  // htons(ETH_P_ALL)
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW, 0) // pass protocol 0 to avoid slow bind()
+	const protocol = 0x0300                                              // htons(ETH_P_ALL)
+	fd, err := hostunix.Socket(hostunix.AF_PACKET, hostunix.SOCK_RAW, 0) // pass protocol 0 to avoid slow bind()
 	if err != nil {
 		return nil, fmt.Errorf("unable to create raw socket: %v", err)
 	}
 	deviceFile := os.NewFile(uintptr(fd), "raw-device-fd")
 	// Bind to the appropriate device.
-	ll := unix.SockaddrLinklayer{
+	ll := hostunix.SockaddrLinklayer{
 		Protocol: protocol,
 		Ifindex:  iface.Index,
 	}
-	if err := unix.Bind(fd, &ll); err != nil {
+	if err := hostunix.Bind(fd, &ll); err != nil {
 		return nil, fmt.Errorf("unable to bind to %q: %v", iface.Name, err)
 	}
 
@@ -869,7 +871,7 @@ func createSocket(iface net.Interface, ifaceLink netlink.Link, enableGSO bool) (
 			return nil, fmt.Errorf("getting GSO for interface %q: %v", iface.Name, err)
 		}
 		if gso {
-			if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_VNET_HDR, 1); err != nil {
+			if err := hostunix.SetsockoptInt(fd, hostunix.SOL_PACKET, hostunix.PACKET_VNET_HDR, 1); err != nil {
 				return nil, fmt.Errorf("unable to enable the PACKET_VNET_HDR option: %v", err)
 			}
 			gsoMaxSize = ifaceLink.Attrs().GSOMaxSize
@@ -885,18 +887,18 @@ func createSocket(iface net.Interface, ifaceLink netlink.Link, enableGSO bool) (
 	// incurring packet drops.
 	const bufSize = 4 << 20 // 4MB.
 
-	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, bufSize); err != nil {
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, bufSize)
-		sz, _ := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF)
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUFFORCE, bufSize); err != nil {
+		_ = hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUF, bufSize)
+		sz, _ := hostunix.GetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUF)
 
 		if sz < bufSize {
 			log.Warningf("PERF: Failed to increase rcv buffer to %d on SOCK_RAW on %s. Current buffer %d: %v", bufSize, iface.Name, sz, err)
 		}
 	}
 
-	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUFFORCE, bufSize); err != nil {
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, bufSize)
-		sz, _ := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF)
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUFFORCE, bufSize); err != nil {
+		_ = hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF, bufSize)
+		sz, _ := hostunix.GetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF)
 		if sz < bufSize {
 			log.Warningf("PERF: Failed to increase snd buffer to %d on SOCK_RAW on %s. Current buffer %d: %v", bufSize, iface.Name, sz, err)
 		}

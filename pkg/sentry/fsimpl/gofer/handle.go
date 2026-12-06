@@ -15,8 +15,8 @@
 package gofer
 
 import (
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/hostfd"
@@ -42,7 +42,7 @@ func (h *handle) close(ctx context.Context) {
 		h.fdLisa.Close(ctx, true /* flush */)
 	}
 	if h.fd >= 0 {
-		unix.Close(int(h.fd))
+		hostunix.Close(int(h.fd))
 		h.fd = -1
 	}
 }
@@ -82,7 +82,7 @@ func (h *handle) allocate(ctx context.Context, mode, offset, length uint64) erro
 		return h.fdLisa.Allocate(ctx, mode, offset, length)
 	}
 	if h.fd >= 0 {
-		return unix.Fallocate(int(h.fd), uint32(mode), int64(offset), int64(length))
+		return hostunix.Fallocate(int(h.fd), uint32(mode), int64(offset), int64(length))
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ func (h *handle) sync(ctx context.Context) error {
 	// RPC.
 	if h.fd >= 0 {
 		ctx.UninterruptibleSleepStart()
-		err := unix.Fsync(int(h.fd))
+		err := hostunix.Fsync(int(h.fd))
 		ctx.UninterruptibleSleepFinish()
 		return err
 	}
@@ -105,7 +105,7 @@ func (h *handle) sync(ctx context.Context) error {
 func (h *handle) syncData(ctx context.Context) error {
 	if h.fd >= 0 {
 		ctx.UninterruptibleSleepStart()
-		err := unix.Fdatasync(int(h.fd))
+		err := hostunix.Fdatasync(int(h.fd))
 		ctx.UninterruptibleSleepFinish()
 		return err
 	}

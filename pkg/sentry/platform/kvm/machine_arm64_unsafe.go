@@ -22,10 +22,10 @@ import (
 	"reflect"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/ring0/pagetables"
@@ -58,7 +58,7 @@ var ptrauthKeyRegs = [...]uint64{
 // initArchState initializes architecture-specific state.
 func (m *machine) initArchState() error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(m.fd),
 		_KVM_ARM_PREFERRED_TARGET,
 		uintptr(unsafe.Pointer(&vcpuInit))); errno != 0 {
@@ -115,7 +115,7 @@ func (c *vCPU) initArchState() error {
 			(1 << _KVM_ARM_VCPU_PTRAUTH_GENERIC)
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		_KVM_ARM_VCPU_INIT,
 		uintptr(unsafe.Pointer(&vcpuInit))); errno != 0 {
@@ -334,8 +334,8 @@ func (c *vCPU) loadSegments(tid uint64) {
 // authentication key (PR_PAC_APGAKEY) is NOT accepted by this prctl on
 // Linux (the kernel returns EINVAL); generic auth applies only to PACGA
 // which the VDSO does not use, so it is irrelevant for this fix.
-const addressPACKeys = unix.PR_PAC_APIAKEY | unix.PR_PAC_APIBKEY |
-	unix.PR_PAC_APDAKEY | unix.PR_PAC_APDBKEY
+const addressPACKeys = hostunix.PR_PAC_APIAKEY | hostunix.PR_PAC_APIBKEY |
+	hostunix.PR_PAC_APDAKEY | hostunix.PR_PAC_APDBKEY
 
 // hostAddressAuth is whether the host supports address authentication
 // (HWCAP_PACA). It is set once by updateGlobalOnce, before any vCPU is bound.
@@ -381,8 +381,8 @@ func disableHostPAC() {
 		return
 	}
 	hostsyscall.RawSyscallErrno6(
-		unix.SYS_PRCTL,
-		unix.PR_PAC_SET_ENABLED_KEYS,
+		hostunix.SYS_PRCTL,
+		hostunix.PR_PAC_SET_ENABLED_KEYS,
 		addressPACKeys, // keys to modify
 		0,              // 0 = disable, 1 = enable
 		0, 0, 0)
@@ -391,7 +391,7 @@ func disableHostPAC() {
 //go:nosplit
 func (c *vCPU) setOneRegister(reg *kvmOneReg) error {
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		_KVM_SET_ONE_REG,
 		uintptr(unsafe.Pointer(reg))); errno != 0 {
@@ -401,9 +401,9 @@ func (c *vCPU) setOneRegister(reg *kvmOneReg) error {
 }
 
 //go:nosplit
-func (c *vCPU) getOneRegister(reg *kvmOneReg) unix.Errno {
+func (c *vCPU) getOneRegister(reg *kvmOneReg) hostunix.Errno {
 	return hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		_KVM_GET_ONE_REG,
 		uintptr(unsafe.Pointer(reg)))
@@ -416,9 +416,9 @@ func (c *vCPU) getOneRegister(reg *kvmOneReg) unix.Errno {
 func checkUserRegs(regs *arch.Registers, info *linux.SignalInfo) bool {
 	switch {
 	case !ring0.IsCanonical(regs.Pc):
-		nonCanonical(regs.Pc, int32(unix.SIGSEGV), info)
+		nonCanonical(regs.Pc, int32(hostunix.SIGSEGV), info)
 	case !ring0.IsCanonical(regs.Sp):
-		nonCanonical(regs.Sp, int32(unix.SIGSEGV), info)
+		nonCanonical(regs.Sp, int32(hostunix.SIGSEGV), info)
 	default:
 		return true
 	}
@@ -470,24 +470,24 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		// Fast path: system call executed.
 		return hostarch.NoAccess, nil
 	case ring0.PageFault:
-		return c.fault(int32(unix.SIGSEGV), info)
+		return c.fault(int32(hostunix.SIGSEGV), info)
 	case ring0.El0ErrNMI:
-		return c.fault(int32(unix.SIGBUS), info)
+		return c.fault(int32(hostunix.SIGBUS), info)
 	case ring0.Vector(bounce): // ring0.VirtualizationException.
 		return hostarch.NoAccess, platform.ErrContextInterrupt
 	case ring0.El0SyncUndef,
 		ring0.El0SyncInv:
-		return c.fault(int32(unix.SIGILL), info)
+		return c.fault(int32(hostunix.SIGILL), info)
 	case ring0.El0SyncDbg:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGTRAP),
+			Signo: int32(hostunix.SIGTRAP),
 			Code:  1, // TRAP_BRKPT (breakpoint).
 		}
 		info.SetAddr(switchOpts.Registers.Pc) // Include address.
 		return hostarch.AccessType{}, platform.ErrContextSignal
 	case ring0.El0SyncSpPc:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGBUS),
+			Signo: int32(hostunix.SIGBUS),
 			Code:  2, // BUS_ADRERR (physical address does not exist).
 		}
 		return hostarch.NoAccess, platform.ErrContextSignal
@@ -501,13 +501,13 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 }
 
 //go:nosplit
-func seccompMmapSyscall(context unsafe.Pointer) (uintptr, uintptr, unix.Errno) {
+func seccompMmapSyscall(context unsafe.Pointer) (uintptr, uintptr, hostunix.Errno) {
 	ctx := bluepillArchContext(context)
 
 	// MAP_DENYWRITE is deprecated and ignored by kernel. We use it only for seccomp filters.
 	addr, e := hostsyscall.RawSyscall6(uintptr(ctx.Regs[8]), uintptr(ctx.Regs[0]), uintptr(ctx.Regs[1]),
-		uintptr(ctx.Regs[2]), uintptr(ctx.Regs[3])|unix.MAP_DENYWRITE, uintptr(ctx.Regs[4]), uintptr(ctx.Regs[5]))
+		uintptr(ctx.Regs[2]), uintptr(ctx.Regs[3])|hostunix.MAP_DENYWRITE, uintptr(ctx.Regs[4]), uintptr(ctx.Regs[5]))
 	ctx.Regs[0] = uint64(addr)
 
-	return addr, uintptr(ctx.Regs[1]), unix.Errno(e)
+	return addr, uintptr(ctx.Regs[1]), hostunix.Errno(e)
 }

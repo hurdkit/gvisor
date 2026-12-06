@@ -19,7 +19,7 @@ import (
 	"reflect"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -90,18 +90,18 @@ func TestFDDonation(t *testing.T) {
 	path3 := "/dev/random"
 
 	runSocketTest(t, func(comm *sockCommunicator) {
-		devNullFD, err := unix.Open(path1, unix.O_RDONLY, 0)
-		defer unix.Close(devNullFD)
+		devNullFD, err := hostunix.Open(path1, hostunix.O_RDONLY, 0)
+		defer hostunix.Close(devNullFD)
 		if err != nil {
 			t.Fatalf("open(%s) failed: %v", path1, err)
 		}
-		devFD, err := unix.Open(path2, unix.O_RDONLY, 0)
-		defer unix.Close(devFD)
+		devFD, err := hostunix.Open(path2, hostunix.O_RDONLY, 0)
+		defer hostunix.Close(devFD)
 		if err != nil {
 			t.Fatalf("open(%s) failed: %v", path2, err)
 		}
-		devRandomFD, err := unix.Open(path3, unix.O_RDONLY, 0)
-		defer unix.Close(devRandomFD)
+		devRandomFD, err := hostunix.Open(path3, hostunix.O_RDONLY, 0)
+		defer hostunix.Close(devRandomFD)
 		if err != nil {
 			t.Fatalf("open(%s) failed: %v", path2, err)
 		}
@@ -132,13 +132,13 @@ func TestFDDonation(t *testing.T) {
 }
 
 func compareFDWithFile(t *testing.T, fd int, path string) {
-	var want unix.Stat_t
-	if err := unix.Stat(path, &want); err != nil {
+	var want hostunix.Stat_t
+	if err := hostunix.Stat(path, &want); err != nil {
 		t.Fatalf("stat(%s) failed: %v", path, err)
 	}
 
-	var got unix.Stat_t
-	if err := unix.Fstat(fd, &got); err != nil {
+	var got hostunix.Stat_t
+	if err := hostunix.Fstat(fd, &got); err != nil {
 		t.Fatalf("fstat on donated FD failed: %v", err)
 	}
 

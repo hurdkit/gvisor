@@ -18,10 +18,10 @@ import (
 	"fmt"
 	"math"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/fdchannel"
 	"gvisor.dev/gvisor/pkg/flipcall"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -75,7 +75,7 @@ func (ch *channel) SndRcvMessage(m MID, payloadLen uint32, wantFDs uint8) (MID, 
 		ch.dead = true
 		// Map the transport errors to EIO, but also log the real error.
 		log.Warningf("channel.SndRcvMessage: flipcall.Endpoint.SendRecv failed: %v", err)
-		return 0, 0, unix.EIO
+		return 0, 0, hostunix.EIO
 	}
 
 	return ch.rcvMsg(rcvDataLen)
@@ -105,11 +105,11 @@ func (c *Connection) createChannel(maxMessageSize uint32) (*channel, flipcall.Pa
 	defer c.channelsMu.Unlock()
 	// If c.channels is nil, the connection has closed.
 	if c.channels == nil {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, unix.ENOSYS
+		return nil, flipcall.PacketWindowDescriptor{}, -1, hostunix.ENOSYS
 	}
 	// Return ENOMEM to indicate that the server has hit its max channels limit.
 	if len(c.channels) >= maxChannels() {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, unix.ENOMEM
+		return nil, flipcall.PacketWindowDescriptor{}, -1, hostunix.ENOMEM
 	}
 	ch := &channel{}
 
@@ -181,7 +181,7 @@ func (ch *channel) marshalHdr(m MID, numFDs uint8) {
 func (ch *channel) rcvMsg(dataLen uint32) (MID, uint32, error) {
 	if dataLen < chanHeaderLen {
 		log.Warningf("received data has size smaller than header length: %d", dataLen)
-		return 0, 0, unix.EIO
+		return 0, 0, hostunix.EIO
 	}
 
 	// Read header first.

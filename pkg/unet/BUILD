@@ -8,11 +8,13 @@ package(
 go_library(
     name = "unet",
     srcs = [
+        "unet_hurd_unsafe.go",
         "unet.go",
         "unet_unsafe.go",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/eventfd",
         "//pkg/sync",

@@ -27,6 +27,7 @@ go_library(
         "//:sandbox",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/bits",
         "//pkg/memutil",

@@ -19,13 +19,13 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"golang.org/x/time/rate"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -159,14 +159,14 @@ func (fd *tunFD) PWrite(ctx context.Context, src usermem.IOSequence, offset int6
 // Write implements vfs.FileDescriptionImpl.Write.
 func (fd *tunFD) Write(ctx context.Context, src usermem.IOSequence, opts vfs.WriteOptions) (int64, error) {
 	if src.NumBytes() == 0 {
-		return 0, unix.EINVAL
+		return 0, hostunix.EINVAL
 	}
 	mtu, err := fd.device.MTU()
 	if err != nil {
 		return 0, err
 	}
 	if int64(mtu) < src.NumBytes() {
-		return 0, unix.EMSGSIZE
+		return 0, hostunix.EMSGSIZE
 	}
 	data := buffer.NewView(int(src.NumBytes()))
 	defer data.Release()

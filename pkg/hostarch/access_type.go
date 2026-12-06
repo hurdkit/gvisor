@@ -14,7 +14,7 @@
 
 package hostarch
 
-import "golang.org/x/sys/unix"
+import "gvisor.dev/gvisor/pkg/hostunix"
 
 // AccessType specifies memory access types. This is used for
 // setting mapping permissions, as well as communicating faults.
@@ -52,17 +52,17 @@ func (a AccessType) Any() bool {
 	return a.Read || a.Write || a.Execute
 }
 
-// Prot returns the system prot (unix.PROT_READ, etc.) for this access.
+// Prot returns the system prot (hostunix.PROT_READ, etc.) for this access.
 func (a AccessType) Prot() int {
 	var prot int
 	if a.Read {
-		prot |= unix.PROT_READ
+		prot |= hostunix.PROT_READ
 	}
 	if a.Write {
-		prot |= unix.PROT_WRITE
+		prot |= hostunix.PROT_WRITE
 	}
 	if a.Execute {
-		prot |= unix.PROT_EXEC
+		prot |= hostunix.PROT_EXEC
 	}
 	return prot
 }

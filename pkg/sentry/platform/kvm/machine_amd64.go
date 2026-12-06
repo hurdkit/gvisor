@@ -22,12 +22,12 @@ import (
 	"math/big"
 	"reflect"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/ring0/pagetables"
@@ -42,7 +42,7 @@ func (m *machine) initArchState() error {
 	// Set the legacy TSS address. This address is covered by the reserved
 	// range (up to 4GB). In fact, this is a main reason it exists.
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(m.fd),
 		KVM_SET_TSS_ADDR,
 		uintptr(reservedMemory-(3*hostarch.PageSize))); errno != 0 {
@@ -326,7 +326,7 @@ func (c *vCPU) fault(signal int32, info *linux.SignalInfo) (hostarch.AccessType,
 	*info = linux.SignalInfo{Signo: signal}
 	info.SetAddr(uint64(faultAddr))
 	accessType := hostarch.AccessType{}
-	if signal == int32(unix.SIGSEGV) {
+	if signal == int32(hostunix.SIGSEGV) {
 		accessType = hostarch.AccessType{
 			Read:    code&(1<<1) == 0,
 			Write:   code&(1<<1) != 0,
@@ -376,13 +376,13 @@ func readAndResetDR6() uint64 {
 func checkUserRegs(regs *arch.Registers, info *linux.SignalInfo) bool {
 	switch {
 	case !ring0.IsCanonical(regs.Rip):
-		nonCanonical(regs.Rip, int32(unix.SIGSEGV), info)
+		nonCanonical(regs.Rip, int32(hostunix.SIGSEGV), info)
 	case !ring0.IsCanonical(regs.Rsp):
-		nonCanonical(regs.Rsp, int32(unix.SIGBUS), info)
+		nonCanonical(regs.Rsp, int32(hostunix.SIGBUS), info)
 	case !ring0.IsCanonical(regs.Fs_base):
-		nonCanonical(regs.Fs_base, int32(unix.SIGBUS), info)
+		nonCanonical(regs.Fs_base, int32(hostunix.SIGBUS), info)
 	case !ring0.IsCanonical(regs.Gs_base):
-		nonCanonical(regs.Gs_base, int32(unix.SIGBUS), info)
+		nonCanonical(regs.Gs_base, int32(hostunix.SIGBUS), info)
 	default:
 		return true
 	}
@@ -425,7 +425,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		return hostarch.NoAccess, nil
 
 	case ring0.PageFault:
-		return c.fault(int32(unix.SIGSEGV), info)
+		return c.fault(int32(hostunix.SIGSEGV), info)
 
 	case ring0.Debug:
 		bluepill(c)
@@ -437,7 +437,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 			code = linux.TRAP_HWBKPT
 		}
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGTRAP),
+			Signo: int32(hostunix.SIGTRAP),
 			Code:  code,
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -445,7 +445,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 
 	case ring0.Breakpoint:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGTRAP),
+			Signo: int32(hostunix.SIGTRAP),
 			Code:  linux.SI_KERNEL,
 		}
 		return hostarch.AccessType{}, platform.ErrContextSignal
@@ -456,7 +456,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		ring0.InvalidTSS,
 		ring0.StackSegmentFault:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGSEGV),
+			Signo: int32(hostunix.SIGSEGV),
 			Code:  linux.SI_KERNEL,
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -470,7 +470,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 
 	case ring0.InvalidOpcode:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGILL),
+			Signo: int32(hostunix.SIGILL),
 			Code:  1, // ILL_ILLOPC (illegal opcode).
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -478,7 +478,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 
 	case ring0.DivideByZero:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGFPE),
+			Signo: int32(hostunix.SIGFPE),
 			Code:  1, // FPE_INTDIV (divide by zero).
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -486,7 +486,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 
 	case ring0.Overflow:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGFPE),
+			Signo: int32(hostunix.SIGFPE),
 			Code:  2, // FPE_INTOVF (integer overflow).
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -495,7 +495,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 	case ring0.X87FloatingPointException,
 		ring0.SIMDFloatingPointException:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGFPE),
+			Signo: int32(hostunix.SIGFPE),
 			Code:  7, // FPE_FLTINV (invalid operation).
 		}
 		info.SetAddr(switchOpts.Registers.Rip) // Include address.
@@ -506,7 +506,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 
 	case ring0.AlignmentCheck:
 		*info = linux.SignalInfo{
-			Signo: int32(unix.SIGBUS),
+			Signo: int32(hostunix.SIGBUS),
 			Code:  2, // BUS_ADRERR (physical address does not exist).
 		}
 		return hostarch.NoAccess, platform.ErrContextSignal
@@ -517,7 +517,7 @@ func (c *vCPU) switchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		// really not. This could happen, e.g. if some file is
 		// truncated (and would generate a SIGBUS) and we map it
 		// directly into the instance.
-		return c.fault(int32(unix.SIGBUS), info)
+		return c.fault(int32(hostunix.SIGBUS), info)
 
 	case ring0.DeviceNotAvailable,
 		ring0.DoubleFault,
@@ -586,7 +586,7 @@ func (m *machine) mapUpperHalf(pageTable *pagetables.PageTables) {
 
 // getMaxVCPU get max vCPU number
 func (m *machine) getMaxVCPU() {
-	maxVCPUs, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_MAX_VCPUS)
+	maxVCPUs, errno := hostsyscall.RawSyscall(hostunix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_MAX_VCPUS)
 	if errno != 0 {
 		maxVCPUs = _KVM_NR_VCPUS
 	}

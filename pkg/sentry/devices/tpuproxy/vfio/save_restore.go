@@ -19,10 +19,10 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // TPUContextID is a Context.Value key for TPU-related context values.
@@ -117,7 +117,7 @@ func openHostFileForRestore(ctx goContext.Context, relpath string, useDevGofer b
 		return int32(hostFD)
 	}
 	abspath := filepath.Join("/dev", relpath)
-	hostFD, err := unix.Openat(-1, abspath, int(openFlags&unix.O_ACCMODE|unix.O_NOFOLLOW), 0)
+	hostFD, err := hostunix.Openat(-1, abspath, int(openFlags&hostunix.O_ACCMODE|hostunix.O_NOFOLLOW), 0)
 	if err != nil {
 		panic(fmt.Sprintf("failed to open host %s: %v", abspath, err))
 	}

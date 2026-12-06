@@ -8,6 +8,8 @@ package(
 go_library(
     name = "eventfd",
     srcs = [
+        "eventfd_create_linux.go",
+        "eventfd_create_hurd.go",
         "eventfd.go",
         "eventfd_unsafe.go",
     ],
@@ -17,6 +19,7 @@ go_library(
         "//cloud/cluster/node/network/client/go:__pkg__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/hostarch",
         "//pkg/rawfile",
         "//pkg/safecopy",

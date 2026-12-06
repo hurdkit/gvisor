@@ -16,6 +16,7 @@ go_library(
     ],
     visibility = ["//runsc:__subpackages__"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/coverage",
         "//pkg/cpuid",
         "//pkg/metric",

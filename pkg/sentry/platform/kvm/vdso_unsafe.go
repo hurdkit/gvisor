@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0/pagetables"
 )
@@ -75,11 +75,11 @@ func (m *machine) initShadowVDSO() error {
 	}
 
 	addr, errno := hostsyscall.RawSyscall6(
-		unix.SYS_MMAP,
+		hostunix.SYS_MMAP,
 		0,
 		vdsoRegion.length,
-		unix.PROT_READ|unix.PROT_WRITE,
-		unix.MAP_PRIVATE|unix.MAP_ANONYMOUS,
+		hostunix.PROT_READ|hostunix.PROT_WRITE,
+		hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS,
 		^uintptr(0),
 		0)
 	if errno != 0 {
@@ -90,13 +90,13 @@ func (m *machine) initShadowVDSO() error {
 	copy(shadowSlice, origSlice)
 
 	if err := patchVDSOTSCOffset(shadowSlice, m.tscOffset); err != nil {
-		hostsyscall.RawSyscallErrno(unix.SYS_MUNMAP, addr, vdsoRegion.length, 0)
+		hostsyscall.RawSyscallErrno(hostunix.SYS_MUNMAP, addr, vdsoRegion.length, 0)
 		return fmt.Errorf("failed to patch shadow VDSO: %v", err)
 	}
 	// The shadow is never written again; drop write access so that a stray
 	// host write cannot corrupt the code executed by the guest.
-	if errno := hostsyscall.RawSyscallErrno(unix.SYS_MPROTECT, addr, vdsoRegion.length, unix.PROT_READ); errno != 0 {
-		hostsyscall.RawSyscallErrno(unix.SYS_MUNMAP, addr, vdsoRegion.length, 0)
+	if errno := hostsyscall.RawSyscallErrno(hostunix.SYS_MPROTECT, addr, vdsoRegion.length, hostunix.PROT_READ); errno != 0 {
+		hostsyscall.RawSyscallErrno(hostunix.SYS_MUNMAP, addr, vdsoRegion.length, 0)
 		return fmt.Errorf("failed to protect shadow VDSO: %v", errno)
 	}
 
@@ -141,7 +141,7 @@ func (m *machine) destroyShadowVDSO() {
 	addr := uintptr(unsafe.Pointer(&m.shadowVDSO[0]))
 	length := uintptr(len(m.shadowVDSO))
 	m.shadowVDSO = nil
-	if errno := hostsyscall.RawSyscallErrno(unix.SYS_MUNMAP, addr, length, 0); errno != 0 {
+	if errno := hostsyscall.RawSyscallErrno(hostunix.SYS_MUNMAP, addr, length, 0); errno != 0 {
 		panic(fmt.Sprintf("error unmapping shadow VDSO: %v", errno))
 	}
 }

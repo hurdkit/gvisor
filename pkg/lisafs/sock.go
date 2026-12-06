@@ -19,7 +19,7 @@ import (
 	"io"
 	"math"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
 )
@@ -87,14 +87,14 @@ func (s *sockCommunicator) SndRcvMessage(m MID, payloadLen uint32, wantFDs uint8
 	// Map the transport errors to EIO, but also log the real error.
 	if err := s.sndPrepopulatedMsg(m, payloadLen, nil); err != nil {
 		log.Warningf("socketCommunicator.SndRcvMessage: sndPrepopulatedMsg failed: %v", err)
-		return 0, 0, unix.EIO
+		return 0, 0, hostunix.EIO
 	}
 
 	// The server is a trusted component, so its responses are not size-limited.
 	respM, respPayloadLen, err := s.rcvMsg(wantFDs, math.MaxUint32)
 	if err != nil {
 		log.Warningf("socketCommunicator.SndRcvMessage: rcvMsg failed: %v", err)
-		return 0, 0, unix.EIO
+		return 0, 0, hostunix.EIO
 	}
 	return respM, respPayloadLen, nil
 }
@@ -222,7 +222,7 @@ func readFrom(sock *unet.Socket, buf []byte, wantFDs uint8) ([]int, error) {
 func closeFDs(fds []int) {
 	for _, fd := range fds {
 		if fd >= 0 {
-			unix.Close(fd)
+			hostunix.Close(fd)
 		}
 	}
 }

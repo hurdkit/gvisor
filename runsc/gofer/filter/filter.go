@@ -18,7 +18,7 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
@@ -37,7 +37,7 @@ const SelfPIDVarName = "self_pid"
 // SelfPIDFilters returns syscall filters that depend on the process's PID.
 func SelfPIDFilters(pid uint64) seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
-		unix.SYS_TGKILL: seccomp.PerArg{
+		hostunix.SYS_TGKILL: seccomp.PerArg{
 			seccomp.EqualTo(pid),
 		},
 	})

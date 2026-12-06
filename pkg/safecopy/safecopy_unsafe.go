@@ -19,7 +19,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // maxRegisterSize is the maximum register size used in memcpy and memclr. It
@@ -327,9 +327,9 @@ func errorFromFaultSignal(addr uintptr, sig int32) error {
 	switch sig {
 	case 0:
 		return nil
-	case int32(unix.SIGSEGV):
+	case int32(hostunix.SIGSEGV):
 		return SegvError{addr}
-	case int32(unix.SIGBUS):
+	case int32(hostunix.SIGBUS):
 		return BusError{addr}
 	default:
 		panic(fmt.Sprintf("safecopy got unexpected signal %d at address %#x", sig, addr))

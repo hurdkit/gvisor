@@ -19,6 +19,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/cleanup",
         "//pkg/context",
         "//pkg/errors/linuxerr",

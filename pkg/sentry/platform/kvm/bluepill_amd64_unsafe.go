@@ -20,9 +20,9 @@ package kvm
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sigframe"
@@ -101,7 +101,7 @@ func bluepillStopGuest(c *vCPU) {
 	// Interrupt: we must have requested an interrupt
 	// window; set the interrupt line.
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_INTERRUPT,
 		uintptr(unsafe.Pointer(&bounce))); errno != 0 {
@@ -121,7 +121,7 @@ func bluepillSigBus(c *vCPU) {
 	// shadow to deliver the NMI at the faulting instruction.
 	var events kvmVcpuEvents
 	if errno := hostsyscall.RawSyscallErrno( // escapes: no.
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_GET_VCPU_EVENTS,
 		uintptr(unsafe.Pointer(&events))); errno != 0 {
@@ -131,7 +131,7 @@ func bluepillSigBus(c *vCPU) {
 		events.interrupt.shadow = 0
 		events.flags |= _KVM_VCPUEVENT_VALID_SHADOW
 		if errno := hostsyscall.RawSyscallErrno( // escapes: no.
-			unix.SYS_IOCTL,
+			hostunix.SYS_IOCTL,
 			uintptr(c.fd),
 			KVM_SET_VCPU_EVENTS,
 			uintptr(unsafe.Pointer(&events))); errno != 0 {
@@ -139,7 +139,7 @@ func bluepillSigBus(c *vCPU) {
 		}
 	}
 	if errno := hostsyscall.RawSyscallErrno(
-		unix.SYS_IOCTL,
+		hostunix.SYS_IOCTL,
 		uintptr(c.fd),
 		KVM_NMI, 0); errno != 0 {
 		throw("NMI injection failed")

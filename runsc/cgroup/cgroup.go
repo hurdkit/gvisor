@@ -34,7 +34,7 @@ import (
 	"github.com/cenkalti/backoff"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/log"
@@ -152,12 +152,12 @@ var controllers = map[string]controller{
 
 // IsOnlyV2 checks whether cgroups V2 is enabled and V1 is not.
 func IsOnlyV2() bool {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(cgroupRoot(), &stat); err != nil {
+	var stat hostunix.Statfs_t
+	if err := hostunix.Statfs(cgroupRoot(), &stat); err != nil {
 		// It's not used for anything important, assume not V2 on failure.
 		return false
 	}
-	return stat.Type == unix.CGROUP2_SUPER_MAGIC
+	return stat.Type == hostunix.CGROUP2_SUPER_MAGIC
 }
 
 func setOptionalValueInt(path, name string, val *int64) error {
@@ -741,7 +741,7 @@ func createController(c Cgroup, name string) (bool, error) {
 	path := c.MakePath(name)
 	log.Debugf("Creating cgroup %q: %q", name, path)
 	if err := os.MkdirAll(path, 0755); err != nil {
-		return errors.Is(err, unix.EROFS) || errors.Is(err, unix.EACCES), err
+		return errors.Is(err, hostunix.EROFS) || errors.Is(err, hostunix.EACCES), err
 	}
 	return false, nil
 }
@@ -765,7 +765,7 @@ func (c *cgroupV1) Uninstall() error {
 		defer cancel()
 		b := backoff.WithContext(backoff.NewConstantBackOff(100*time.Millisecond), ctx)
 		fn := func() error {
-			err := unix.Rmdir(path)
+			err := hostunix.Rmdir(path)
 			if os.IsNotExist(err) {
 				return nil
 			}

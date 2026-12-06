@@ -19,6 +19,7 @@ go_library(
         "//runsc/gofer/net/filter:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",

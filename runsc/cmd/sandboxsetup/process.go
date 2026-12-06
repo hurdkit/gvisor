@@ -22,7 +22,7 @@ import (
 	"runtime"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/flag"
@@ -47,7 +47,7 @@ func SetCapsAndCallSelf(args []string, caps *specs.LinuxCapabilities) error {
 	log.Infof("Execve %q again, bye!", binPath)
 	// Carry the start time over to the re-exec'd process, and record when the
 	// re-exec happened.
-	err := unix.Exec(binPath, args, starttime.ReexecEnviron(os.Environ()))
+	err := hostunix.Exec(binPath, args, starttime.ReexecEnviron(os.Environ()))
 	return fmt.Errorf("error executing %s: %v", binPath, err)
 }
 
@@ -60,10 +60,10 @@ func CallSelfAsNobody(args []string) error {
 
 	const nobody = 65534
 
-	if _, _, err := unix.RawSyscall(unix.SYS_SETGID, uintptr(nobody), 0, 0); err != 0 {
+	if _, _, err := hostunix.RawSyscall(hostunix.SYS_SETGID, uintptr(nobody), 0, 0); err != 0 {
 		return fmt.Errorf("error setting gid: %v", err)
 	}
-	if _, _, err := unix.RawSyscall(unix.SYS_SETUID, uintptr(nobody), 0, 0); err != 0 {
+	if _, _, err := hostunix.RawSyscall(hostunix.SYS_SETUID, uintptr(nobody), 0, 0); err != 0 {
 		return fmt.Errorf("error setting uid: %v", err)
 	}
 	// Drop all capabilities.
@@ -76,7 +76,7 @@ func CallSelfAsNobody(args []string) error {
 	log.Infof("Execve %q again, bye!", binPath)
 	// Carry the start time over to the re-exec'd process, and record when the
 	// re-exec happened.
-	err := unix.Exec(binPath, args, starttime.ReexecEnviron(os.Environ()))
+	err := hostunix.Exec(binPath, args, starttime.ReexecEnviron(os.Environ()))
 	return fmt.Errorf("error executing %s: %v", binPath, err)
 }
 
@@ -129,10 +129,10 @@ func SyncUsernsForRootless(fd int, uid uint32, gid uint32) {
 	// SETUID changes UID on the current system thread, so we have
 	// to re-execute current binary.
 	runtime.LockOSThread()
-	if _, _, errno := unix.RawSyscall(unix.SYS_SETUID, uintptr(uid), 0, 0); errno != 0 {
+	if _, _, errno := hostunix.RawSyscall(hostunix.SYS_SETUID, uintptr(uid), 0, 0); errno != 0 {
 		util.Fatalf("failed to set UID: %v", errno)
 	}
-	if _, _, errno := unix.RawSyscall(unix.SYS_SETGID, uintptr(gid), 0, 0); errno != 0 {
+	if _, _, errno := hostunix.RawSyscall(hostunix.SYS_SETGID, uintptr(gid), 0, 0); errno != 0 {
 		util.Fatalf("failed to set GID: %v", errno)
 	}
 }
@@ -184,15 +184,15 @@ func UmountProcFile(syncFile *os.File, wait func() error) {
 	if err := wait(); err != nil {
 		util.Fatalf("waiting for the proc umounter: %v", err)
 	}
-	if err := unix.Access("/proc/self", unix.F_OK); err != unix.ENOENT {
+	if err := hostunix.Access("/proc/self", hostunix.F_OK); err != hostunix.ENOENT {
 		util.Fatalf("/proc is still accessible")
 	}
 }
 
 // After an exec the synchronization FD is inherited but the exec.Cmd is gone.
 func waitForProcUmounter() error {
-	var status unix.WaitStatus
-	if _, err := unix.Wait4(0, &status, 0, nil); err != nil {
+	var status hostunix.WaitStatus
+	if _, err := hostunix.Wait4(0, &status, 0, nil); err != nil {
 		return err
 	}
 	if !status.Exited() || status.ExitStatus() != 0 {
@@ -204,10 +204,10 @@ func waitForProcUmounter() error {
 // UmountProcInProcess umounts /proc directly from the calling process.
 // The caller must still hold CAP_SYS_ADMIN.
 func UmountProcInProcess() {
-	if err := unix.Unmount("/proc", unix.MNT_DETACH); err != nil {
+	if err := hostunix.Unmount("/proc", hostunix.MNT_DETACH); err != nil {
 		util.Fatalf("error umounting /proc: %v", err)
 	}
-	if err := unix.Access("/proc/self", unix.F_OK); err != unix.ENOENT {
+	if err := hostunix.Access("/proc/self", hostunix.F_OK); err != hostunix.ENOENT {
 		util.Fatalf("/proc is still accessible")
 	}
 }

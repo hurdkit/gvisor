@@ -27,6 +27,7 @@ go_library(
     marshal = True,
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         ":registers_go_proto",
         "//pkg/abi/linux",
         "//pkg/context",

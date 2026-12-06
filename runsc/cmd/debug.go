@@ -28,7 +28,7 @@ import (
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
@@ -172,7 +172,7 @@ func (d *Debug) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	if d.signal > 0 {
 		pid := c.Sandbox.Getpid()
 		util.Infof("Sending signal %d to process: %d", d.signal, pid)
-		if err := unix.Kill(pid, unix.Signal(d.signal)); err != nil {
+		if err := hostunix.Kill(pid, hostunix.Signal(d.signal)); err != nil {
 			return util.Errorf("failed to send signal %d to process %d", d.signal, pid)
 		}
 	}
@@ -378,7 +378,7 @@ func (d *Debug) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		wg.Wait()
 	}()
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, unix.SIGTERM, unix.SIGINT)
+	signal.Notify(signals, hostunix.SIGTERM, hostunix.SIGINT)
 	select {
 	case <-readyChan:
 		break // Safe to proceed.

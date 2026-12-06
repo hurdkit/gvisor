@@ -14,24 +14,24 @@
 
 // Package linuxerr contains syscall error codes exported as an error interface
 // pointers. This allows for fast comparison and return operations comparable
-// to unix.Errno constants.
+// to hostunix.Errno constants.
 package linuxerr
 
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
 	"gvisor.dev/gvisor/pkg/errors"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 const maxErrno uint32 = errno.EHWPOISON + 1
 
-// The following errors are semantically identical to Errno of type unix.Errno
+// The following errors are semantically identical to Errno of type hostunix.Errno
 // or sycall.Errno. However, since the type are distinct ( these are
 // *errors.Error), they are not directly comparable. However, the Errno method
 // returns an Errno number such that the error can be compared to unix/syscall.Errno
-// (e.g. unix.Errno(EPERM.Errno()) == unix.EPERM is true). Converting unix/syscall.Errno
+// (e.g. hostunix.Errno(EPERM.Errno()) == unix.EPERM is true). Converting unix/syscall.Errno
 // to the errors should be done via the lookup methods provided.
 var (
 	noError *errors.Error = nil
@@ -324,9 +324,9 @@ var errorSlice = []*errors.Error{
 	errno.EHWPOISON:       EHWPOISON,
 }
 
-// ErrorFromUnix returns a linuxerr from a unix.Errno.
-func ErrorFromUnix(err unix.Errno) error {
-	if err == unix.Errno(0) {
+// ErrorFromUnix returns a linuxerr from a hostunix.Errno.
+func ErrorFromUnix(err hostunix.Errno) error {
+	if err == hostunix.Errno(0) {
 		return nil
 	}
 	e := errorSlice[errno.Errno(err)]
@@ -346,20 +346,20 @@ func ToError(err *errors.Error) error {
 	return err
 }
 
-// ToUnix converts a linuxerr to a unix.Errno.
-func ToUnix(e *errors.Error) unix.Errno {
-	var unixErr unix.Errno
+// ToUnix converts a linuxerr to a hostunix.Errno.
+func ToUnix(e *errors.Error) hostunix.Errno {
+	var unixErr hostunix.Errno
 	if e != noError {
-		unixErr = unix.Errno(e.Errno())
+		unixErr = hostunix.Errno(e.Errno())
 	}
 	return unixErr
 }
 
 // Equals compares a linuxerr to a given error.
 func Equals(e *errors.Error, err error) bool {
-	var unixErr unix.Errno
+	var unixErr hostunix.Errno
 	if e != noError {
-		unixErr = unix.Errno(e.Errno())
+		unixErr = hostunix.Errno(e.Errno())
 	}
 	if err == nil {
 		err = noError

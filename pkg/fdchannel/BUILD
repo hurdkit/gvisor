@@ -6,9 +6,13 @@ licenses(["notice"])
 
 go_library(
     name = "fdchannel",
-    srcs = ["fdchannel_unsafe.go"],
+    srcs = [
+        "fdchannel_hurd.go",
+        "fdchannel_unsafe.go",
+    ],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )

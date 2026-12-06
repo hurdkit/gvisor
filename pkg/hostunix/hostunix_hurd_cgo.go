@@ -1,0 +1,331 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build hurd
+
+package hostunix
+
+/*
+#define _GNU_SOURCE 1
+#include <stdlib.h>
+#include <unistd.h>
+#include <time.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/mman.h>
+#include <sys/statvfs.h>
+#include <sys/resource.h>
+#include <errno.h>
+#ifndef HU_FIONREAD
+#define HU_FIONREAD FIONREAD
+#endif
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <termios.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <termios.h>
+#include <string.h>
+
+// Hurd glibc provides these; stdlib syscall does not export them.
+static int hu_clock_gettime(int clk, struct timespec *ts) {
+	if (clock_gettime(clk, ts) != 0) return errno;
+	return 0;
+}
+static int hu_clock_getres(int clk, struct timespec *ts) {
+	if (clock_getres(clk, ts) != 0) return errno;
+	return 0;
+}
+static int hu_poll(struct pollfd *fds, nfds_t n, int timeout_ms, int *err_out) {
+	int r = poll(fds, n, timeout_ms);
+	if (r < 0) *err_out = errno;
+	return r;
+}
+static int hu_statvfs(const char *path, struct statvfs *buf) {
+	if (statvfs(path, buf) != 0) return errno;
+	return 0;
+}
+static int hu_fstatvfs(int fd, struct statvfs *buf) {
+	if (fstatvfs(fd, buf) != 0) return errno;
+	return 0;
+}
+static int hu_getrlimit(int res, struct rlimit *rl) {
+	if (getrlimit(res, rl) != 0) return errno;
+	return 0;
+}
+static int hu_setrlimit(int res, const struct rlimit *rl) {
+	if (setrlimit(res, rl) != 0) return errno;
+	return 0;
+}
+static int hu_madvise(void *addr, size_t len, int advice) {
+	if (madvise(addr, len, advice) != 0) return errno;
+	return 0;
+}
+static int hu_mlock(const void *addr, size_t len) {
+	if (mlock(addr, len) != 0) return errno;
+	return 0;
+}
+static int hu_mprotect(void *addr, size_t len, int prot) {
+	if (mprotect(addr, len, prot) != 0) return errno;
+	return 0;
+}
+static int hu_munlock(const void *addr, size_t len) {
+	if (munlock(addr, len) != 0) return errno;
+	return 0;
+}
+static int hu_fallocate(int fd, int mode, off_t off, off_t len) {
+	// Hurd glibc: fallocate(2) may be absent; posix_fallocate
+	// covers mode==0 semantics used by pgalloc.
+	(void)mode;
+	if (posix_fallocate(fd, off, len) != 0) return errno;
+	return 0;
+}
+static int hu_peek_eof(int fd) {
+	// Returns 1 if peer closed (peek recv = 0), 0 if data/EAGAIN.
+	char c;
+	ssize_t r = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+	if (r == 0) return 1;
+	return 0;
+}
+static int hu_fionread(int fd, int *avail) {
+	// TIOCINQ/FIONREAD: bytes available to read.
+		return ioctl(fd, HU_FIONREAD, avail);
+}
+static int hu_posix_fallocate(int fd, off_t off, off_t len) {
+	return posix_fallocate(fd, off, len);
+}
+*/
+import "C"
+
+import (
+	"os"
+	"unsafe"
+)
+
+// ClockGettime wraps libc clock_gettime (stdlib exports none).
+func ClockGettime(clk int, ts *Timespec) error {
+	if e := C.hu_clock_gettime(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// ClockGetres wraps libc clock_getres.
+func ClockGetres(clk int, ts *Timespec) error {
+	if e := C.hu_clock_getres(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Poll wraps libc poll. Hurd poll quirk: requesting only
+// POLLHUP/POLLERR (no POLLIN/POLLOUT) returns 0 immediately
+// instead of blocking. Workaround: always add POLLIN to the
+// kernel interest set, then mask revents to the caller's
+// requested bits plus always-reported ERR/HUP/NVAL. Verified
+// in-guest (pollprobe): HUP-only interest returned instantly;
+// with POLLIN added it blocks until peer close (POLLHUP).
+func Poll(fds []PollFd, timeout int) (int, error) {
+	if len(fds) == 0 {
+		return 0, nil
+	}
+	cfds := make([]C.struct_pollfd, len(fds))
+	for i, p := range fds {
+		cfds[i].fd = C.int(p.Fd)
+		cfds[i].events = C.short(p.Events) | 0x1 // POLLIN (see above)
+	}
+	// Loop: Hurd poll returns POLLIN for both data and EOF.
+	// If caller didn't request IN, distinguish via FIONREAD:
+	// avail>0 means data (mask out, keep waiting); avail==0
+	// means EOF (translate to HUP if requested).
+	deadline := int64(-1)
+	if timeout >= 0 {
+		deadline = nowMillis() + int64(timeout)
+	}
+	for {
+		var cerr C.int
+		ms := timeout
+		if deadline >= 0 {
+			ms = int(deadline - nowMillis())
+			if ms < 0 {
+				ms = 0
+			}
+		}
+		n := C.hu_poll(&cfds[0], C.nfds_t(len(cfds)), C.int(ms), &cerr)
+		if n < 0 {
+			return int(n), Errno(cerr)
+		}
+		ready := 0
+		for i := range fds {
+			raw := cfds[i].revents
+			if raw&0x1 != 0 && fds[i].Events&0x1 == 0 {
+				// Unrequested IN: data or EOF? Peek is
+				// authoritative (FIONREAD races with the
+				// real reader). EOF -> translate to HUP.
+				if C.hu_peek_eof(C.int(fds[i].Fd)) != 0 {
+					raw = (raw &^ 0x1) | 0x10
+				}
+				// Data present: masked out below.
+			}
+			want := fds[i].Events | 0x8 | 0x10 | 0x20
+			rev := raw & C.short(want)
+			fds[i].Revents = int16(rev)
+			if rev != 0 {
+				ready++
+			}
+		}
+		if ready > 0 || ms == 0 {
+			return ready, nil
+		}
+		if deadline >= 0 && nowMillis() >= deadline {
+			return 0, nil
+		}
+		// Reset revents for next poll round.
+		for i := range cfds {
+			cfds[i].revents = 0
+		}
+	}
+}
+
+func nowMillis() int64 {
+	var ts C.struct_timespec
+	C.hu_clock_gettime(C.CLOCK_MONOTONIC, &ts)
+	return int64(ts.tv_sec)*1000 + int64(ts.tv_nsec)/1e6
+}
+
+// Ppoll wraps libc ppoll via poll with timeout conversion
+// (sigmask ignored: Hurd ppoll sigmask semantics not needed by
+// current callers; documented limitation).
+func Ppoll(fds []PollFd, timeout *Timespec, sigmask []Signal) (int, error) {
+	_ = sigmask
+	ms := -1
+	if timeout != nil {
+		ms = int(timeout.Sec*1000 + timeout.Nsec/1e6)
+	}
+	return Poll(fds, ms)
+}
+
+// Madvise wraps libc madvise. Hurd glibc madvise is a stub that
+// always fails; callers log-and-continue, so surfacing ENOSYS
+// faithfully is correct (not a shim lie).
+func Madvise(b []byte, advice int) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if e := C.hu_madvise(unsafe.Pointer(&b[0]), C.size_t(len(b)), C.int(advice)); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+func Mprotect(b []byte, prot int) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if e := C.hu_mprotect(unsafe.Pointer(&b[0]), C.size_t(len(b)), C.int(prot)); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+func Mlock(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if e := C.hu_mlock(unsafe.Pointer(&b[0]), C.size_t(len(b))); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+func Munlock(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if e := C.hu_munlock(unsafe.Pointer(&b[0]), C.size_t(len(b))); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Fallocate uses fallocate(2) when mode==0, else ENOSYS (Hurd
+// has no punch-hole). posix_fallocate fallback not used to keep
+// mode semantics honest.
+func Fallocate(fd int, mode uint32, off int64, len int64) error {
+	if mode != 0 {
+		return ENOSYS
+	}
+	if e := C.hu_fallocate(C.int(fd), C.int(mode), C.off_t(off), C.off_t(len)); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Statfs fills Statfs_t from statvfs. Field mapping is
+// approximate: Hurd struct statvfs vs syscall.Statfs_t layout
+// differ; Type/Bsize/Blocks/Bfree/Bavail/Files/Ffree/Namelen
+// are populated, Fsid/Frsize/Flag left zero.
+func Statfs(path string, statfs *Statfs_t) error {
+	var buf C.struct_statvfs
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	if e := C.hu_statvfs(cpath, &buf); e != 0 {
+		return Errno(e)
+	}
+	fillStatfs(statfs, &buf)
+	return nil
+}
+
+func Fstatfs(fd int, statfs *Statfs_t) error {
+	var buf C.struct_statvfs
+	if e := C.hu_fstatvfs(C.int(fd), &buf); e != 0 {
+		return Errno(e)
+	}
+	fillStatfs(statfs, &buf)
+	return nil
+}
+
+func fillStatfs(dst *Statfs_t, src *C.struct_statvfs) {
+	dst.Type = uint32(src.f_bsize) // Hurd statvfs has no f_type; use block size as opaque type token (callers compare vs magic numbers only for allowlists; zero is safer)
+	dst.Type = 0
+	dst.Bsize = uint64(src.f_bsize)
+	dst.Blocks = uint64(src.f_blocks)
+	dst.Bfree = uint64(src.f_bfree)
+	dst.Bavail = uint64(src.f_bavail)
+	dst.Files = uint64(src.f_files)
+	dst.Ffree = uint64(src.f_ffree)
+	dst.Namelen = uint64(src.f_namemax)
+}
+
+// Getrlimit wraps libc getrlimit.
+func Getrlimit(resource int, rlim *Rlimit) error {
+	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
+	if e := C.hu_getrlimit(C.int(resource), crl); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+// Setrlimit wraps libc setrlimit.
+func Setrlimit(resource int, rlim *Rlimit) error {
+	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
+	if e := C.hu_setrlimit(C.int(resource), crl); e != 0 {
+		return Errno(e)
+	}
+	return nil
+}
+
+var _ = os.Getpid

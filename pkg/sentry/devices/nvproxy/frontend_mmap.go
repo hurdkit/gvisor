@@ -18,10 +18,10 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsutil"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -81,13 +81,13 @@ func (mf *frontendFDMemmapFile) SetFD(fd int) {
 func (mf *frontendFDMemmapFile) Close() error {
 	var munmapErr, closeErr error
 	if mf.mmapInternal != 0 {
-		if _, _, errno := unix.RawSyscall(unix.SYS_MUNMAP, mf.mmapInternal, uintptr(mf.mmapLength), 0); errno != 0 {
+		if _, _, errno := hostunix.RawSyscall(hostunix.SYS_MUNMAP, mf.mmapInternal, uintptr(mf.mmapLength), 0); errno != 0 {
 			munmapErr = fmt.Errorf("munmap failed: %w", errno)
 		}
 		mf.mmapInternal = 0
 	}
 	if mf.hostFD >= 0 {
-		if err := unix.Close(int(mf.hostFD)); err != nil {
+		if err := hostunix.Close(int(mf.hostFD)); err != nil {
 			closeErr = fmt.Errorf("close failed: %w", err)
 		}
 		mf.hostFD = -1

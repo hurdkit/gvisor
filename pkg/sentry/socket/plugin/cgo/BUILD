@@ -29,6 +29,7 @@ go_library(
     }),
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/abi/linux/errno",
     ],

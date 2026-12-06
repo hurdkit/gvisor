@@ -49,13 +49,13 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/refs"
@@ -248,7 +248,7 @@ type filesystem struct {
 	syncableDentries dentryList
 	specialFileFDs   specialFDList
 
-	// devMinorByHostDev maps host device numbers, as encoded by unix.Mkdev,
+	// devMinorByHostDev maps host device numbers, as encoded by hostunix.Mkdev,
 	// to minor device numbers assigned to files on those devices. It is only
 	// used if !opts.virtualInodeNumbers. Host device numbers may change
 	// across checkpoint/restore, so devMinorByHostDev is rebuilt on restore.
@@ -740,7 +740,7 @@ func (fs *filesystem) initClientAndGetRoot(ctx context.Context) (lisafs.Inode, i
 
 	cu := cleanup.Make(func() {
 		if rootHostFD >= 0 {
-			_ = unix.Close(rootHostFD)
+			_ = hostunix.Close(rootHostFD)
 		}
 		rootControlFD := fs.client.NewFD(rootInode.ControlFD)
 		rootControlFD.Close(ctx, false /* flush */)
@@ -750,16 +750,16 @@ func (fs *filesystem) initClientAndGetRoot(ctx context.Context) (lisafs.Inode, i
 	if fs.opts.directfs.enabled {
 		if fs.opts.aname != "/" {
 			log.Warningf("directfs does not support aname filesystem option: aname=%q", fs.opts.aname)
-			return lisafs.Inode{}, -1, unix.EINVAL
+			return lisafs.Inode{}, -1, hostunix.EINVAL
 		}
 		if rootHostFD < 0 {
 			log.Warningf("Mount RPC did not return host FD to mount point with directfs enabled")
-			return lisafs.Inode{}, -1, unix.EINVAL
+			return lisafs.Inode{}, -1, hostunix.EINVAL
 		}
 	} else {
 		if rootHostFD >= 0 {
 			log.Warningf("Mount RPC returned a host FD to mount point without directfs, we didn't ask for it")
-			_ = unix.Close(rootHostFD)
+			_ = hostunix.Close(rootHostFD)
 			rootHostFD = -1
 		}
 		// Use flipcall channels with lisafs because it makes a lot of RPCs.
@@ -917,7 +917,7 @@ func inoKeyFromStatx(stat *lisafs.Statx) inoKey {
 	}
 }
 
-func inoKeyFromUnixStatx(stat *unix.Statx_t) inoKey {
+func inoKeyFromUnixStatx(stat *hostunix.Statx_t) inoKey {
 	return inoKey{
 		ino:      stat.Ino,
 		devMinor: stat.Dev_minor,
@@ -925,11 +925,11 @@ func inoKeyFromUnixStatx(stat *unix.Statx_t) inoKey {
 	}
 }
 
-func inoKeyFromStat(stat *unix.Stat_t) inoKey {
+func inoKeyFromStat(stat *hostunix.Stat_t) inoKey {
 	return inoKey{
 		ino:      stat.Ino,
-		devMinor: unix.Minor(stat.Dev),
-		devMajor: unix.Major(stat.Dev),
+		devMinor: uint32(hostunix.Minor(hostunix.StatDev(stat))),
+		devMajor: uint32(hostunix.Major(hostunix.StatDev(stat))),
 	}
 }
 
@@ -1167,10 +1167,10 @@ func (i *inode) destroy(ctx context.Context, d *dentry) {
 	realMmapFD := i.mmapFile.FD()
 	readFD := int(i.readFD.RacyLoad())
 	if readFD >= 0 && readFD != realMmapFD {
-		_ = unix.Close(int(readFD))
+		_ = hostunix.Close(int(readFD))
 	}
 	if writeFD := int(i.writeFD.RacyLoad()); writeFD >= 0 && readFD != writeFD && writeFD != realMmapFD {
-		_ = unix.Close(writeFD)
+		_ = hostunix.Close(writeFD)
 	}
 	i.readFD.Store(-1)
 	i.writeFD.Store(-1)
@@ -1329,7 +1329,7 @@ func (fs *filesystem) devMinorFromKey(key inoKey) (uint32, error) {
 	if fs.opts.virtualInodeNumbers {
 		return fs.devMinor, nil
 	}
-	dev := unix.Mkdev(key.devMajor, key.devMinor)
+	dev := hostunix.Mkdev(key.devMajor, key.devMinor)
 	fs.devMu.RLock()
 	devMinor, ok := fs.devMinorByHostDev[dev]
 	fs.devMu.RUnlock()
@@ -1369,7 +1369,7 @@ func hasDevMinor(devMinorByHostDev map[uint64]uint32, devMinor uint32) bool {
 // mapped to it, so that device numbers are stable across checkpoint/restore
 // when the host filesystem is unchanged.
 func (fs *filesystem) restoreDevMinor(key inoKey, saved uint32) (uint32, error) {
-	dev := unix.Mkdev(key.devMajor, key.devMinor)
+	dev := hostunix.Mkdev(key.devMajor, key.devMinor)
 	fs.devMu.Lock()
 	defer fs.devMu.Unlock()
 	if devMinor, ok := fs.devMinorByHostDev[dev]; ok {
@@ -1459,9 +1459,9 @@ func (d *dentry) refreshSizeLocked(ctx context.Context) error {
 	}
 
 	// Using statx(2) with a minimal mask is faster than fstat(2).
-	var stat unix.Statx_t
+	var stat hostunix.Statx_t
 	// Can use RacyLoad() because handleMu is locked.
-	err := unix.Statx(int(d.inode.writeFD.RacyLoad()), "", unix.AT_EMPTY_PATH, unix.STATX_SIZE, &stat)
+	err := hostunix.Statx(int(d.inode.writeFD.RacyLoad()), "", hostunix.AT_EMPTY_PATH, hostunix.STATX_SIZE, &stat)
 	d.inode.handleMu.RUnlock() // must be released before updateSizeLocked()
 	if err != nil {
 		return err
@@ -2445,7 +2445,7 @@ func (d *dentry) ensureSharedHandle(ctx context.Context, read, write, trunc bool
 					// pmas), so these can read stale data until translations
 					// are invalidated below; any such mappings are read-only.
 					if err := d.inode.mmapFile.RegenerateMappings(int(h.fd), func() error {
-						return unix.Dup3(int(h.fd), int(oldFD), unix.O_CLOEXEC)
+						return hostunix.Dup3(int(h.fd), int(oldFD), hostunix.O_CLOEXEC)
 					}); err != nil {
 						d.inode.handleMu.Unlock()
 						ctx.Warningf("gofer.dentry.ensureSharedHandle: failed to replace sentry mappings of old FD %d with new FD %d: %v", oldFD, h.fd, err)
@@ -2464,7 +2464,7 @@ func (d *dentry) ensureSharedHandle(ctx context.Context, read, write, trunc bool
 					// the same file, and any racing mappings must be read-only.
 					// Thus we can avoid invalidating existing translations,
 					// which is expensive.
-					if err := unix.Dup3(int(h.fd), int(oldFD), unix.O_CLOEXEC); err != nil {
+					if err := hostunix.Dup3(int(h.fd), int(oldFD), hostunix.O_CLOEXEC); err != nil {
 						d.inode.handleMu.Unlock()
 						ctx.Warningf("gofer.dentry.ensureSharedHandle: failed to dup fd %d to fd %d: %v", h.fd, oldFD, err)
 						h.close(ctx)
@@ -2543,7 +2543,7 @@ func (d *dentry) ensureSharedHandle(ctx context.Context, read, write, trunc bool
 		d.inode.mapsMu.Unlock()
 	}
 	for _, fd := range fdsToClose {
-		unix.Close(int(fd))
+		hostunix.Close(int(fd))
 	}
 
 	return nil

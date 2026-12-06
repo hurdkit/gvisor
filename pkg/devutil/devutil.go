@@ -18,11 +18,11 @@ package devutil
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/fsutil"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -63,7 +63,7 @@ func (g *GoferClient) Close() {
 	// Close the connection to the server. This implicitly closes all FDs.
 	g.clientFD.Client().Close()
 	if g.hostFD >= 0 {
-		_ = unix.Close(g.hostFD)
+		_ = hostunix.Close(g.hostFD)
 	}
 }
 
@@ -78,7 +78,7 @@ func (g *GoferClient) DirentNames(ctx context.Context) ([]string, error) {
 		return fsutil.DirentNames(g.hostFD)
 	}
 	client := g.clientFD.Client()
-	openFDID, _, err := g.clientFD.OpenAt(ctx, unix.O_RDONLY)
+	openFDID, _, err := g.clientFD.OpenAt(ctx, hostunix.O_RDONLY)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open dev from gofer: %v", err)
 	}
@@ -103,9 +103,9 @@ func (g *GoferClient) DirentNames(ctx context.Context) ([]string, error) {
 
 // OpenAt opens the device file at /dev/{relpath} on the gofer.
 func (g *GoferClient) OpenAt(ctx context.Context, relpath string, flags uint32) (int, error) {
-	flags &= unix.O_ACCMODE
+	flags &= hostunix.O_ACCMODE
 	if g.hostFD >= 0 {
-		return unix.Openat(g.hostFD, relpath, int(flags|unix.O_NOFOLLOW), 0)
+		return hostunix.Openat(g.hostFD, relpath, int(flags|hostunix.O_NOFOLLOW), 0)
 	}
 
 	pathComponents := make([]string, 0, 1)

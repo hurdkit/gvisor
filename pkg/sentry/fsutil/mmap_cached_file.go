@@ -17,9 +17,9 @@ package fsutil
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -133,7 +133,7 @@ func (f *MmapCachedFile) SetFD(fd int) {
 
 func (f *MmapCachedFile) close() {
 	if fd := f.fd.RacyLoad(); fd >= 0 {
-		unix.Close(int(fd))
+		hostunix.Close(int(fd))
 		f.fd.RacyStore(-1)
 	}
 }
@@ -284,7 +284,7 @@ func (f *MmapCachedFile) unmapAndRemove(chunkStart uint64, m mapping) {
 // unmapCachedMapping unmaps the mapping of the chunk at chunkStart that starts
 // at addr.
 func unmapCachedMapping(chunkStart uint64, addr uintptr) {
-	if _, _, errno := unix.Syscall(unix.SYS_MUNMAP, addr, uintptr(chunkSize()), 0); errno != 0 {
+	if _, _, errno := hostunix.Syscall(hostunix.SYS_MUNMAP, addr, uintptr(chunkSize()), 0); errno != 0 {
 		// This leaks address space and is unexpected, but is otherwise
 		// harmless, so complain but don't panic.
 		log.Warningf("fsutil.MmapCachedFile: failed to unmap mapping %#x for chunk %#x: %v", addr, chunkStart, errno)
@@ -332,11 +332,11 @@ func (f *MmapCachedFile) MapInternal(fr memmap.FileRange, at hostarch.AccessType
 func (f *MmapCachedFile) forEachMappingBlockLocked(fr memmap.FileRange, write bool, fn func(safemem.Block)) error {
 	fd := f.fd.Load()
 	if fd < 0 {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
-	prot := unix.PROT_READ
+	prot := hostunix.PROT_READ
 	if write {
-		prot |= unix.PROT_WRITE
+		prot |= hostunix.PROT_WRITE
 	}
 	chunkStart := fr.Start &^ chunkMask()
 	if f.mappings == nil {
@@ -345,12 +345,12 @@ func (f *MmapCachedFile) forEachMappingBlockLocked(fr memmap.FileRange, write bo
 	for {
 		m, ok := f.mappings[chunkStart]
 		if !ok {
-			addr, _, errno := unix.Syscall6(
-				unix.SYS_MMAP,
+			addr, _, errno := hostunix.Syscall6(
+				hostunix.SYS_MMAP,
 				0,
 				uintptr(chunkSize()),
 				uintptr(prot),
-				unix.MAP_SHARED,
+				hostunix.MAP_SHARED,
 				uintptr(fd),
 				uintptr(chunkStart))
 			if errno != 0 {
@@ -362,23 +362,23 @@ func (f *MmapCachedFile) forEachMappingBlockLocked(fr memmap.FileRange, write bo
 			// Upgrade permissions in place with mprotect when the existing VMA
 			// has VM_MAYWRITE. Unlike mmap with MAP_FIXED, mprotect does not
 			// unmap m.addr if it fails.
-			_, _, errno := unix.Syscall(
-				unix.SYS_MPROTECT,
+			_, _, errno := hostunix.Syscall(
+				hostunix.SYS_MPROTECT,
 				m.addr,
 				uintptr(chunkSize()),
 				uintptr(prot))
-			if errno == unix.EACCES {
+			if errno == hostunix.EACCES {
 				// m.addr may have been mapped from a read-only file description
 				// before f.fd was replaced via dup3, leaving the VMA without
 				// VM_MAYWRITE. Allocate a new writable mapping without
 				// MAP_FIXED and keep m.addr valid until all references drop.
 				var addr uintptr
-				addr, _, errno = unix.Syscall6(
-					unix.SYS_MMAP,
+				addr, _, errno = hostunix.Syscall6(
+					hostunix.SYS_MMAP,
 					0,
 					uintptr(chunkSize()),
 					uintptr(prot),
-					unix.MAP_SHARED,
+					hostunix.MAP_SHARED,
 					uintptr(fd),
 					uintptr(chunkStart))
 				if errno == 0 {
@@ -432,7 +432,7 @@ func (f *MmapCachedFile) forEachMappingBlockLocked(fr memmap.FileRange, write bo
 //   - replaceFD != nil.
 func (f *MmapCachedFile) RegenerateMappings(newFD int, replaceFD func() error) error {
 	if newFD < 0 {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 
 	f.mapsMu.Lock()
@@ -449,16 +449,16 @@ func (f *MmapCachedFile) RegenerateMappings(newFD int, replaceFD func() error) e
 		}
 	}
 	for chunkStart, m := range f.mappings {
-		prot := unix.PROT_READ
+		prot := hostunix.PROT_READ
 		if m.writable {
-			prot |= unix.PROT_WRITE
+			prot |= hostunix.PROT_WRITE
 		}
-		addr, _, errno := unix.Syscall6(
-			unix.SYS_MMAP,
+		addr, _, errno := hostunix.Syscall6(
+			hostunix.SYS_MMAP,
 			0,
 			uintptr(chunkSize()),
 			uintptr(prot),
-			unix.MAP_SHARED,
+			hostunix.MAP_SHARED,
 			uintptr(newFD),
 			uintptr(chunkStart))
 		if errno != 0 {
@@ -485,7 +485,7 @@ func (f *MmapCachedFile) RegenerateMappings(newFD int, replaceFD func() error) e
 func (f *MmapCachedFile) DataFD(fr memmap.FileRange) (int, error) {
 	fd := f.FD()
 	if fd < 0 {
-		return -1, unix.EBADF
+		return -1, hostunix.EBADF
 	}
 	return fd, nil
 }

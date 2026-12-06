@@ -18,15 +18,15 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // getCoreTag returns the core tag of the tid. Only available on linux kernel >= 5.14.
 func getCoreTag(tid int) (uint64, error) {
 	var cookie uint64
-	if _, _, errno := unix.Syscall6(unix.SYS_PRCTL, unix.PR_SCHED_CORE,
-		unix.PR_SCHED_CORE_GET, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD,
+	if _, _, errno := hostunix.Syscall6(hostunix.SYS_PRCTL, hostunix.PR_SCHED_CORE,
+		hostunix.PR_SCHED_CORE_GET, uintptr(tid), linux.PR_SCHED_CORE_SCOPE_THREAD,
 		uintptr(unsafe.Pointer(&cookie)), 0); errno != 0 {
 		return 0, fmt.Errorf("prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET, %d, PR_SCHED_CORE_SCOPE_THREAD): %w", tid, errno)
 	}

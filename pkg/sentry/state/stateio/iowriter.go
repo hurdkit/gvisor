@@ -17,7 +17,7 @@ package stateio
 import (
 	"io"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -105,7 +105,7 @@ func (w *IOWriter) AddWrite(id int, _ SourceFile, _ memmap.FileRange, srcMap []b
 }
 
 // AddWritev implements AsyncWriter.AddWritev.
-func (w *IOWriter) AddWritev(id int, total uint64, _ SourceFile, _ []memmap.FileRange, srcMaps []unix.Iovec) {
+func (w *IOWriter) AddWritev(id int, total uint64, _ SourceFile, _ []memmap.FileRange, srcMaps []hostunix.Iovec) {
 	w.subs <- ioWriterSubmission{
 		id:  id,
 		src: LocalClientMappings(srcMaps),

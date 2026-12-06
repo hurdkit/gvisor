@@ -17,7 +17,7 @@ package aio
 import (
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // Request provides inputs to an asynchronous I/O operation.
@@ -65,7 +65,7 @@ func Write(q Queue, id uint64, fd int32, off int64, src []byte) {
 // remain valid until the read is complete.
 //
 // Preconditions: As for q.Add().
-func Readv(q Queue, id uint64, fd int32, off int64, dst []unix.Iovec) {
+func Readv(q Queue, id uint64, fd int32, off int64, dst []hostunix.Iovec) {
 	q.Add(Request{
 		ID:  id,
 		Op:  OpReadv,
@@ -81,7 +81,7 @@ func Readv(q Queue, id uint64, fd int32, off int64, dst []unix.Iovec) {
 // refer to, remain valid until the write is complete.
 //
 // Preconditions: As for q.Add().
-func Writev(q Queue, id uint64, fd int32, off int64, src []unix.Iovec) {
+func Writev(q Queue, id uint64, fd int32, off int64, src []hostunix.Iovec) {
 	q.Add(Request{
 		ID:  id,
 		Op:  OpWritev,

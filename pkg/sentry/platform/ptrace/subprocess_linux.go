@@ -20,16 +20,16 @@ package ptrace
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/bpf"
 	"gvisor.dev/gvisor/pkg/hosttid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/ptrace/stubfilter"
 )
 
-const syscallEvent unix.Signal = 0x80
+const syscallEvent hostunix.Signal = 0x80
 
 // createStub creates a fresh stub processes.
 //
@@ -65,7 +65,7 @@ func createStub() (*thread, error) {
 	//
 	// In addition, we set the PTRACE_O_TRACEEXIT option to log more
 	// information about a stub process when it receives a fatal signal.
-	return attachedThread(uintptr(unix.SIGKILL)|unix.CLONE_FILES, defaultAction)
+	return attachedThread(uintptr(hostunix.SIGKILL)|hostunix.CLONE_FILES, defaultAction)
 }
 
 // attachedThread returns a new attached thread.
@@ -96,17 +96,17 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	var (
 		pid   uintptr
 		ppid  uintptr
-		errno unix.Errno
+		errno hostunix.Errno
 	)
 
 	// Remember the current ppid for the pdeathsig race.
-	ppid, _, _ = unix.RawSyscall(unix.SYS_GETPID, 0, 0, 0)
+	ppid, _, _ = hostunix.RawSyscall(hostunix.SYS_GETPID, 0, 0, 0)
 
 	// Among other things, beforeFork masks all signals.
 	beforeFork()
 
 	// Do the clone.
-	pid, _, errno = unix.RawSyscall6(unix.SYS_CLONE, flags, 0, 0, 0, 0, 0)
+	pid, _, errno = hostunix.RawSyscall6(hostunix.SYS_CLONE, flags, 0, 0, 0, 0, 0)
 	if errno != 0 {
 		afterFork()
 		return nil, errno
@@ -123,7 +123,7 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 			tid:  int32(pid),
 			cpu:  ^uint32(0),
 		}
-		if sig := t.wait(stopped); sig != unix.SIGSTOP {
+		if sig := t.wait(stopped); sig != hostunix.SIGSTOP {
 			return nil, fmt.Errorf("wait failed: expected SIGSTOP, got %v", sig)
 		}
 		t.attach()
@@ -136,8 +136,8 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	// prevents the stub from getting PTY job control signals intended only
 	// for the sentry process. We must call this before restoring signal
 	// mask.
-	if _, _, errno := unix.RawSyscall(unix.SYS_SETSID, 0, 0, 0); errno != 0 {
-		unix.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+	if _, _, errno := hostunix.RawSyscall(hostunix.SYS_SETSID, 0, 0, 0); errno != 0 {
+		hostunix.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// afterForkInChild resets all signals to their default dispositions
@@ -147,13 +147,13 @@ func forkStub(flags uintptr, instrs []bpf.Instruction) (*thread, error) {
 	// Explicitly unmask all signals to ensure that the tracer can see
 	// them.
 	if errno := unmaskAllSignals(); errno != 0 {
-		unix.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+		hostunix.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// Set an aggressive BPF filter for the stub and all it's children. See
 	// the description of the BPF program built above.
 	if errno := seccomp.SetFilterInChild(instrs); errno != 0 {
-		unix.RawSyscall(unix.SYS_EXIT, uintptr(errno), 0, 0)
+		hostunix.RawSyscall(hostunix.SYS_EXIT, uintptr(errno), 0, 0)
 	}
 
 	// Enable cpuid-faulting.
@@ -189,8 +189,8 @@ func (s *subprocess) createStub() (*thread, error) {
 	// See above re: SIGKILL.
 	pid, err := t.syscallIgnoreInterrupt(
 		&regs,
-		unix.SYS_CLONE,
-		arch.SyscallArgument{Value: uintptr(unix.SIGKILL | unix.CLONE_FILES)},
+		hostunix.SYS_CLONE,
+		arch.SyscallArgument{Value: uintptr(hostunix.SIGKILL | hostunix.CLONE_FILES)},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0},
@@ -208,10 +208,10 @@ func (s *subprocess) createStub() (*thread, error) {
 	// If the child actually exited, the attach below will fail.
 	_, err = t.syscallIgnoreInterrupt(
 		&t.initRegs,
-		unix.SYS_WAIT4,
+		hostunix.SYS_WAIT4,
 		arch.SyscallArgument{Value: uintptr(pid)},
 		arch.SyscallArgument{Value: 0},
-		arch.SyscallArgument{Value: unix.WALL | unix.WUNTRACED},
+		arch.SyscallArgument{Value: hostunix.WALL | hostunix.WUNTRACED},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0},
 		arch.SyscallArgument{Value: 0})

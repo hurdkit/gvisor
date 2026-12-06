@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // DeviceAny matches any device major or minor number in a DeviceRule.
@@ -67,10 +67,10 @@ func (c *cgroupV1) AllowDevices(rules []DeviceRule) error {
 	}
 	defer dir.Close()
 	// Sandboxes that share the cgroup take turns extending its list.
-	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX); err != nil {
+	if err := hostunix.Flock(int(dir.Fd()), hostunix.LOCK_EX); err != nil {
 		return fmt.Errorf("locking cgroup: %w", err)
 	}
-	defer unix.Flock(int(dir.Fd()), unix.LOCK_UN)
+	defer hostunix.Flock(int(dir.Fd()), hostunix.LOCK_UN)
 	list, err := getValue(path, "devices.list")
 	if err != nil {
 		return err
@@ -113,10 +113,10 @@ func (c *cgroupV2) AllowDevices(rules []DeviceRule) error {
 	}
 	defer dir.Close()
 	target := int(dir.Fd())
-	if err := unix.Flock(target, unix.LOCK_EX); err != nil {
+	if err := hostunix.Flock(target, hostunix.LOCK_EX); err != nil {
 		return fmt.Errorf("locking cgroup: %w", err)
 	}
-	defer unix.Flock(target, unix.LOCK_UN)
+	defer hostunix.Flock(target, hostunix.LOCK_UN)
 	state, err := readDeviceState(target)
 	if err != nil {
 		return err
@@ -134,7 +134,7 @@ func (c *cgroupV2) AllowDevices(rules []DeviceRule) error {
 	if err != nil {
 		return fmt.Errorf("loading device filter: %w", err)
 	}
-	defer unix.Close(prog)
+	defer hostunix.Close(prog)
 	id, err := bpfProgID(prog)
 	if err != nil {
 		return fmt.Errorf("identifying device filter: %w", err)
@@ -147,22 +147,22 @@ func (c *cgroupV2) AllowDevices(rules []DeviceRule) error {
 	if err != nil {
 		return err
 	}
-	return unix.Fsetxattr(target, devicesXattr, data, 0)
+	return hostunix.Fsetxattr(target, devicesXattr, data, 0)
 }
 
 // readDeviceState returns the state recorded on the cgroup directory fd, or
 // the zero state if none is.
 func readDeviceState(fd int) (deviceState, error) {
 	var state deviceState
-	size, err := unix.Fgetxattr(fd, devicesXattr, nil)
-	if errors.Is(err, unix.ENODATA) {
+	size, err := hostunix.Fgetxattr(fd, devicesXattr, nil)
+	if errors.Is(err, hostunix.ENODATA) {
 		return state, nil
 	}
 	if err != nil {
 		return state, fmt.Errorf("reading %s: %w", devicesXattr, err)
 	}
 	data := make([]byte, size)
-	if size, err = unix.Fgetxattr(fd, devicesXattr, data); err != nil {
+	if size, err = hostunix.Fgetxattr(fd, devicesXattr, data); err != nil {
 		return state, fmt.Errorf("reading %s: %w", devicesXattr, err)
 	}
 	if err := json.Unmarshal(data[:size], &state); err != nil {
@@ -192,7 +192,7 @@ func replaceDeviceFilter(target, prog int, old uint32) error {
 		if err != nil {
 			return fmt.Errorf("opening old device filter: %w", err)
 		}
-		defer unix.Close(fd)
+		defer hostunix.Close(fd)
 		replace = fd
 	}
 	if err := bpfProgAttach(target, prog, replace); err != nil {
@@ -219,29 +219,29 @@ const (
 )
 
 func ldxw(dst, src uint8, off int16) insn {
-	return insn{Op: unix.BPF_LDX | unix.BPF_MEM | unix.BPF_W, Reg: dst | src<<4, Off: off}
+	return insn{Op: hostunix.BPF_LDX | hostunix.BPF_MEM | hostunix.BPF_W, Reg: dst | src<<4, Off: off}
 }
 
 func alu32(op, dst uint8, imm int32) insn {
-	return insn{Op: unix.BPF_ALU | op | unix.BPF_K, Reg: dst, Imm: imm}
+	return insn{Op: hostunix.BPF_ALU | op | hostunix.BPF_K, Reg: dst, Imm: imm}
 }
 
 func mov32(dst, src uint8) insn {
-	return insn{Op: unix.BPF_ALU | unix.BPF_MOV | unix.BPF_X, Reg: dst | src<<4}
+	return insn{Op: hostunix.BPF_ALU | hostunix.BPF_MOV | hostunix.BPF_X, Reg: dst | src<<4}
 }
 
 func jneImm(dst uint8, imm int32) insn {
-	return insn{Op: unix.BPF_JMP | unix.BPF_JNE | unix.BPF_K, Reg: dst, Imm: imm}
+	return insn{Op: hostunix.BPF_JMP | hostunix.BPF_JNE | hostunix.BPF_K, Reg: dst, Imm: imm}
 }
 
 func jneReg(dst, src uint8) insn {
-	return insn{Op: unix.BPF_JMP | unix.BPF_JNE | unix.BPF_X, Reg: dst | src<<4}
+	return insn{Op: hostunix.BPF_JMP | hostunix.BPF_JNE | hostunix.BPF_X, Reg: dst | src<<4}
 }
 
-var exit = insn{Op: unix.BPF_JMP | unix.BPF_EXIT}
+var exit = insn{Op: hostunix.BPF_JMP | hostunix.BPF_EXIT}
 
 func (i insn) isJump() bool {
-	return i.Op&0x07 == unix.BPF_JMP && i.Op&0xf0 == unix.BPF_JNE
+	return i.Op&0x07 == hostunix.BPF_JMP && i.Op&0xf0 == hostunix.BPF_JNE
 }
 
 // deviceFilter returns a BPF_PROG_TYPE_CGROUP_DEVICE program that allows
@@ -252,20 +252,20 @@ func deviceFilter(rules []DeviceRule) ([]insn, error) {
 	// access in the high 16 bits), the major number and the minor number.
 	prog := []insn{
 		ldxw(r2, r1, 0),
-		alu32(unix.BPF_AND, r2, 0xffff),
+		alu32(hostunix.BPF_AND, r2, 0xffff),
 		ldxw(r3, r1, 0),
-		alu32(unix.BPF_RSH, r3, 16),
+		alu32(hostunix.BPF_RSH, r3, 16),
 		ldxw(r4, r1, 4),
 		ldxw(r5, r1, 8),
 	}
-	const allAccess = unix.BPF_DEVCG_ACC_READ | unix.BPF_DEVCG_ACC_WRITE | unix.BPF_DEVCG_ACC_MKNOD
+	const allAccess = hostunix.BPF_DEVCG_ACC_READ | hostunix.BPF_DEVCG_ACC_WRITE | hostunix.BPF_DEVCG_ACC_MKNOD
 	for _, r := range rules {
 		var typ int32
 		switch r.Type {
 		case "c":
-			typ = unix.BPF_DEVCG_DEV_CHAR
+			typ = hostunix.BPF_DEVCG_DEV_CHAR
 		case "b":
-			typ = unix.BPF_DEVCG_DEV_BLOCK
+			typ = hostunix.BPF_DEVCG_DEV_BLOCK
 		default:
 			return nil, fmt.Errorf("invalid device type in rule %q", r)
 		}
@@ -273,11 +273,11 @@ func deviceFilter(rules []DeviceRule) ([]insn, error) {
 		for _, c := range r.Access {
 			switch c {
 			case 'r':
-				access |= unix.BPF_DEVCG_ACC_READ
+				access |= hostunix.BPF_DEVCG_ACC_READ
 			case 'w':
-				access |= unix.BPF_DEVCG_ACC_WRITE
+				access |= hostunix.BPF_DEVCG_ACC_WRITE
 			case 'm':
-				access |= unix.BPF_DEVCG_ACC_MKNOD
+				access |= hostunix.BPF_DEVCG_ACC_MKNOD
 			default:
 				return nil, fmt.Errorf("invalid device access in rule %q", r)
 			}
@@ -289,7 +289,7 @@ func deviceFilter(rules []DeviceRule) ([]insn, error) {
 		// mismatch.
 		block := []insn{jneImm(r2, typ)}
 		if access != allAccess {
-			block = append(block, mov32(r1, r3), alu32(unix.BPF_AND, r1, access), jneReg(r1, r3))
+			block = append(block, mov32(r1, r3), alu32(hostunix.BPF_AND, r1, access), jneReg(r1, r3))
 		}
 		if r.Major != DeviceAny {
 			block = append(block, jneImm(r4, int32(r.Major)))
@@ -297,7 +297,7 @@ func deviceFilter(rules []DeviceRule) ([]insn, error) {
 		if r.Minor != DeviceAny {
 			block = append(block, jneImm(r5, int32(r.Minor)))
 		}
-		block = append(block, alu32(unix.BPF_MOV, r0, 1), exit)
+		block = append(block, alu32(hostunix.BPF_MOV, r0, 1), exit)
 		for i := range block {
 			if block[i].isJump() {
 				block[i].Off = int16(len(block) - 1 - i)
@@ -305,5 +305,5 @@ func deviceFilter(rules []DeviceRule) ([]insn, error) {
 		}
 		prog = append(prog, block...)
 	}
-	return append(prog, alu32(unix.BPF_MOV, r0, 0), exit), nil
+	return append(prog, alu32(hostunix.BPF_MOV, r0, 0), exit), nil
 }

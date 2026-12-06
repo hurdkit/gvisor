@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"math/bits"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // On arm64, the host page size (4K or 64K) is read at init, so PageShift,
@@ -113,7 +113,7 @@ func SetPageShiftForTesting(shift uint) (restore func()) {
 // hostPageShift returns the binary log of the host page size. It doesn't panic
 // on unsupported sizes, since tools import hostarch.
 func hostPageShift() uint {
-	size := unix.Getpagesize()
+	size := hostunix.Getpagesize()
 	if size < MinPageSize || size > MaxPageSize || size&(size-1) != 0 {
 		println("WARNING: unexpected host page size", size, "- assuming", MinPageSize)
 		return MinPageShift

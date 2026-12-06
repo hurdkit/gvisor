@@ -54,7 +54,7 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/runsc/config"
@@ -243,7 +243,7 @@ type Options struct {
 
 	// SysProcAttr provides OS-specific options to the executed process.
 	// Used only by ForkExec.
-	SysProcAttr *unix.SysProcAttr
+	SysProcAttr *hostunix.SysProcAttr
 }
 
 // String returns a string representation of the argv.
@@ -363,7 +363,7 @@ func execDisk(path string, opts Options) error {
 	if len(argv) == 0 {
 		argv = []string{path}
 	}
-	if err := unix.Exec(path, argv, opts.Envv); err != nil {
+	if err := hostunix.Exec(path, argv, opts.Envv); err != nil {
 		return fmt.Errorf("cannot exec %q: %w", path, err)
 	}
 	panic("unreachable")

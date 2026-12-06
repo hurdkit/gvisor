@@ -20,8 +20,8 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/context"
@@ -159,13 +159,13 @@ func setKernelFSSaveOptsFilesForCheckpointGofer(args *sentryapi.FSSaveArgs, bund
 	if fscheckpoint.HasPrefixes(bundles) {
 		return fmt.Errorf("multi-bundle or prefixed filesystem checkpoint is not supported with checkpoint gofer")
 	}
-	clientFD, err := unix.Dup(int(args.Files[0].Fd()))
+	clientFD, err := hostunix.Dup(int(args.Files[0].Fd()))
 	if err != nil {
 		return fmt.Errorf("failed to dup checkpoint gofer client FD: %w", err)
 	}
 	clientSock, err := unet.NewSocket(clientFD)
 	if err != nil {
-		unix.Close(clientFD)
+		hostunix.Close(clientFD)
 		return fmt.Errorf("failed to create unet.Socket for checkpoint gofer client FD: %w", err)
 	}
 	afc, err := stateipc.NewAsyncFileClient(urpc.NewClient(clientSock) /* transfers ownership */)
@@ -311,7 +311,7 @@ func makeFSRestoreOptsForCheckpointGofer(args *Args) (fsRestoreOpts, error) {
 	clientFD := args.FSRestoreFDs[0].Release()
 	clientSock, err := unet.NewSocket(clientFD)
 	if err != nil {
-		unix.Close(clientFD)
+		hostunix.Close(clientFD)
 		return fsRestoreOpts{}, fmt.Errorf("failed to create unet.Socket for checkpoint gofer client FD: %w", err)
 	}
 	afc, err := stateipc.NewAsyncFileClient(urpc.NewClient(clientSock) /* transfers ownership */)

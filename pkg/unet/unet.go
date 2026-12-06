@@ -21,9 +21,9 @@ package unet
 import (
 	"errors"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/eventfd"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -40,15 +40,15 @@ var errMessageTruncated = errors.New("message truncated")
 // socketType returns the appropriate type.
 func socketType(packet bool) int {
 	if packet {
-		return unix.SOCK_SEQPACKET
+		return hostunix.SOCK_SEQPACKET
 	}
-	return unix.SOCK_STREAM
+	return hostunix.SOCK_STREAM
 }
 
 // socket creates a new host socket.
 func socket(packet bool) (int, error) {
 	// Make a new socket.
-	fd, err := unix.Socket(unix.AF_UNIX, socketType(packet)|unix.SOCK_CLOEXEC, 0)
+	fd, err := hostunix.Socket(hostunix.AF_UNIX, socketType(packet)|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -80,9 +80,9 @@ type Socket struct {
 //
 // NewSocket takes ownership of fd.
 func NewSocket(fd int) (*Socket, error) {
-	// fd must be non-blocking for non-blocking unix.Accept in
+	// fd must be non-blocking for non-blocking hostunix.Accept in
 	// ServerSocket.Accept.
-	if err := unix.SetNonblock(fd, true); err != nil {
+	if err := hostunix.SetNonblock(fd, true); err != nil {
 		return nil, err
 	}
 
@@ -118,7 +118,7 @@ func (s *Socket) Close() error {
 	fd := int(s.fd.Swap(-1))
 	if fd < 0 {
 		// Already closed or closing.
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 
 	// Shutdown the socket to cancel any pending accepts.
@@ -128,7 +128,7 @@ func (s *Socket) Close() error {
 		return err
 	}
 
-	return unix.Close(fd)
+	return hostunix.Close(fd)
 }
 
 // Release releases ownership of the socket FD.
@@ -142,7 +142,7 @@ func (s *Socket) Release() (int, error) {
 	fd := int(s.fd.Swap(-1))
 	if fd < 0 {
 		// Already closed or closing.
-		return -1, unix.EBADF
+		return -1, hostunix.EBADF
 	}
 
 	if err := s.finish(); err != nil {
@@ -190,10 +190,11 @@ func (s *Socket) enterFD() (int, bool) {
 // SocketPair creates a pair of connected sockets.
 func SocketPair(packet bool) (*Socket, *Socket, error) {
 	// Make a new pair.
-	fds, err := unix.Socketpair(unix.AF_UNIX, socketType(packet)|unix.SOCK_CLOEXEC, 0)
+	fa, fb, err := hostunix.Socketpair(hostunix.AF_UNIX, socketType(packet)|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, err
 	}
+	fds := [2]int{fa, fb}
 
 	// race is an atomic variable used to avoid triggering the race
 	// detector. We have to fool TSAN into thinking there is a race
@@ -204,8 +205,8 @@ func SocketPair(packet bool) (*Socket, *Socket, error) {
 	// syscall does not serve as a boundary for the sanitizer.
 	a, err := NewSocket(fds[0])
 	if err != nil {
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 		return nil, nil, err
 	}
 	var race atomicbitops.Int32
@@ -213,7 +214,7 @@ func SocketPair(packet bool) (*Socket, *Socket, error) {
 	b, err := NewSocket(fds[1])
 	if err != nil {
 		a.Close()
-		unix.Close(fds[1])
+		hostunix.Close(fds[1])
 		return nil, nil, err
 	}
 	b.race = &race
@@ -228,9 +229,9 @@ func Connect(addr string, packet bool) (*Socket, error) {
 	}
 
 	// Connect the socket.
-	usa := &unix.SockaddrUnix{Name: addr}
-	if err := unix.Connect(fd, usa); err != nil {
-		unix.Close(fd)
+	usa := &hostunix.SockaddrUnix{Name: addr}
+	if err := hostunix.Connect(fd, usa); err != nil {
+		hostunix.Close(fd)
 		return nil, err
 	}
 
@@ -249,20 +250,20 @@ type ControlMessage []byte
 //
 // This must be called prior to ReadVec if you want to receive FDs.
 func (c *ControlMessage) EnableFDs(count int) {
-	*c = make([]byte, unix.CmsgSpace(count*4))
+	*c = make([]byte, hostunix.CmsgSpace(count*4))
 }
 
 // ExtractFDs returns the list of FDs in the control message.
 //
 // Either this or CloseFDs should be used after EnableFDs.
 func (c *ControlMessage) ExtractFDs() ([]int, error) {
-	msgs, err := unix.ParseSocketControlMessage(*c)
+	msgs, err := hostunix.ParseSocketControlMessage(*c)
 	if err != nil {
 		return nil, err
 	}
 	var fds []int
 	for _, msg := range msgs {
-		thisFds, err := unix.ParseUnixRights(&msg)
+		thisFds, err := hostunix.ParseUnixRights(&msg)
 		if err != nil {
 			// Different control message.
 			return nil, err
@@ -283,7 +284,7 @@ func (c *ControlMessage) CloseFDs() {
 	fds, _ := c.ExtractFDs()
 	for _, fd := range fds {
 		if fd >= 0 {
-			unix.Close(fd)
+			hostunix.Close(fd)
 		}
 	}
 }
@@ -292,7 +293,7 @@ func (c *ControlMessage) CloseFDs() {
 //
 // This must be used prior to WriteVec.
 func (c *ControlMessage) PackFDs(fds ...int) {
-	*c = ControlMessage(unix.UnixRights(fds...))
+	*c = ControlMessage(hostunix.UnixRights(fds...))
 }
 
 // UnpackFDs clears the control message.
@@ -327,7 +328,7 @@ func (s *Socket) Write(p []byte) (int, error) {
 func (s *Socket) GetSockOpt(level int, name int, b []byte) (uint32, error) {
 	fd, ok := s.enterFD()
 	if !ok {
-		return 0, unix.EBADF
+		return 0, hostunix.EBADF
 	}
 	defer s.gate.Leave()
 
@@ -338,7 +339,7 @@ func (s *Socket) GetSockOpt(level int, name int, b []byte) (uint32, error) {
 func (s *Socket) SetSockOpt(level, name int, b []byte) error {
 	fd, ok := s.enterFD()
 	if !ok {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 	defer s.gate.Leave()
 
@@ -349,12 +350,12 @@ func (s *Socket) SetSockOpt(level, name int, b []byte) error {
 func (s *Socket) GetSockName() ([]byte, error) {
 	fd, ok := s.enterFD()
 	if !ok {
-		return nil, unix.EBADF
+		return nil, hostunix.EBADF
 	}
 	defer s.gate.Leave()
 
 	var buf []byte
-	l := unix.SizeofSockaddrAny
+	l := hostunix.SizeofSockaddrAny
 
 	for {
 		// If the buffer is not large enough, allocate a new one with the hint.
@@ -374,12 +375,12 @@ func (s *Socket) GetSockName() ([]byte, error) {
 func (s *Socket) GetPeerName() ([]byte, error) {
 	fd, ok := s.enterFD()
 	if !ok {
-		return nil, unix.EBADF
+		return nil, hostunix.EBADF
 	}
 	defer s.gate.Leave()
 
 	var buf []byte
-	l := unix.SizeofSockaddrAny
+	l := hostunix.SizeofSockaddrAny
 
 	for {
 		// See above.
@@ -423,14 +424,14 @@ func (s *Socket) Read(p []byte) (int, error) {
 
 func (s *Socket) shutdown(fd int) error {
 	// Shutdown the socket to cancel any pending accepts.
-	return unix.Shutdown(fd, unix.SHUT_RDWR)
+	return hostunix.Shutdown(fd, hostunix.SHUT_RDWR)
 }
 
 // Shutdown closes the socket for read and write.
 func (s *Socket) Shutdown() error {
 	fd, ok := s.enterFD()
 	if !ok {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 	defer s.gate.Leave()
 
@@ -459,9 +460,9 @@ func Bind(addr string, packet bool) (*ServerSocket, error) {
 	}
 
 	// Do the bind.
-	usa := &unix.SockaddrUnix{Name: addr}
-	if err := unix.Bind(fd, usa); err != nil {
-		unix.Close(fd)
+	usa := &hostunix.SockaddrUnix{Name: addr}
+	if err := hostunix.Bind(fd, usa); err != nil {
+		hostunix.Close(fd)
 		return nil, err
 	}
 
@@ -488,11 +489,11 @@ func BindAndListen(addr string, packet bool) (*ServerSocket, error) {
 func (s *ServerSocket) Listen() error {
 	fd, ok := s.socket.enterFD()
 	if !ok {
-		return unix.EBADF
+		return hostunix.EBADF
 	}
 	defer s.socket.gate.Leave()
 
-	return unix.Listen(fd, backlog)
+	return hostunix.Listen(fd, backlog)
 }
 
 // Accept accepts a new connection.
@@ -504,19 +505,19 @@ func (s *ServerSocket) Listen() error {
 func (s *ServerSocket) Accept() (*Socket, error) {
 	fd, ok := s.socket.enterFD()
 	if !ok {
-		return nil, unix.EBADF
+		return nil, hostunix.EBADF
 	}
 	defer s.socket.gate.Leave()
 
 	for {
-		nfd, _, err := unix.Accept(fd)
+		nfd, err := hostunix.Accept(fd, nil)
 		switch err {
 		case nil:
 			return NewSocket(nfd)
-		case unix.EAGAIN:
+		case hostunix.EAGAIN:
 			err = s.socket.wait(false)
 			if err == errClosing {
-				err = unix.EBADF
+				err = hostunix.EBADF
 			}
 		}
 		if err != nil {

@@ -30,6 +30,7 @@ declare_rwmutex(
 go_library(
     name = "fdbased",
     srcs = [
+        "fdbased_hurd.go",
         "endpoint.go",
         "endpoint_mutex.go",
         "endpoint_unsafe.go",
@@ -44,6 +45,7 @@ go_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/atomicbitops",
         "//pkg/bits",
         "//pkg/buffer",

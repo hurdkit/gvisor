@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostsyscall"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 //go:linkname entersyscall runtime.entersyscall
@@ -60,7 +60,7 @@ func (a *atomicAddressSpace) get() *addressSpace {
 //go:nosplit
 func (c *vCPU) notify() {
 	errno := hostsyscall.RawSyscallErrno6(
-		unix.SYS_FUTEX,
+		hostunix.SYS_FUTEX,
 		uintptr(unsafe.Pointer(&c.state)),
 		linux.FUTEX_WAKE,
 		math.MaxInt32, // Number of waiters.
@@ -96,9 +96,9 @@ func (c *vCPU) waitUntilNot(state uint32) bool {
 }
 
 // createVCPU create VCPU in slimvm.
-func (c *vCPU) createVCPU(memoryRegions []userMemoryRegion) (uintptr, unix.Errno) {
+func (c *vCPU) createVCPU(memoryRegions []userMemoryRegion) (uintptr, hostunix.Errno) {
 	c.vmxConfig.memoryRegionNum = uint64(len(memoryRegions))
 	c.vmxConfig.memoryRegionAddr = uintptr(unsafe.Pointer(&memoryRegions[0]))
 
-	return hostsyscall.RawSyscall(unix.SYS_IOCTL, slimvmFD, _SLIMVM_CREATE_VCPU, uintptr(unsafe.Pointer(&c.vmxConfig)))
+	return hostsyscall.RawSyscall(hostunix.SYS_IOCTL, slimvmFD, _SLIMVM_CREATE_VCPU, uintptr(unsafe.Pointer(&c.vmxConfig)))
 }

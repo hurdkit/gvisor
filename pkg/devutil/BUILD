@@ -13,6 +13,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/devutil",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/context",
         "//pkg/errors/linuxerr",
         "//pkg/fspath",

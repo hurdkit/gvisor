@@ -21,8 +21,8 @@ import (
 	"os"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netfilter"
@@ -175,7 +175,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 			for j := 0; j < link.NumChannels; j++ {
 				// Copy the underlying FD.
 				oldFD := args.FilePayload.Files[fdOffset].Fd()
-				newFD, err := unix.Dup(int(oldFD))
+				newFD, err := hostunix.Dup(int(oldFD))
 				if err != nil {
 					return fmt.Errorf("failed to dup FD %v: %v", oldFD, err)
 				}
@@ -212,7 +212,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 
 			// Setup packet logging if requested.
 			if args.PCAP {
-				newFD, err := unix.Dup(int(args.FilePayload.Files[fdOffset].Fd()))
+				newFD, err := hostunix.Dup(int(args.FilePayload.Files[fdOffset].Fd()))
 				if err != nil {
 					return fmt.Errorf("failed to dup pcap FD: %v", err)
 				}
@@ -279,7 +279,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 
 		// Get the AF_XDP socket.
 		oldFD := args.FilePayload.Files[fdOffset].Fd()
-		fd, err := unix.Dup(int(oldFD))
+		fd, err := hostunix.Dup(int(oldFD))
 		if err != nil {
 			return fmt.Errorf("failed to dup AF_XDP fd %v: %v", oldFD, err)
 		}
@@ -292,7 +292,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 		if link.Bind == sentryapi.BindSentry {
 			for _, fdName := range []string{"program-fd", "sockmap-fd", "link-fd"} {
 				oldFD := args.FilePayload.Files[fdOffset].Fd()
-				if _, err := unix.Dup(int(oldFD)); err != nil {
+				if _, err := hostunix.Dup(int(oldFD)); err != nil {
 					return fmt.Errorf("failed to dup %s with FD %d: %v", fdName, oldFD, err)
 				}
 				fdOffset++
@@ -315,7 +315,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 		}
 
 		if args.PCAP {
-			newFD, err := unix.Dup(int(args.FilePayload.Files[fdOffset].Fd()))
+			newFD, err := hostunix.Dup(int(args.FilePayload.Files[fdOffset].Fd()))
 			if err != nil {
 				return fmt.Errorf("failed to dup pcap FD: %v", err)
 			}

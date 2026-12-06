@@ -22,12 +22,12 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fsutil"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -39,7 +39,7 @@ import (
 // LINT.IfChange
 
 const (
-	hostOpenFlags = unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NOCTTY
+	hostOpenFlags = hostunix.O_NOFOLLOW | hostunix.O_CLOEXEC | hostunix.O_NOCTTY
 )
 
 // procSelfFD is a host FD to /proc/self/fd/ directory. This is analogous to
@@ -56,8 +56,8 @@ func SetProcSelfFD(fd int) {
 // with flags.
 func reopenFD(hostFD int, flags int) (int, error) {
 	// The magic link must be followed.
-	flags = (flags | hostOpenFlags) &^ unix.O_NOFOLLOW
-	return unix.Openat(procSelfFD, strconv.Itoa(hostFD), flags, 0)
+	flags = (flags | hostOpenFlags) &^ hostunix.O_NOFOLLOW
+	return hostunix.Openat(procSelfFD, strconv.Itoa(hostFD), flags, 0)
 }
 
 // tryOpen tries to open() with different modes in the following order:
@@ -67,8 +67,8 @@ func reopenFD(hostFD int, flags int) (int, error) {
 //  2. PATH: for symlinks, sockets.
 func tryOpen(open func(int) (int, error)) (int, error) {
 	flags := []int{
-		unix.O_RDONLY | unix.O_NONBLOCK,
-		unix.O_PATH,
+		hostunix.O_RDONLY | hostunix.O_NONBLOCK,
+		hostunix.O_PATH,
 	}
 
 	var (
@@ -81,7 +81,7 @@ func tryOpen(open func(int) (int, error)) (int, error) {
 			return hostFD, nil
 		}
 
-		if err == unix.ENOENT {
+		if err == hostunix.ENOENT {
 			// File doesn't exist, no point in retrying.
 			break
 		}
@@ -138,15 +138,15 @@ type directfsInode struct {
 //
 // newDirectfsDentry takes ownership of controlFD
 func (fs *filesystem) newDirectfsDentry(controlFD int) (*dentry, error) {
-	var stat unix.Statx_t
-	if err := unix.Statx(controlFD, "", unix.AT_EMPTY_PATH, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat); err != nil {
+	var stat hostunix.Statx_t
+	if err := hostunix.Statx(controlFD, "", hostunix.AT_EMPTY_PATH, hostunix.STATX_BASIC_STATS|hostunix.STATX_BTIME, &stat); err != nil {
 		log.Warningf("failed to stat FD %d: %v", controlFD, err)
-		_ = unix.Close(controlFD)
+		_ = hostunix.Close(controlFD)
 		return nil, err
 	}
 	if err := checkSupportedFileType(uint32(stat.Mode)); err != nil {
 		log.Warningf("checkSupportedFileType() failed for controlFD %d with mode %#o: %v", controlFD, stat.Mode, err)
-		_ = unix.Close(controlFD)
+		_ = hostunix.Close(controlFD)
 		return nil, err
 	}
 	fileType := uint32(stat.Mode) & linux.FileTypeMask
@@ -154,7 +154,7 @@ func (fs *filesystem) newDirectfsDentry(controlFD int) (*dentry, error) {
 	inoKey := inoKeyFromUnixStatx(&stat)
 	devMinor, err := fs.devMinorFromKey(inoKey)
 	if err != nil {
-		_ = unix.Close(controlFD)
+		_ = hostunix.Close(controlFD)
 		return nil, err
 	}
 
@@ -175,7 +175,7 @@ func (fs *filesystem) newDirectfsDentry(controlFD int) (*dentry, error) {
 	temp.d.inode = fs.getOrCreateInode(inoKey, fileType, isDir, /* dontCache */
 		func() {
 			cacheHit = true
-			_ = unix.Close(controlFD)
+			_ = hostunix.Close(controlFD)
 		},
 		func() *inode {
 			temp.i = directfsInode{
@@ -311,15 +311,15 @@ func (i *directfsInode) ensureLisafsControlFD(ctx context.Context, d *dentry) er
 	}()
 	switch status {
 	case lisafs.WalkComponentDoesNotExist:
-		return unix.ENOENT
+		return hostunix.ENOENT
 	case lisafs.WalkComponentSymlink:
 		log.Warningf("intermediate path component was a symlink? names = %v, inodes = %+v", names, inodes)
-		return unix.ELOOP
+		return hostunix.ELOOP
 	case lisafs.WalkSuccess:
 		// Verify that the walk found the same file
-		if stat := &inodes[last].Stat; inoKeyFromStatx(stat) != i.inoKey || uint32(stat.Mode)&unix.S_IFMT != i.inode.fileType() {
+		if stat := &inodes[last].Stat; inoKeyFromStatx(stat) != i.inoKey || uint32(stat.Mode)&hostunix.S_IFMT != i.inode.fileType() {
 			d.inode.fs.client.CloseFD(ctx, inodes[last].ControlFD, true /* flush */)
-			return unix.ESTALE
+			return hostunix.ESTALE
 		}
 		i.controlFDLisa = d.inode.fs.client.NewFD(inodes[last].ControlFD)
 		return nil
@@ -351,8 +351,8 @@ func (i *directfsInode) updateMetadataLocked(h handle) error {
 		}
 	}
 
-	var stat unix.Statx_t
-	err := unix.Statx(int(h.fd), "", unix.AT_EMPTY_PATH, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat)
+	var stat hostunix.Statx_t
+	err := hostunix.Statx(int(h.fd), "", hostunix.AT_EMPTY_PATH, hostunix.STATX_BASIC_STATS|hostunix.STATX_BTIME, &stat)
 	if handleMuRLocked {
 		// handleMu must be released before updateMetadataFromStatxLocked().
 		i.handleMu.RUnlock() // +checklocksforce: complex case.
@@ -367,8 +367,8 @@ func (i *directfsInode) updateMetadataLocked(h handle) error {
 // updateMetadataFromStatxLocked is called to update d's metadata after an update
 // from the remote filesystem.
 // +checklocks:i.inode.metadataMu
-func (i *directfsInode) updateMetadataFromStatxLocked(stat *unix.Statx_t) {
-	if got, want := uint32(stat.Mode)&unix.S_IFMT, i.inode.fileType(); got != want {
+func (i *directfsInode) updateMetadataFromStatxLocked(stat *hostunix.Statx_t) {
+	if got, want := uint32(stat.Mode)&hostunix.S_IFMT, i.inode.fileType(); got != want {
 		panic(fmt.Sprintf("directfsInode file type changed from %#o to %#o", want, got))
 	}
 	if stat.Mask&linux.STATX_MODE != 0 {
@@ -412,14 +412,14 @@ func (i *directfsInode) chmod(mode uint16) error {
 	if i.isSymlink() {
 		// Linux does not support changing the mode of symlinks. See
 		// fs/attr.c:notify_change().
-		return unix.EOPNOTSUPP
+		return hostunix.EOPNOTSUPP
 	}
 	if !i.isSocket() {
-		return unix.Fchmod(i.controlFD, uint32(mode))
+		return hostunix.Fchmod(i.controlFD, uint32(mode))
 	}
 	// Sockets use O_PATH control FDs. However, fchmod(2) fails with EBADF for
 	// O_PATH FDs. fchmodat(2) the control FD's magic link instead.
-	return unix.Fchmodat(procSelfFD, strconv.Itoa(i.controlFD), uint32(mode), 0 /* flags */)
+	return hostunix.Fchmodat(procSelfFD, strconv.Itoa(i.controlFD), uint32(mode), 0 /* flags */)
 }
 
 // Precondition: i.handleMu is locked if i is a regular file.
@@ -428,15 +428,15 @@ func (i *directfsInode) utimensat(stat *linux.Statx) error {
 		return nil
 	}
 
-	utimes := [2]unix.Timespec{
-		{Sec: 0, Nsec: unix.UTIME_OMIT},
-		{Sec: 0, Nsec: unix.UTIME_OMIT},
+	utimes := [2]hostunix.Timespec{
+		{Sec: 0, Nsec: hostunix.UTIME_OMIT},
+		{Sec: 0, Nsec: hostunix.UTIME_OMIT},
 	}
-	if stat.Mask&unix.STATX_ATIME != 0 {
+	if stat.Mask&hostunix.STATX_ATIME != 0 {
 		utimes[0].Sec = stat.Atime.Sec
 		utimes[0].Nsec = int64(stat.Atime.Nsec)
 	}
-	if stat.Mask&unix.STATX_MTIME != 0 {
+	if stat.Mask&hostunix.STATX_MTIME != 0 {
 		utimes[1].Sec = stat.Mtime.Sec
 		utimes[1].Nsec = int64(stat.Mtime.Nsec)
 	}
@@ -459,8 +459,8 @@ func (i *directfsInode) utimensat(stat *linux.Statx) error {
 }
 
 func (i *directfsInode) prepareSetStat(ctx context.Context, stat *linux.Statx, d *dentry) error {
-	if stat.Mask&unix.STATX_SIZE != 0 ||
-		(stat.Mask&(unix.STATX_ATIME|unix.STATX_MTIME) != 0 && i.isRegularFile()) {
+	if stat.Mask&hostunix.STATX_SIZE != 0 ||
+		(stat.Mask&(hostunix.STATX_ATIME|hostunix.STATX_MTIME) != 0 && i.isRegularFile()) {
 		// Need to ensure a writable FD is available. See setStatLocked() to
 		// understand why.
 		return d.ensureSharedHandle(ctx, false /* read */, true /* write */, false /* trunc */)
@@ -470,37 +470,37 @@ func (i *directfsInode) prepareSetStat(ctx context.Context, stat *linux.Statx, d
 
 // Precondition: i.handleMu is locked.
 func (i *directfsInode) setStatLocked(stat *linux.Statx) (failureMask uint32, failureErr error) {
-	if stat.Mask&unix.STATX_MODE != 0 {
-		if err := i.chmod(stat.Mode &^ unix.S_IFMT); err != nil {
-			failureMask |= unix.STATX_MODE
+	if stat.Mask&hostunix.STATX_MODE != 0 {
+		if err := i.chmod(stat.Mode &^ hostunix.S_IFMT); err != nil {
+			failureMask |= hostunix.STATX_MODE
 			failureErr = err
 		}
 	}
 
-	if stat.Mask&unix.STATX_SIZE != 0 {
+	if stat.Mask&hostunix.STATX_SIZE != 0 {
 		// ftruncate(2) requires a writable FD.
-		if err := unix.Ftruncate(int(i.writeFD.RacyLoad()), int64(stat.Size)); err != nil {
-			failureMask |= unix.STATX_SIZE
+		if err := hostunix.Ftruncate(int(i.writeFD.RacyLoad()), int64(stat.Size)); err != nil {
+			failureMask |= hostunix.STATX_SIZE
 			failureErr = err
 		}
 	}
 
 	if err := i.utimensat(stat); err != nil {
-		failureMask |= (stat.Mask & (unix.STATX_ATIME | unix.STATX_MTIME))
+		failureMask |= (stat.Mask & (hostunix.STATX_ATIME | hostunix.STATX_MTIME))
 		failureErr = err
 	}
 
-	if stat.Mask&(unix.STATX_UID|unix.STATX_GID) != 0 {
+	if stat.Mask&(hostunix.STATX_UID|hostunix.STATX_GID) != 0 {
 		uid := auth.KUID(auth.NoID)
-		if stat.Mask&unix.STATX_UID != 0 {
+		if stat.Mask&hostunix.STATX_UID != 0 {
 			uid = auth.KUID(stat.UID)
 		}
 		gid := auth.KGID(auth.NoID)
-		if stat.Mask&unix.STATX_GID != 0 {
+		if stat.Mask&hostunix.STATX_GID != 0 {
 			gid = auth.KGID(stat.GID)
 		}
 		if err := fchown(i.controlFD, uid, gid); err != nil {
-			failureMask |= stat.Mask & (unix.STATX_UID | unix.STATX_GID)
+			failureMask |= stat.Mask & (hostunix.STATX_UID | hostunix.STATX_GID)
 			failureErr = err
 		}
 	}
@@ -521,13 +521,13 @@ func fchown(fd int, uid auth.KUID, gid auth.KGID) error {
 	if gid.Ok() {
 		g = int(gid)
 	}
-	return unix.Fchownat(fd, "", u, g, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+	return hostunix.Fchownat(fd, "", u, g, hostunix.AT_EMPTY_PATH|hostunix.AT_SYMLINK_NOFOLLOW)
 }
 
 // Precondition: i.handleMu must be locked.
 func (i *directfsInode) destroy(ctx context.Context) {
 	if i.controlFD >= 0 {
-		_ = unix.Close(i.controlFD)
+		_ = hostunix.Close(i.controlFD)
 		i.controlFD = -1
 	}
 	if i.controlFDLisa.Ok() {
@@ -537,7 +537,7 @@ func (i *directfsInode) destroy(ctx context.Context) {
 
 func (i *directfsInode) getHostChild(name string) (*dentry, error) {
 	childFD, err := tryOpen(func(flags int) (int, error) {
-		return unix.Openat(i.controlFD, name, flags, 0)
+		return hostunix.Openat(i.controlFD, name, flags, 0)
 	})
 	if err != nil {
 		return nil, err
@@ -572,7 +572,7 @@ func (i *directfsInode) getXattr(ctx context.Context, name string, size uint64, 
 	bPtr := xattrBufPool.Get().(*[]byte)
 	defer xattrBufPool.Put(bPtr)
 	data := (*bPtr)[:size]
-	sz, err := unix.Fgetxattr(i.controlFD, name, data)
+	sz, err := hostunix.Fgetxattr(i.controlFD, name, data)
 	if err != nil {
 		return "", err
 	}
@@ -589,7 +589,7 @@ func (i *directfsInode) setXattr(ctx context.Context, opts *vfs.SetXattrOptions,
 		}
 		return i.controlFDLisa.SetXattr(ctx, opts.Name, opts.Value, opts.Flags)
 	}
-	return unix.Fsetxattr(i.controlFD, opts.Name, []byte(opts.Value), int(opts.Flags))
+	return hostunix.Fsetxattr(i.controlFD, opts.Name, []byte(opts.Value), int(opts.Flags))
 }
 
 // +checklocksread:d.inode.fs.renameMu
@@ -612,7 +612,7 @@ func (i *directfsInode) listXattr(ctx context.Context, size uint64, d *dentry) (
 	bPtr := xattrBufPool.Get().(*[]byte)
 	defer xattrBufPool.Put(bPtr)
 	data := (*bPtr)[:size]
-	sz, err := unix.Flistxattr(i.controlFD, data)
+	sz, err := hostunix.Flistxattr(i.controlFD, data)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +639,7 @@ func (i *directfsInode) removeXattr(ctx context.Context, name string, d *dentry)
 		}
 		return i.controlFDLisa.RemoveXattr(ctx, name)
 	}
-	return unix.Fremovexattr(i.controlFD, name)
+	return hostunix.Fremovexattr(i.controlFD, name)
 }
 
 // getCreatedChild opens the newly created child, sets its uid/gid, constructs
@@ -648,18 +648,18 @@ func (i *directfsInode) getCreatedChild(name string, uid auth.KUID, gid auth.KGI
 	unlinkFlags := 0
 	extraOpenFlags := 0
 	if isDir {
-		extraOpenFlags |= unix.O_DIRECTORY
-		unlinkFlags |= unix.AT_REMOVEDIR
+		extraOpenFlags |= hostunix.O_DIRECTORY
+		unlinkFlags |= hostunix.AT_REMOVEDIR
 	}
 	deleteChild := func() {
 		// Best effort attempt to remove the newly created child on failure.
-		if err := unix.Unlinkat(i.controlFD, name, unlinkFlags); err != nil {
+		if err := hostunix.Unlinkat(i.controlFD, name, unlinkFlags); err != nil {
 			log.Warningf("error unlinking newly created child %q after failure: %v", filepath.Join(genericDebugPathname(i.fs, d), name), err)
 		}
 	}
 
 	childFD, err := tryOpen(func(flags int) (int, error) {
-		return unix.Openat(i.controlFD, name, flags|extraOpenFlags, 0)
+		return hostunix.Openat(i.controlFD, name, flags|extraOpenFlags, 0)
 	})
 	if err != nil {
 		deleteChild()
@@ -668,12 +668,12 @@ func (i *directfsInode) getCreatedChild(name string, uid auth.KUID, gid auth.KGI
 
 	if err := fchown(childFD, uid, gid); err != nil {
 		deleteChild()
-		_ = unix.Close(childFD)
+		_ = hostunix.Close(childFD)
 		return nil, err
 	}
 
 	if !createDentry {
-		_ = unix.Close(childFD)
+		_ = hostunix.Close(childFD)
 		return nil, nil
 	}
 	child, err := i.fs.newDirectfsDentry(childFD)
@@ -706,10 +706,10 @@ func (i *directfsInode) mknod(ctx context.Context, name string, creds *auth.Cred
 		}
 		fallthrough
 	default:
-		return nil, unix.EPERM
+		return nil, hostunix.EPERM
 	}
 
-	if err := unix.Mknodat(i.controlFD, name, uint32(opts.Mode), 0); err != nil {
+	if err := hostunix.Mknodat(i.controlFD, name, uint32(opts.Mode), 0); err != nil {
 		return nil, err
 	}
 	return i.getCreatedChild(name, creds.FilesystemKUID, creds.FilesystemKGID, false /* isDir */, true /* createDentry */, d)
@@ -733,7 +733,7 @@ func (i *directfsInode) bindAt(ctx context.Context, name string, creds *auth.Cre
 	// Update opts.Endpoint that it is bound.
 	hbep := opts.Endpoint.(transport.HostBoundEndpoint)
 	if err := hbep.SetBoundSocketFD(ctx, boundSocketFD); err != nil {
-		if err := unix.Unlinkat(i.controlFD, name, 0); err != nil {
+		if err := hostunix.Unlinkat(i.controlFD, name, 0); err != nil {
 			log.Warningf("error unlinking newly created socket %q after failure: %v", filepath.Join(genericDebugPathname(i.fs, d), name), err)
 		}
 		return nil, err
@@ -759,7 +759,7 @@ func (i *directfsInode) link(target *dentry, name string, d *dentry) (*dentry, e
 	// target's magic link instead, which resolves to the target itself even
 	// when the target is a symlink.
 	targetFD := target.inode.impl.(*directfsInode).controlFD
-	if err := unix.Linkat(procSelfFD, strconv.Itoa(targetFD), i.controlFD, name, unix.AT_SYMLINK_FOLLOW); err != nil {
+	if err := hostunix.Linkat(procSelfFD, strconv.Itoa(targetFD), i.controlFD, name, hostunix.AT_SYMLINK_FOLLOW); err != nil {
 		return nil, err
 	}
 	// Note that we don't need to set uid/gid for the new child. This is a hard
@@ -768,29 +768,29 @@ func (i *directfsInode) link(target *dentry, name string, d *dentry) (*dentry, e
 }
 
 func (i *directfsInode) mkdir(name string, mode linux.FileMode, uid auth.KUID, gid auth.KGID, createDentry bool, d *dentry) (*dentry, error) {
-	if err := unix.Mkdirat(i.controlFD, name, uint32(mode)); err != nil {
+	if err := hostunix.Mkdirat(i.controlFD, name, uint32(mode)); err != nil {
 		return nil, err
 	}
 	return i.getCreatedChild(name, uid, gid, true /* isDir */, createDentry, d)
 }
 
 func (i *directfsInode) symlink(name, target string, creds *auth.Credentials, d *dentry) (*dentry, error) {
-	if err := unix.Symlinkat(target, i.controlFD, name); err != nil {
+	if err := hostunix.Symlinkat(target, i.controlFD, name); err != nil {
 		return nil, err
 	}
 	return i.getCreatedChild(name, creds.FilesystemKUID, creds.FilesystemKGID, false /* isDir */, true /* createDentry */, d)
 }
 
 func (i *directfsInode) openCreate(name string, accessFlags uint32, mode linux.FileMode, uid auth.KUID, gid auth.KGID, createDentry bool, d *dentry) (*dentry, handle, error) {
-	createFlags := unix.O_CREAT | unix.O_EXCL | int(accessFlags) | hostOpenFlags
-	childHandleFD, err := unix.Openat(i.controlFD, name, createFlags, uint32(mode&^linux.FileTypeMask))
+	createFlags := hostunix.O_CREAT | hostunix.O_EXCL | int(accessFlags) | hostOpenFlags
+	childHandleFD, err := hostunix.Openat(i.controlFD, name, createFlags, uint32(mode&^linux.FileTypeMask))
 	if err != nil {
 		return nil, noHandle, err
 	}
 
 	child, err := i.getCreatedChild(name, uid, gid, false /* isDir */, createDentry, d)
 	if err != nil {
-		_ = unix.Close(childHandleFD)
+		_ = hostunix.Close(childHandleFD)
 		return nil, noHandle, err
 	}
 	return child, handle{fd: int32(childHandleFD)}, nil
@@ -798,7 +798,7 @@ func (i *directfsInode) openCreate(name string, accessFlags uint32, mode linux.F
 
 func (i *directfsInode) getDirentsLocked(recordDirent func(name string, key inoKey, dType uint8), d *dentry) error {
 	readFD := int(i.readFD.RacyLoad())
-	if _, err := unix.Seek(readFD, 0, 0); err != nil {
+	if _, err := hostunix.Seek(readFD, 0, 0); err != nil {
 		return err
 	}
 
@@ -834,7 +834,7 @@ func (i *directfsInode) readlink() (string, error) {
 	// This is similar to what os.Readlink does.
 	for linkLen := 128; linkLen < math.MaxUint16; linkLen *= 2 {
 		b := make([]byte, linkLen)
-		n, err := unix.Readlinkat(i.controlFD, "", b)
+		n, err := hostunix.Readlinkat(i.controlFD, "", b)
 
 		if err != nil {
 			return "", err
@@ -843,17 +843,17 @@ func (i *directfsInode) readlink() (string, error) {
 			return string(b[:n]), nil
 		}
 	}
-	return "", unix.ENOMEM
+	return "", hostunix.ENOMEM
 }
 
 func (i *directfsInode) statfs() (linux.Statfs, error) {
-	var statFS unix.Statfs_t
-	if err := unix.Fstatfs(i.controlFD, &statFS); err != nil {
+	var statFS hostunix.Statfs_t
+	if err := hostunix.Fstatfs(i.controlFD, &statFS); err != nil {
 		return linux.Statfs{}, err
 	}
 	return linux.Statfs{
-		BlockSize:       statFS.Bsize,
-		FragmentSize:    statFS.Bsize,
+		BlockSize:       int64(statFS.Bsize),
+		FragmentSize:    int64(statFS.Bsize),
 		Blocks:          statFS.Blocks,
 		BlocksFree:      statFS.Bfree,
 		BlocksAvailable: statFS.Bavail,
@@ -867,13 +867,13 @@ func (i *directfsInode) restoreFile(ctx context.Context, controlFD int, opts *vf
 	if controlFD < 0 {
 		return fmt.Errorf("directfsInode.restoreFile called with invalid controlFD")
 	}
-	var stat unix.Statx_t
-	if err := unix.Statx(controlFD, "", unix.AT_EMPTY_PATH, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat); err != nil {
-		_ = unix.Close(controlFD)
+	var stat hostunix.Statx_t
+	if err := hostunix.Statx(controlFD, "", hostunix.AT_EMPTY_PATH, hostunix.STATX_BASIC_STATS|hostunix.STATX_BTIME, &stat); err != nil {
+		_ = hostunix.Close(controlFD)
 		return fmt.Errorf("failed to stat %q in mount %q: %w", genericDebugPathname(i.fs, d), i.fs.iopts.UniqueID, err)
 	}
 	if err := i.validateRestoredFileType(uint32(stat.Mode), stat.Rdev_major, stat.Rdev_minor, d); err != nil {
-		_ = unix.Close(controlFD)
+		_ = hostunix.Close(controlFD)
 		return err
 	}
 	i.controlFD = controlFD
@@ -929,11 +929,11 @@ func doRevalidationDirectfs(ctx context.Context, vfsObj *vfs.VirtualFilesystem, 
 
 	parent := start
 	for _, d := range state.dentries {
-		var stat unix.Statx_t
+		var stat hostunix.Statx_t
 		// Lock metadata *before* getting attributes for d.
 		d.inode.metadataMu.Lock()
-		err := unix.Statx(parent.controlFD, d.name, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat) // +checklocksforce: state.start.inode.fs.renameMu is locked; d shares fs.
-		if err != nil && err != unix.ENOENT {
+		err := hostunix.Statx(parent.controlFD, d.name, hostunix.AT_SYMLINK_NOFOLLOW|hostunix.AT_NO_AUTOMOUNT, hostunix.STATX_BASIC_STATS|hostunix.STATX_BTIME, &stat) // +checklocksforce: state.start.inode.fs.renameMu is locked; d shares fs.
+		if err != nil && err != hostunix.ENOENT {
 			d.inode.metadataMu.Unlock()
 			return err
 		}
@@ -942,7 +942,7 @@ func doRevalidationDirectfs(ctx context.Context, vfsObj *vfs.VirtualFilesystem, 
 		// Note that synthetic dentries will always fail this comparison check.
 		if !found ||
 			d.inode.inoKey != inoKeyFromUnixStatx(&stat) ||
-			uint32(stat.Mode)&unix.S_IFMT != d.inode.fileType() {
+			uint32(stat.Mode)&hostunix.S_IFMT != d.inode.fileType() {
 			d.inode.metadataMu.Unlock()
 			if !found && d.inode.isSynthetic() {
 				// We have a synthetic file, and no remote file has arisen to replace
@@ -966,12 +966,12 @@ func doRevalidationDirectfs(ctx context.Context, vfsObj *vfs.VirtualFilesystem, 
 }
 
 func checkSupportedFileType(mode uint32) error {
-	switch mode & unix.S_IFMT {
-	case unix.S_IFREG, unix.S_IFDIR, unix.S_IFLNK, unix.S_IFCHR, unix.S_IFSOCK, unix.S_IFIFO:
+	switch mode & hostunix.S_IFMT {
+	case hostunix.S_IFREG, hostunix.S_IFDIR, hostunix.S_IFLNK, hostunix.S_IFCHR, hostunix.S_IFSOCK, hostunix.S_IFIFO:
 		return nil
 
 	default:
-		return unix.EPERM
+		return hostunix.EPERM
 	}
 }
 

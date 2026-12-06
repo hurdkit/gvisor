@@ -23,11 +23,11 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/tpu"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fsutil"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -245,7 +245,7 @@ func pciDeviceIOMMUGroups(iommuGroupsPath string, pciInfos map[string]*pciDevice
 	iommuGroupNums, err := hostDirEntries(iommuGroupsPath)
 	if err != nil {
 		// When IOMMU is not enabled, skip the rest of the process.
-		if err == unix.ENOENT {
+		if err == hostunix.ENOENT {
 			return nil
 		}
 		return err
@@ -305,7 +305,7 @@ func (fs *filesystem) newDeviceClassDir(ctx context.Context, creds *auth.Credent
 			deviceDents, err := hostDirEntries(subPath)
 			if err != nil {
 				// Skips the path that doesn't exist.
-				if err == unix.ENOENT {
+				if err == hostunix.ENOENT {
 					continue
 				}
 				return nil, err
@@ -347,7 +347,7 @@ func (fs *filesystem) mirrorSysDevicesDir(ctx context.Context, creds *auth.Crede
 			return nil, err
 		}
 		switch dentMode {
-		case unix.S_IFDIR:
+		case hostunix.S_IFDIR:
 			if match := sysDevicesDirRegex.MatchString(dent); !match {
 				continue
 			}
@@ -356,11 +356,11 @@ func (fs *filesystem) mirrorSysDevicesDir(ctx context.Context, creds *auth.Crede
 				return nil, err
 			}
 			subs[dent] = fs.newDir(ctx, creds, defaultSysMode, contents)
-		case unix.S_IFREG:
+		case hostunix.S_IFREG:
 			if _, ok := sysDevicesFiles[dent]; ok {
 				subs[dent] = fs.newHostFile(ctx, creds, defaultSysMode, dentPath)
 			}
-		case unix.S_IFLNK:
+		case hostunix.S_IFLNK:
 			linkContent := ""
 			switch {
 			case pciDeviceRegex.MatchString(dent) || dent == "device":
@@ -432,23 +432,23 @@ func pciDeviceName(pciDevicePath string) (string, error) {
 }
 
 func hostFileMode(path string) (uint32, error) {
-	fd, err := unix.Openat(-1, path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_PATH, 0)
+	fd, err := hostunix.Openat(-1, path, hostunix.O_RDONLY|hostunix.O_NOFOLLOW|hostunix.O_PATH, 0)
 	if err != nil {
 		return 0, err
 	}
-	defer unix.Close(fd)
-	stat := unix.Stat_t{}
-	if err := unix.Fstat(fd, &stat); err != nil {
+	defer hostunix.Close(fd)
+	stat := hostunix.Stat_t{}
+	if err := hostunix.Fstat(fd, &stat); err != nil {
 		return 0, err
 	}
-	return stat.Mode & unix.S_IFMT, nil
+	return stat.Mode & hostunix.S_IFMT, nil
 }
 
 func hostDirEntries(path string) ([]string, error) {
-	fd, err := unix.Openat(-1, path, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	fd, err := hostunix.Openat(-1, path, hostunix.O_RDONLY|hostunix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(fd)
+	defer hostunix.Close(fd)
 	return fsutil.DirentNames(fd)
 }

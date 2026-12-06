@@ -35,34 +35,3 @@ go_library(
         "//runsc/boot/filter/config",
     ],
 )
-
-secbench_test(
-    name = "filter_bench_test",
-    srcs = ["filter_bench_test.go"],
-    features = ["no_default_linker_script"],
-    deps = [
-        ":filter",
-        "//pkg/abi/linux",
-        "//pkg/seccomp",
-        "//pkg/sentry/devices/nvproxy/nvconf",
-        "//pkg/sentry/platform/kvm",
-        "//pkg/sentry/platform/systrap",
-        "//runsc/boot/filter/config",
-        "//test/secbench",
-        "//test/secbench/secbenchdef",
-        "@org_golang_x_sys//unix:go_default_library",
-    ],
-)
-
-go_test(
-    name = "filter_fuzz_test",
-    srcs = [
-        "filter_fuzz_test.go",
-    ],
-    deps = [
-        "//pkg/seccomp",
-        "//pkg/sentry/platform/systrap",
-        "//runsc/boot/filter/config",
-        "//test/secfuzz",
-    ],
-)

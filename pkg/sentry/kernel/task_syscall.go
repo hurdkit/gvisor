@@ -19,12 +19,12 @@ import (
 	"os"
 	"runtime/trace"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/bits"
 	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/metric"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -230,7 +230,7 @@ func (t *Task) doSyscall() taskRunState {
 	// Tracers expect to see this between when the task traps into the kernel
 	// to perform a syscall and when the syscall is actually invoked.
 	// This useless-looking temporary is needed because Go.
-	tmp := uintptr(unix.ENOSYS)
+	tmp := uintptr(hostunix.ENOSYS)
 	t.Arch().SetReturn(-tmp)
 
 	if next, ok := t.ptraceSyscallEnter(); ok {
@@ -502,7 +502,7 @@ func ExtractErrno(err error, sysno int) int {
 	switch err := err.(type) {
 	case nil:
 		return 0
-	case unix.Errno:
+	case hostunix.Errno:
 		return int(err)
 	case *errors.Error:
 		return int(linuxerr.ToUnix(err))
@@ -510,11 +510,11 @@ func ExtractErrno(err error, sysno int) int {
 		// Bus errors may generate SIGBUS, but for syscalls they still
 		// return EFAULT. See case in task_run.go where the fault is
 		// handled (and the SIGBUS is delivered).
-		return int(unix.EFAULT)
+		return int(hostunix.EFAULT)
 	case memmap.BufferedIOFallbackErr:
 		// This situation has no equivalent in Linux. Return ENODEV for
 		// consistency with memmap.NoMapInternal.MapInternal().
-		return int(unix.ENODEV)
+		return int(hostunix.ENODEV)
 	case *os.PathError:
 		return ExtractErrno(err.Err, sysno)
 	case *os.LinkError:

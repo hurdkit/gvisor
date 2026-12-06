@@ -21,6 +21,7 @@ go_library(
         "//runsc:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/ib",
         "//pkg/abi/linux",
         "//pkg/atomicbitops",
