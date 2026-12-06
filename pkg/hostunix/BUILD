@@ -24,6 +24,8 @@ go_library(
     srcs = [
         "hostunix.go",
         "hostunix_hurd.go",
+        "hostunix_hurd_cgo.go",
+        "hostunix_hurd_virtualfd.go",
         "hostunix_linux.go",
     ],
     importpath = "gvisor.dev/gvisor/pkg/hostunix",

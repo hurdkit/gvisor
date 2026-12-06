@@ -21,7 +21,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -689,47 +688,33 @@ func Writev(fd int, iovs []Iovec) (int, error) {
 func Seek(fd int, offset int64, whence int) (int64, error) { return syscall.Seek(fd, offset, whence) }
 
 func Dup(oldfd int) (int, error) {
-	st, isVirtual := lookupVirtualFD(oldfd)
 	fd, err := syscall.Dup(oldfd)
-	if err == nil && isVirtual {
-		registerVirtualFD(fd, st)
+	if err == nil {
+		carryVirtualFD(oldfd, fd)
 	}
 	return fd, err
 }
 
 func Dup2(oldfd, newfd int) error {
-	st, isVirtual := lookupVirtualFD(oldfd)
 	if err := syscall.Dup2(oldfd, newfd); err != nil {
 		return err
 	}
-	if isVirtual {
-		registerVirtualFD(newfd, st)
-	} else {
-		unregisterVirtualFD(newfd)
-	}
+	carryVirtualFD(oldfd, newfd)
 	return nil
 }
 
 func Dup3(oldfd, newfd int, flags int) error {
-	st, isVirtual := lookupVirtualFD(oldfd)
 	if err := syscall.Dup3(oldfd, newfd, flags); err != nil {
 		return err
 	}
-	if isVirtual {
-		registerVirtualFD(newfd, st)
-	} else {
-		unregisterVirtualFD(newfd)
-	}
+	carryVirtualFD(oldfd, newfd)
 	return nil
 }
 
 func Fcntl(fd int, cmd int, arg int) (int, error) {
 	v, err := syscall.Fcntl(fd, cmd, arg)
 	if err == nil && (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-		// Carry virtual-fd identity to the duplicated fd.
-		if info, ok := lookupVirtualFD(fd); ok {
-			registerVirtualFD(v, info)
-		}
+		carryVirtualFD(fd, v)
 	}
 	return v, err
 }
@@ -749,63 +734,6 @@ func MmapN(fd int, offset int64, length int, prot int, flags int) ([]byte, error
 }
 
 func Munmap(b []byte) error { return syscall.Munmap(b) }
-
-// virtualFDStats holds lstat snapshots for virtual O_PATH fds
-// (see openVirtualSymlinkFD). Fstat/Statx consult it so the
-// symlink's own stat is reported for the placeholder fd, and
-// Readlinkat so the target can be reported for the "" form.
-type virtualFDInfo struct {
-	stat   Stat_t
-	target string
-}
-
-var virtualFDStats = struct {
-	sync.Mutex
-	m map[int]virtualFDInfo
-}{m: make(map[int]virtualFDInfo)}
-
-func lookupVirtualFD(fd int) (virtualFDInfo, bool) {
-	virtualFDStats.Lock()
-	defer virtualFDStats.Unlock()
-	info, ok := virtualFDStats.m[fd]
-	return info, ok
-}
-
-func registerVirtualFD(fd int, info virtualFDInfo) {
-	virtualFDStats.Lock()
-	defer virtualFDStats.Unlock()
-	virtualFDStats.m[fd] = info
-}
-
-func unregisterVirtualFD(fd int) {
-	virtualFDStats.Lock()
-	defer virtualFDStats.Unlock()
-	delete(virtualFDStats.m, fd)
-}
-
-// openVirtualSymlinkFD returns a placeholder fd (/dev/null) that
-// stats as the symlink at path, for O_PATH opens of symlinks:
-// Hurd has no way to open a symlink itself (O_NOFOLLOW fails
-// with ELOOP). The snapshot is taken now and never refreshed;
-// callers must not read/write through it (reads return /dev/null
-// EOF). Limitation: an fd received via SCM_RIGHTS is a fresh
-// /dev/null fd in the receiver without a snapshot.
-func openVirtualSymlinkFD(lstat func(*Stat_t) error, readlink func() (string, error)) (int, error) {
-	var st Stat_t
-	if err := lstat(&st); err != nil {
-		return -1, err
-	}
-	target, err := readlink()
-	if err != nil {
-		return -1, err
-	}
-	fd, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
-	if err != nil {
-		return -1, err
-	}
-	registerVirtualFD(fd, virtualFDInfo{stat: st, target: target})
-	return fd, nil
-}
 
 func Open(path string, mode int, perm uint32) (int, error) {
 	wantPath := mode&O_PATH != 0
@@ -835,24 +763,6 @@ func Open(path string, mode int, perm uint32) (int, error) {
 		}
 	}
 	return fd, err
-}
-
-// openWithoutNoFollow retries open without O_NOFOLLOW (dropping
-// the symlink protection an O_PATH handle does not need).
-// O_NONBLOCK is added for the attempt so opening a FIFO cannot
-// block, then cleared so the fd's flags match the request.
-func openWithoutNoFollow(open func(int) (int, error), flags int) (int, error) {
-	fd, err := open((flags &^ syscall.O_NOFOLLOW) | syscall.O_NONBLOCK)
-	if err != nil {
-		return -1, err
-	}
-	if fl, ferr := syscall.Fcntl(fd, syscall.F_GETFL, 0); ferr == nil {
-		if _, ferr := syscall.Fcntl(fd, syscall.F_SETFL, fl&^syscall.O_NONBLOCK); ferr != nil {
-			syscall.Close(fd)
-			return -1, ferr
-		}
-	}
-	return fd, nil
 }
 
 func stripOPathSentinel(flags int) int {

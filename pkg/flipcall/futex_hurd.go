@@ -78,16 +78,16 @@ func (ep *Endpoint) futexWakeConnState(_ int32) error {
 
 func (ep *Endpoint) futexWaitConnState(curState uint32) error {
 	// Spin until the state leaves curState (peer flipped it), or
-	// shutdown. Gosched yields the P so the peer (possibly another
-	// goroutine in-process) can run.
+	// shutdown. A few initial spins cover the tight flip race
+	// without a yield; after that yield every iteration so an
+	// in-process peer can run promptly (single-CPU guests
+	// starve otherwise — verified in-guest).
 	for i := 0; ; i++ {
 		if ep.connState().Load() != curState || ep.isShutdownLocally() {
 			return nil
 		}
-		if i < 100 {
+		if i >= 8 {
 			runtime.Gosched()
-		} else {
-			yieldThread()
 		}
 	}
 }
