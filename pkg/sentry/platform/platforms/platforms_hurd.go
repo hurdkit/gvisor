@@ -19,4 +19,7 @@ package platforms
 import (
 	// Hurd-stub platform: registers "hurd-stub" (fails loudly on use).
 	_ "gvisor.dev/gvisor/pkg/sentry/platform/hurd"
+	// Machtrap platform: registers "machtrap" (real Mach
+	// exception-port platform, in progress).
+	_ "gvisor.dev/gvisor/pkg/sentry/platform/machtrap"
 )

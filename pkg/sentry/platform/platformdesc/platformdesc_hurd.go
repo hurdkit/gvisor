@@ -21,4 +21,7 @@ func init() {
 	// capability requirements (the stub platform fails before
 	// any host resource is touched).
 	descs["hurd-stub"] = Desc{}
+	// Machtrap needs only Mach ports in its own task; no
+	// device or capability requirements.
+	descs["machtrap"] = Desc{}
 }
