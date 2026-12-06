@@ -86,6 +86,12 @@ var (
 
 	// Same as above, but for SIGBUS signals.
 	savedSigBusHandler uintptr
+
+	// Same as above, but for SIGILL signals. Only installed on
+	// Hurd, where Mach reports #GP faults (e.g. XRSTOR with an
+	// invalid MXCSR, or accesses to non-canonical addresses) as
+	// SIGILL instead of SIGSEGV. See safecopy_hurd.go.
+	savedSigIllHandler uintptr
 )
 
 // signalHandler is our replacement signal handler for SIGSEGV and SIGBUS

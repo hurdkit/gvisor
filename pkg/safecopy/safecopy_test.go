@@ -576,8 +576,9 @@ func TestZeroOutLengthsFault(t *testing.T) {
 							}
 							defer hostunix.Munmap(m)
 							// A huge page could extend past EOF. Kernels
-							// without THP reject this advice.
-							if err := hostunix.Madvise(m, hostunix.MADV_NOHUGEPAGE); err != nil && err != hostunix.EINVAL {
+							// without THP reject this advice, as do
+							// kernels without madvise at all (ENOSYS).
+							if err := hostunix.Madvise(m, hostunix.MADV_NOHUGEPAGE); err != nil && err != hostunix.EINVAL && err != hostunix.ENOSYS {
 								t.Fatalf("Madvise failed: %v", err)
 							}
 						}

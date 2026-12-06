@@ -331,6 +331,13 @@ func errorFromFaultSignal(addr uintptr, sig int32) error {
 		return SegvError{addr}
 	case int32(hostunix.SIGBUS):
 		return BusError{addr}
+	case int32(hostunix.SIGILL):
+		// Unreachable on Linux, where the handler is not
+		// installed for SIGILL. On Hurd, Mach reports #GP
+		// faults as SIGILL; inside protected ranges they are
+		// the same class of fault as SIGSEGV (bad MXCSR state
+		// for CheckXstate, non-canonical addresses for copies).
+		return SegvError{addr}
 	default:
 		panic(fmt.Sprintf("safecopy got unexpected signal %d at address %#x", sig, addr))
 	}

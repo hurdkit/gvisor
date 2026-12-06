@@ -16,6 +16,7 @@ go_library(
         "memcpy_arm64.s",
         "safecopy.go",
         "safecopy_amd64_unsafe.go",
+        "safecopy_hurd.go",
         "safecopy_arm64.go",
         "safecopy_unsafe.go",
         "sighandler_amd64.s",

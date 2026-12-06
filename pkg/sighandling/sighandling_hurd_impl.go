@@ -24,14 +24,18 @@ package sighandling
 #include <errno.h>
 
 // Install handler via sigaction, returning previous handler ptr.
-// Uses SA_SIGINFO|SA_ONSTACK semantics of glibc-hurd; no
-// SA_RESTORER (glibc provides trampoline, GOHURD §15.3).
+// Deliberately installs Hurd's traditional handler ABI
+// (sig, code, struct sigcontext *) without SA_SIGINFO: glibc-hurd
+// sigreturn restores registers from the sigcontext, ignoring
+// modifications to the ucontext_t an SA_SIGINFO handler receives,
+// so context-redirecting handlers (safecopy) must use the
+// sigcontext ABI. No SA_RESTORER (glibc provides the trampoline).
 static int hurd_replace_handler(int sig, void *handler, void **prev_out) {
 	struct sigaction sa, old;
 	memset(&sa, 0, sizeof sa);
-	sa.sa_sigaction = (void (*)(int, siginfo_t *, void *))handler;
+	sa.sa_handler = (void (*)(int))handler;
 	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	sa.sa_flags = SA_ONSTACK;
 	if (sigaction(sig, &sa, &old) != 0) return errno;
 	// sa_handler is a union; extract raw pointer.
 	void *prev;
@@ -60,8 +64,10 @@ func IgnoreChildStop() error {
 
 // ReplaceSignalHandler replaces the handler for sig via libc
 // sigaction, storing the previous handler in *previous. Used by
-// safecopy for SIGSEGV/SIGBUS interception (see sighandler hurd
-// fork with Hurd ucontext offsets).
+// safecopy for SIGSEGV/SIGBUS interception. On Hurd the handler
+// is installed with the traditional (sig, code, sigcontext *)
+// ABI, not SA_SIGINFO, because glibc-hurd sigreturn ignores
+// ucontext_t modifications (see hurd_replace_handler).
 func ReplaceSignalHandler(sig hostunix.Signal, handler uintptr, previous *uintptr) error {
 	var prev unsafe.Pointer
 	r := C.hurd_replace_handler(C.int(sig), unsafe.Pointer(handler), &prev)

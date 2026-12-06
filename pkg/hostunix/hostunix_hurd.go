@@ -1018,16 +1018,20 @@ func MemfdCreate(name string, flags int) (int, error) {
 	}
 	path := f.Name()
 	f.Close()
-	fd, err := os.OpenFile(path, os.O_RDWR, 0600)
+	// Use raw syscall.Open, not os.OpenFile: returning
+	// int(file.Fd()) while letting the *os.File become
+	// unreachable lets its finalizer close the fd under the
+	// caller at GC time.
+	fd, err := syscall.Open(path, syscall.O_RDWR, 0600)
 	if err != nil {
 		os.Remove(path)
 		return -1, err
 	}
 	os.Remove(path)
 	if flags&MFD_CLOEXEC != 0 {
-		syscall.Fcntl(int(fd.Fd()), F_SETFD, FD_CLOEXEC)
+		syscall.Fcntl(fd, F_SETFD, FD_CLOEXEC)
 	}
-	return int(fd.Fd()), nil
+	return fd, nil
 }
 
 func Mknod(path string, mode uint32, dev uint64) error { return ENOSYS }

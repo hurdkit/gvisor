@@ -95,6 +95,9 @@ static int hu_fallocate(int fd, int mode, off_t off, off_t len) {
 }
 static int hu_peek_eof(int fd) {
 	// Returns 1 if peer closed (peek recv = 0), 0 if data/EAGAIN.
+	// WARNING: a peek recv with no control buffer consumes any
+	// pending SCM_RIGHTS on Hurd pflocal sockets. Only call this
+	// on fds where FIONREAD is unavailable (non-sockets).
 	char c;
 	ssize_t r = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
 	if (r == 0) return 1;
@@ -129,6 +132,43 @@ func ClockGetres(clk int, ts *Timespec) error {
 		return Errno(e)
 	}
 	return nil
+}
+
+// pollReadable reports whether fd is currently readable
+// (zero-timeout poll for POLLIN). Used to confirm EOF after
+// FIONREAD reports no queued data.
+func pollReadable(fd int) bool {
+	var pfd C.struct_pollfd
+	pfd.fd = C.int(fd)
+	pfd.events = 0x1 // POLLIN
+	n := C.hu_poll(&pfd, 1, 0, new(C.int))
+	return n > 0 && pfd.revents&0x1 != 0
+}
+
+// pollEOF reports whether fd is at EOF: poll says readable
+// but FIONREAD reports no queued data. A single observation
+// races with a concurrent reader: data drained before the
+// FIONREAD sample, then new data arriving before the confirm
+// poll, would falsely look like EOF. Requiring two
+// consecutive (FIONREAD==0 and readable) observations makes
+// a false EOF practically impossible, while a truly closed
+// peer stays readable with FIONREAD==0 indefinitely. When
+// FIONREAD is unavailable (non-socket fds, which carry no
+// SCM_RIGHTS to steal), fall back to the MSG_PEEK test.
+func pollEOF(fd int) bool {
+	var avail C.int
+	if C.hu_fionread(C.int(fd), &avail) != 0 {
+		return C.hu_peek_eof(C.int(fd)) != 0
+	}
+	for round := 0; round < 2; round++ {
+		if avail != 0 || !pollReadable(fd) {
+			return false
+		}
+		if C.hu_fionread(C.int(fd), &avail) != 0 {
+			return false
+		}
+	}
+	return avail == 0
 }
 
 // Poll wraps libc poll. Hurd poll quirk: requesting only
@@ -172,13 +212,11 @@ func Poll(fds []PollFd, timeout int) (int, error) {
 		for i := range fds {
 			raw := cfds[i].revents
 			if raw&0x1 != 0 && fds[i].Events&0x1 == 0 {
-				// Unrequested IN: data or EOF? Peek is
-				// authoritative (FIONREAD races with the
-				// real reader). EOF -> translate to HUP.
-				if C.hu_peek_eof(C.int(fds[i].Fd)) != 0 {
+				// Unrequested IN: data or EOF? See
+				// pollEOF. Data present: masked out below.
+				if pollEOF(int(fds[i].Fd)) {
 					raw = (raw &^ 0x1) | 0x10
 				}
-				// Data present: masked out below.
 			}
 			want := fds[i].Events | 0x8 | 0x10 | 0x20
 			rev := raw & C.short(want)

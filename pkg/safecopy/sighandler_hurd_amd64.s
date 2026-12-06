@@ -17,52 +17,59 @@
 #include "textflag.h"
 
 // The signals handled by sigHandler.
+#define SIGILL  4
 #define SIGBUS  10
 #define SIGSEGV 11
 
-// Offsets to the registers in context->uc_mcontext.gregs[].
-#define REG_RDI 0x68 // Hurd/RDI idx 8*8+40=104 (0x68); verified in-guest via offsetof probe
-#define REG_RAX 0xa0 // Hurd RAX idx 15*8+40=160 (0xa0)
-#define REG_IP  0xa8 // Hurd RIP idx 16*8+40=168 (0xa8)
+// Hurd traditional signal ABI: handler(sig, code, scp) with
+// DI=signal number, SI=code (the Mach exception subcode: the
+// faulting address for EXC_BAD_ACCESS), DX=struct sigcontext *.
+// glibc-hurd sigreturn restores registers from the sigcontext,
+// ignoring ucontext_t modifications, so fault redirection must
+// write the sigcontext. Offsets verified in-guest via offsetof
+// against bits/sigcontext.h.
+#define SC_RDI 0x60 // sc_rdi at 96
+#define SC_RAX 0x98 // sc_rax at 152
+#define SC_RIP 0xa0 // sc_rip at 160
 
-// Offset to the si_addr field of siginfo.
-#define SI_CODE 0x08
-#define SI_ADDR 0x18 // Hurd siginfo_t si_addr at 24 (verified in-guest)
-
-// signalHandler is the signal handler for SIGSEGV and SIGBUS signals. It must
-// not be set up as a handler to any other signals.
+// signalHandler is the signal handler for SIGSEGV, SIGBUS and
+// (on Hurd) SIGILL signals. It must not be set up as a handler
+// to any other signals. Hurd installs it for SIGILL as well
+// because Mach reports #GP faults as SIGILL there (see
+// safecopy_hurd.go).
 //
-// If the instruction causing the signal is within a safecopy-protected
-// function, the signal is handled such that execution resumes in the
-// appropriate fault handling stub with AX containing the faulting address and
-// DI containing the signal number. Otherwise control is transferred to the
-// previously configured signal handler (savedSigSegvHandler or
-// savedSigBusHandler).
+// If the instruction causing the signal is within a
+// safecopy-protected function, the signal is handled such that
+// execution resumes in the appropriate fault handling stub with
+// AX containing the faulting address and DI containing the
+// signal number. Otherwise control is transferred to the
+// previously configured signal handler (savedSigSegvHandler,
+// savedSigBusHandler or savedSigIllHandler).
 //
-// This function cannot be written in go because it runs whenever a signal is
-// received by the thread (preempting whatever was running), which includes when
-// garbage collector has stopped or isn't expecting any interactions (like
-// barriers).
+// This function cannot be written in go because it runs whenever
+// a signal is received by the thread (preempting whatever was
+// running), which includes when garbage collector has stopped
+// or isn't expecting any interactions (like barriers).
 //
 // The arguments are the following:
 // DI - The signal number.
-// SI - Pointer to siginfo_t structure.
-// DX - Pointer to ucontext structure.
+// SI - The faulting address (Mach exception subcode).
+// DX - Pointer to struct sigcontext.
 TEXT ·signalHandler(SB),NOSPLIT|NOFRAME,$0
-	// Hurd: kernel fault si_code values are positive Mach codes,
-	// unlike Linux negative sentinel checks. Skip the si_code
-	// gate; RIP range checks below decide ownership, and
+	// Hurd exception codes are positive Mach codes, unlike
+	// Linux negative sentinel checks. Skip the si_code gate;
+	// RIP range checks below decide ownership, and
 	// non-safecopy faults fall through to original_handler.
 
 	// Check if RIP is within the area we care about.
-	MOVQ REG_IP(DX), CX
+	MOVQ SC_RIP(DX), CX
 	CMPQ CX, ·memcpyBegin(SB)
 	JB not_memcpy
 	CMPQ CX, ·memcpyEnd(SB)
 	JAE not_memcpy
 
-	// Modify the context such that execution will resume in the fault
-	// handler.
+	// Modify the context such that execution will resume in the
+	// fault handler.
 	LEAQ handleMemcpyFault(SB), CX
 	JMP handle_fault
 
@@ -121,24 +128,27 @@ not_loaduint32:
 	JMP handle_fault
 not_checkXstate:
 original_handler:
-	// Jump to the previous signal handler, which is likely the golang one.
+	// Jump to the previous signal handler, which is likely the
+	// golang one. The register ABI (DI=sig, SI=code, DX=sigcontext)
+	// is passed through unchanged.
 	XORQ CX, CX
 	MOVQ ·savedSigBusHandler(SB), AX
 	CMPL DI, $SIGSEGV
 	CMOVQEQ ·savedSigSegVHandler(SB), AX
+	CMPL DI, $SIGILL
+	CMOVQEQ ·savedSigIllHandler(SB), AX
 	JMP AX
 
 handle_fault:
-	// Entered with the address of the fault handler in RCX; store it in
-	// RIP.
-	MOVQ CX, REG_IP(DX)
+	// Entered with the address of the fault handler in RCX.
+	MOVQ CX, SC_RIP(DX)
 
 	// Store the faulting address in RAX.
-	MOVQ SI_ADDR(SI), CX
-	MOVQ CX, REG_RAX(DX)
+	MOVQ SI, CX
+	MOVQ CX, SC_RAX(DX)
 
 	// Store the signal number in EDI.
-	MOVL DI, REG_RDI(DX)
+	MOVL DI, SC_RDI(DX)
 
 	RET
 
