@@ -272,15 +272,25 @@ func (as *addressSpace) taskPort() (hostunix.MachPort, error) {
 // it into the guest task via io_map + vm_map (the only reliable
 // cross-task loading path on GNU Mach; vm_write always EINVALs).
 //
-// Executable mappings use the read object with copy=TRUE: probed
-// on GNU Mach, writable-object (shared) mappings are not executable
-// (instruction fetch faults), while read-object COW mappings are.
-// Writes to executable private pages fault to the Sentry, which
-// breaks COW at the mm layer into an anonymous pgalloc mapping
-// (non-executable, mapped shared below). Non-executable mappings
-// use the writable object shared, so guest writes persist to the
-// pgalloc tmpfile and remain visible through sentry-internal
-// mappings, matching MAP_SHARED semantics mm expects.
+// Mappings that mm does not intend the guest to write (executable
+// and read-only pages, including private COW pages before COW is
+// broken) use the read object with copy=TRUE. Probed on GNU Mach:
+// writable-object mappings of read-only host files read back as
+// zeros (the translator does not page file content into WT
+// objects), and WT mappings are never executable (instruction
+// fetch faults), while read-object COW mappings page in content
+// correctly. Writes to private pages fault (write permission is
+// absent), so the Sentry breaks COW at the mm layer into an
+// anonymous pgalloc mapping.
+//
+// Writable mappings use the writable object shared, so guest
+// writes persist to the backing tmpfile and remain visible
+// through sentry-internal mappings, matching MAP_SHARED
+// semantics mm expects. Writable anonymous pages (stack, COW
+// copies) are zero-initialized or filled by the Sentry into the
+// tmpfile, which WT objects do page in correctly. Writable
+// shared mappings of read-only host files would still read zeros
+// for their initial content; accepting that limitation for B1.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
 	task, err := as.taskPort()
 	if err != nil {
@@ -317,7 +327,7 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 
 	obj := wtObj
 	copyObj := false
-	if at.Execute {
+	if !at.Write {
 		obj = rdObj
 		copyObj = true
 	}
