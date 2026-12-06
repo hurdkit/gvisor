@@ -106,6 +106,13 @@ type platformImpl struct {
 	// a foreign CS faults on instruction fetch.
 	userCS uint32
 	userSS uint32
+
+	// FP state flavor-8 support, probed lazily on first use (see
+	// fpStateSupported). fpCount is the exact Mach state word count
+	// when supported.
+	fpProbed    atomic.Bool
+	fpSupported atomic.Bool
+	fpCount     atomic.Uint32
 }
 
 type constructor struct{}
@@ -880,53 +887,136 @@ func archFromMachState(st *hostunix.MachThreadState64, ac *arch.Context64) {
 //
 // Mach flavor 8 returns `i386_xfloat_state`: {fpkind, initialized,
 // exc_status, fp_save_kind, hw_state[]} where hw_state is an
-// `i386_xfp_save` (packed): legacy FXSAVE-like prefix (same field
-// order as XSAVE's first 512 bytes for the X87/SSE parts), then
-// ymm/zmm areas, then the XFP header {features, xcomp_bv, reserved},
-// then extended area. gVisor's fpu.State is a raw XSAVE buffer.
+// `i386_xfp_save` (packed): the 512-byte legacy FXSAVE area (same
+// layout as XSAVE's first 512 bytes: fcw/fsw/ftw/fop/fip/fdp/mxcsr/
+// mxcsr_mask, then x87 regs, then 16 XMM regs, then padding), then
+// the 64-byte XFP header {xfp_features, xcomp_bv, reserved[6]} at
+// the offset where XSAVE keeps its own header {xstate_bv, xcomp_bv,
+// reserved}, then the extended area in the standard non-compacted
+// component layout starting at offset 576. gVisor's fpu.State is a
+// raw non-compacted XSAVE buffer, so translation is essentially a
+// byte copy of the overlapping regions, with zero-fill elsewhere
+// so no host or stale guest state leaks across translations.
 //
-// For B1 we translate the legacy 512-byte FXSAVE prefix, which is
-// layout-identical at the start of both formats (fcw/fsw/ftw/fop/
-// fip/fdp/mxcsr/mxcsr_mask then 8x16B xmm). Extended state
-// (YMM upper, opmask, zmm) round-trips only if the XSAVE buffer's
-// extended area bytes happen to align with XFP's — they do not in
-// general, so B1 may corrupt AVX-512 state across context switches
-// for guests that use it. Integer/FPU guests (hello-world) are
-// unaffected. Proper translation is follow-up work; guard by
-// copying only the 512-byte prefix both ways and zeroing the rest
-// of the Mach buffer on write so stale host state never leaks.
+// Probed on the GNU Mach 1.8 kernel in the test guest: flavor 8
+// thread_get_state on a suspended thread requires the exact kernel
+// state size as the in-count (212 words = 16B header + 832B hw_state
+// on the FX-8350 test host: 512 legacy + 64 header + 256B YMM), and
+// returns an all-zero buffer even for threads that have executed
+// SSE instructions (mxcsr reads back 0); thread_set_state accepts
+// buffers but discards them. Flavor 2 (legacy FLOAT_STATE) behaves
+// the same. In other words this kernel does not expose FP state
+// through thread state at all. Guest FP state therefore lives in
+// the Mach thread itself across suspend/resume, which is correct
+// for the syscall loop: the thread is never overwritten with state
+// from another context. The exceptions are exec (fresh thread gets
+// kernel-default FP state, matching loader defaults), signal frame
+// FP restoration, and ptrace FP access, which cannot be honored on
+// such a kernel.
+//
+// We therefore probe kernel support lazily on first use (a get_state
+// with the computed exact count on a suspended thread whose hw_state
+// must contain a plausible fcw/mxcsr). If unsupported, FP get/set
+// are no-ops. If supported, full translation below applies. The
+// probe result is cached on the platform.
+//
+// If the XSAVE buffer uses compacted format (xcomp_bv bit 63 set),
+// extended component offsets differ from Mach's non-compacted
+// layout; in that case only the legacy area and header are
+// translated and extended state is zeroed. gVisor's ptrace-derived
+// buffers are non-compacted, so this is not expected in practice.
 // ---------------------------------------------------------------------
 
-const machXFPBufferBytes = 8192
+const (
+	// machXFloatHdrBytes is the size of the i386_xfloat_state header
+	// (fpkind, initialized, exc_status, fp_save_kind) preceding
+	// hw_state.
+	machXFloatHdrBytes = 16
+	// machXFPLegacyBytes is the FXSAVE-compatible legacy area size.
+	machXFPLegacyBytes = 512
+	// machXFPHeaderBytes is the size of the xstate header stored at
+	// offset 512 in both XSAVE and i386_xfp_save layouts.
+	machXFPHeaderBytes = 64
+	// machXFPExtendedOff is the offset of extended components in
+	// both layouts (legacy + header).
+	machXFPExtendedOff = machXFPLegacyBytes + machXFPHeaderBytes
+	// xcompCompactedBit is bit 63 of xcomp_bv: XSAVEOPT compacted
+	// component layout.
+	xcompCompactedBit = uint64(1) << 63
+)
+
+// fpStateSupported reports whether the Mach kernel exposes FP state
+// via flavor 8, probing lazily on first use. th must be a suspended
+// thread (get_state on a running thread is not supported by GNU
+// Mach for most flavors). srcLen is the XSAVE buffer length used to
+// compute the candidate exact state count: the Mach buffer is the
+// 16-byte xfloat header plus an hw_state of the same size as the
+// XSAVE buffer (both are legacy + header + extended components).
+func (p *platformImpl) fpStateSupported(th hostunix.MachPort, srcLen int) bool {
+	if p.fpProbed.Load() {
+		return p.fpSupported.Load()
+	}
+	count := uint32((machXFloatHdrBytes + srcLen) / 4)
+	buf := make([]byte, int(count)*4)
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
+		p.fpProbed.Store(true)
+		log.Infof("machtrap: Mach kernel does not expose FP thread state (get_state flavor %d: %v); FP state stays resident in guest threads", machXFloatFlavor, err)
+		return false
+	}
+	hw := buf[machXFloatHdrBytes:]
+	// A real kernel returns the default FXSAVE state for a thread
+	// that has not touched the FPU: fcw=0x037f at offset 0 and/or
+	// mxcsr=0x1f80 at offset 24. An all-zero hw_state means the
+	// kernel stubs out FP state (probed on GNU Mach 1.8).
+	fcw := uint16(hw[0]) | uint16(hw[1])<<8
+	mxcsr := uint32(hw[24]) | uint32(hw[25])<<8 | uint32(hw[26])<<16 | uint32(hw[27])<<24
+	supported := fcw != 0 || mxcsr != 0
+	if supported {
+		p.fpCount.Store(count)
+	} else {
+		log.Infof("machtrap: Mach kernel returns zeroed FP thread state; FP state stays resident in guest threads")
+	}
+	p.fpSupported.Store(supported)
+	p.fpProbed.Store(true)
+	return supported
+}
+
+// xsaveCompacted reports whether the XSAVE buffer header at offset
+// 512 has the compacted-layout bit set in xcomp_bv.
+func xsaveCompacted(src []byte) bool {
+	if len(src) < machXFPLegacyBytes+16 {
+		return false
+	}
+	off := machXFPLegacyBytes + 8 // xcomp_bv follows xstate_bv
+	xcomp := uint64(src[off]) | uint64(src[off+1])<<8 | uint64(src[off+2])<<16 | uint64(src[off+3])<<24 |
+		uint64(src[off+4])<<32 | uint64(src[off+5])<<40 | uint64(src[off+6])<<48 | uint64(src[off+7])<<56
+	return xcomp&xcompCompactedBit != 0
+}
 
 func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) error {
 	fp := ac.FloatingPointData()
 	if fp == nil || len(*fp) == 0 {
 		return nil
 	}
-	buf := make([]byte, machXFPBufferBytes)
 	src := fp.Slice()
-	n := copy(buf, src) // prefix; rest zeroed (no leak)
-	_ = n
-	// i386_xfloat_state header: fpkind=0? The probe showed fpkind=0,
-	// init=0 on a fresh thread and set_state is not required to
-	// populate header fields for the legacy prefix to take effect?
-	// To be safe, read-modify-write: fetch current, splice prefix.
-	cur := make([]byte, machXFPBufferBytes)
-	count := uint32(len(cur) / 4)
-	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), &count); err != nil {
+	if !c.platform.fpStateSupported(th, len(src)) {
+		return nil
+	}
+	count := c.platform.fpCount.Load()
+	buf := make([]byte, int(count)*4)
+	// Preserve the kernel's xfloat header (fpkind etc. are
+	// read-only); start from the thread's current header.
+	hdrCount := count
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &hdrCount); err != nil {
 		return err
 	}
-	// Layout: 4 int32 header (16B) then hw_state. Splice first 512B
-	// of hw_state from XSAVE prefix.
-	const hdrBytes = 16
-	const legacyBytes = 512
-	if len(cur) >= hdrBytes+legacyBytes {
-		copy(cur[hdrBytes:hdrBytes+legacyBytes], src)
-	} else {
-		copy(cur[hdrBytes:], src)
+	hw := buf[machXFloatHdrBytes:]
+	clear(hw[machXFPExtendedOff:])
+	copy(hw, src) // legacy + header; extended handled below
+	if !xsaveCompacted(src) {
+		copy(hw[machXFPExtendedOff:], src[machXFPExtendedOff:])
 	}
-	return hostunix.MachThreadSetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), count)
+	return hostunix.MachThreadSetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), count)
 }
 
 func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
@@ -934,18 +1024,24 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 	if fp == nil || len(*fp) == 0 {
 		return
 	}
-	cur := make([]byte, machXFPBufferBytes)
-	count := uint32(len(cur) / 4)
-	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), &count); err != nil {
+	dst := fp.Slice()
+	if !c.platform.fpStateSupported(th, len(dst)) {
 		return
 	}
-	const hdrBytes = 16
-	const legacyBytes = 512
-	dst := fp.Slice()
-	if len(cur) > hdrBytes {
-		copy(dst, cur[hdrBytes:])
+	count := c.platform.fpCount.Load()
+	buf := make([]byte, int(count)*4)
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
+		return
 	}
-	_ = legacyBytes
+	clear(dst)
+	hw := buf[machXFloatHdrBytes:]
+	copy(dst, hw)
+	if xsaveCompacted(dst) {
+		// Extended components in dst keep the legacy-clearing
+		// above plus the header copy; Mach non-compacted extended
+		// bytes must not be interpreted as compacted offsets.
+		clear(dst[machXFPExtendedOff:])
+	}
 }
 
 // ---------------------------------------------------------------------
