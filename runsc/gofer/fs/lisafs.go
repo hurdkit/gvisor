@@ -101,6 +101,13 @@ type Config struct {
 	// this connection's mount root is neither a directory nor a symlink, to
 	// guard against the path changing type before Mount opens it.
 	RejectDirOrSymlinkRoot bool
+
+	// RootPath is the host filesystem path of this connection's mount
+	// root. When set (Hurd gofer, which cannot chroot), node paths
+	// from FilePath are rebased under RootPath for host opens;
+	///reopen-by-path. Empty means the gofer is chrooted and
+	// FilePath is used directly.
+	RootPath string
 }
 
 var procSelfFD *rwfd.FD
@@ -110,7 +117,7 @@ var procSelfFD *rwfd.FD
 func OpenProcSelfFD(path string) error {
 	d, err := hostunix.Open(path, hostunix.O_RDONLY|hostunix.O_DIRECTORY, 0)
 	if err != nil {
-		return fmt.Errorf("error opening /proc/self/fd: %v", err)
+		return fmt.Errorf("error opening /proc/self/fd: %w", err)
 	}
 	procSelfFD = rwfd.New(d)
 	return nil
@@ -154,7 +161,7 @@ var _ lisafs.ConnectionImpl = (*connectionImpl)(nil)
 // +checklocksread:c.server.renameMu
 // +checklocksexclude:c.fdsMu
 func (i *connectionImpl) Mount(c *lisafs.Connection, mountNode *lisafs.Node) (*lisafs.ControlFD, lisafs.Statx, int, error) {
-	mountPath := mountNode.FilePath()
+	mountPath := i.hostPathOf(mountNode)
 	rootHostFD, err := tryOpen(func(flags int) (int, error) {
 		return hostunix.Open(mountPath, flags, 0)
 	})
@@ -308,6 +315,27 @@ func newControlFDLisa(hostFD int, parent *controlFDLisa, name string, mode linux
 	return childFD
 }
 
+// hostPathOf rebases a node path under Config.RootPath when the
+// gofer is not chrooted (Hurd). With chroot, RootPath is empty and
+// the node path is used directly.
+func (i *connectionImpl) hostPathOf(node *lisafs.Node) string {
+	p := node.FilePath()
+	if i.config.RootPath == "" {
+		return p
+	}
+	if p == "/" {
+		return i.config.RootPath
+	}
+	return i.config.RootPath + p
+}
+
+func (fd *controlFDLisa) hostPath() string {
+	if impl, ok := fd.Conn().Impl().(*connectionImpl); ok {
+		return impl.hostPathOf(fd.Node())
+	}
+	return fd.Node().FilePath()
+}
+
 // reopenHostFD reopens hostFD with flags, by number through
 // /proc/self/fd when available. Platforms without procfs
 // (e.g. Hurd) reopen by path instead; that cannot reopen
@@ -326,7 +354,7 @@ func (fd *controlFDLisa) getWritableFD() (int, error) {
 		return int(writableFD), nil
 	}
 
-	writableFD, err := reopenHostFD(fd.hostFD, fd.Node().FilePath(), (hostunix.O_WRONLY|openFlags)&^hostunix.O_NOFOLLOW)
+	writableFD, err := reopenHostFD(fd.hostFD, fd.hostPath(), (hostunix.O_WRONLY|openFlags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return -1, err
 	}
@@ -342,8 +370,9 @@ func (fd *controlFDLisa) getWritableFD() (int, error) {
 //
 // +checklocksread:fd.ControlFD.conn.server.renameMu
 func (fd *controlFDLisa) getParentFD() (int, string, error) {
-	filePath := fd.Node().FilePath()
-	if filePath == "/" {
+	filePath := fd.hostPath()
+	nodePath := fd.Node().FilePath()
+	if nodePath == "/" {
 		log.Warningf("getParentFD() call on the root")
 		return -1, "", hostunix.EINVAL
 	}
@@ -658,7 +687,7 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 		return nil, -1, hostunix.EPERM
 	}
 	flags |= openFlags
-	openHostFD, err := reopenHostFD(fd.hostFD, fd.Node().FilePath(), int(flags)&^hostunix.O_NOFOLLOW)
+	openHostFD, err := reopenHostFD(fd.hostFD, fd.hostPath(), int(flags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return nil, -1, err
 	}

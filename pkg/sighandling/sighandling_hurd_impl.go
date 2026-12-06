@@ -43,6 +43,16 @@ static int hurd_replace_handler(int sig, void *handler, void **prev_out) {
 	*prev_out = prev;
 	return 0;
 }
+
+// hurd_ignore_child_stop gets SIGCHLD's disposition, ORs in
+// SA_NOCLDSTOP, and reinstalls it.
+static int hurd_ignore_child_stop(void) {
+	struct sigaction sa;
+	if (sigaction(SIGCHLD, NULL, &sa) != 0) return errno;
+	sa.sa_flags |= SA_NOCLDSTOP;
+	if (sigaction(SIGCHLD, &sa, NULL) != 0) return errno;
+	return 0;
+}
 */
 import "C"
 
@@ -54,12 +64,13 @@ import (
 	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
-// IgnoreChildStop sets SA_NOCLDWAIT-equivalent via sigaction.
-// Hurd glibc sigaction supports SA_NOCLDSTOP? It is accepted by
-// sigaction(2) on Hurd glibc (flag exists); failure is non-fatal
-// for callers that check. We attempt it and surface errors.
+// IgnoreChildStop sets SA_NOCLDSTOP via sigaction, causing child
+// processes to not generate SIGCHLD when they stop.
 func IgnoreChildStop() error {
-	return errors.New("IgnoreChildStop not supported on Hurd")
+	if e := C.hurd_ignore_child_stop(); e != 0 {
+		return &os.SyscallError{Syscall: "sigaction", Err: hostunix.Errno(e)}
+	}
+	return nil
 }
 
 // ReplaceSignalHandler replaces the handler for sig via libc

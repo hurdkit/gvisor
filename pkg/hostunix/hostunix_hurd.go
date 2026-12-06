@@ -627,21 +627,73 @@ const (
 )
 
 // RawSyscall family: Hurd std syscall has no trap interface.
-// Everything returns ENOSYS loudly. Ports must use named wrappers.
+// Everything returns ENOSYS loudly, except SYS_FCNTL which is
+// emulated via stdlib Fcntl (sentry-internal callers such as
+// fdimport use it for F_GETFD/F_SETFD). Ports must use named
+// wrappers for everything else.
+func fcntlTrap(a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
+	r, err := syscall.Fcntl(int(a1), int(a2), int(a3))
+	if err != nil {
+		if errno, ok := err.(Errno); ok {
+			return 0, 0, errno
+		}
+		return 0, 0, EINVAL
+	}
+	return uintptr(r), 0, 0
+}
+
 func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
+	switch trap {
+	case SYS_FCNTL:
+		return fcntlTrap(a1, a2, a3)
+	case SYS_MPROTECT:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a1)), int(a2))
+		if err := Mprotect(b, int(a3)); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
+	case SYS_MUNMAP:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a1)), int(a2))
+		if err := Munmap(b); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
+	}
 	return 0, 0, ENOSYS
 }
 
 func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
+	switch trap {
+	case SYS_FCNTL:
+		return fcntlTrap(a1, a2, a3)
+	case SYS_MMAP:
+		// fsutil.MmapCachedFile/MmapPreciseFile call with addr=0
+		// and MAP_SHARED (no MAP_FIXED): stdlib Mmap matches.
+		b, err := syscall.Mmap(int(a5), int64(a6), int(a2), int(a3), int(a4))
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		if len(b) == 0 {
+			return 0, 0, EINVAL
+		}
+		return uintptr(unsafe.Pointer(&b[0])), 0, 0
+	}
 	return 0, 0, ENOSYS
 }
 
 func RawSyscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
-	return 0, 0, ENOSYS
+	return Syscall(trap, a1, a2, a3)
 }
 
 func RawSyscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
-	return 0, 0, ENOSYS
+	return Syscall6(trap, a1, a2, a3, a4, a5, a6)
+}
+
+func errnoOf(err error) Errno {
+	if e, ok := err.(Errno); ok {
+		return e
+	}
+	return EIO
 }
 
 // --- Named wrappers over std syscall (Hurd) ---
@@ -1378,7 +1430,7 @@ const (
 
 func Flock(fd int, how int) error { return ENOSYS }
 
-func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, ENOSYS }
+func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, ENODATA }
 
 func Fsetxattr(fd int, attr string, data []byte, flags int) error { return ENOSYS }
 
@@ -1564,7 +1616,9 @@ type Dirent struct {
 
 func Chroot(path string) error { return ENOSYS }
 
-func Access(path string, mode uint32) error { return ENOSYS }
+func Access(path string, mode uint32) error {
+	return syscall.Faccessat(AT_FDCWD, path, mode, 0)
+}
 
 func Exec(argv0 string, argv []string, envv []string) error { return Execve(argv0, argv, envv) }
 
@@ -1779,7 +1833,7 @@ func Mknodat(dirfd int, path string, mode uint32, dev uint64) error {
 	return mknodat(dirfd, path, mode, dev)
 }
 
-func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, ENOSYS }
+func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, ENODATA }
 
 func Lsetxattr(path string, attr string, data []byte, flags int) error { return ENOSYS }
 
@@ -1801,9 +1855,9 @@ func Setgroups(gids []int) error {
 	return syscall.Setgroups(gids)
 }
 
-func Llistxattr(path string, list []byte) (int, error) { return 0, ENOSYS }
+func Llistxattr(path string, list []byte) (int, error) { return 0, nil }
 
-func Flistxattr(fd int, list []byte) (int, error) { return 0, ENOSYS }
+func Flistxattr(fd int, list []byte) (int, error) { return 0, nil }
 
 func Accept4(fd int, flags int) (int, Sockaddr, error) {
 	nfd, _, err := syscall.Accept(fd)

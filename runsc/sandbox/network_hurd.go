@@ -37,7 +37,17 @@ import (
 var errNetworkUnsupported = errors.New("host networking setup not supported on Hurd")
 
 func (s *Sandbox) setupNetwork(conn *urpc.Client, pid int, spec *specs.Spec, conf *config.Config, disableIPv6 bool, isRestore bool) error {
-	return errNetworkUnsupported
+	switch conf.Network {
+	case config.NetworkNone:
+		// Loopback-only sandbox networking needs no host netlink:
+		// identical to the Linux path.
+		return createDefaultLoopbackInterface(conf, conn, isRestore)
+	case config.NetworkHost:
+		// Nothing to do (host networking is the only stack).
+		return nil
+	default:
+		return errNetworkUnsupported
+	}
 }
 
 func hasFDBasedLink(args *sentryapi.CreateLinksAndRoutesArgs, name string) bool { return false }
@@ -63,7 +73,16 @@ func dialExternalUDS(path string) (*os.File, error) {
 func configureProxyLink(link *sentryapi.FDBasedLink) {}
 
 func createDefaultLoopbackInterface(conf *config.Config, conn *urpc.Client, isRestore bool) error {
-	return errNetworkUnsupported
+	link := sentryapi.DefaultLoopbackLink
+	link.GVisorGRO = conf.GVisorGRO
+	if err := conn.Call(sentryapi.ContMgrSetNetworkArgs, &sentryapi.CreateLinksAndRoutesArgs{
+		LoopbackLinks: []sentryapi.LoopbackLink{link},
+		IsRestore:     isRestore,
+		LogPackets:    conf.LogPackets,
+	}, nil); err != nil {
+		return err
+	}
+	return nil
 }
 
 func joinNetNS(nsPath string) (func(), error) { return nil, errNetworkUnsupported }

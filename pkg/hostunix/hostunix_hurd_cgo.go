@@ -92,10 +92,10 @@ static int hu_munlock(const void *addr, size_t len) {
 }
 static int hu_fallocate(int fd, int mode, off_t off, off_t len) {
 	// Hurd glibc: fallocate(2) may be absent; posix_fallocate
-	// covers mode==0 semantics used by pgalloc.
+	// covers mode==0 semantics used by pgalloc. posix_fallocate
+	// returns the error number directly (it does not set errno).
 	(void)mode;
-	if (posix_fallocate(fd, off, len) != 0) return errno;
-	return 0;
+	return posix_fallocate(fd, off, len);
 }
 static int hu_peek_eof(int fd) {
 	// Returns 1 if peer closed (peek recv = 0), 0 if data/EAGAIN.
@@ -141,6 +141,7 @@ import "C"
 
 import (
 	"os"
+	"syscall"
 	"unsafe"
 )
 
@@ -360,14 +361,31 @@ func Munlock(b []byte) error {
 }
 
 // Fallocate uses fallocate(2) when mode==0, else ENOSYS (Hurd
-// has no punch-hole). posix_fallocate fallback not used to keep
-// mode semantics honest.
+// has no punch-hole). Hurd glibc posix_fallocate is an ENOSYS
+// stub, so mode 0 falls back to extending the file with
+// ftruncate: pgalloc commit semantics (space allocated, reads
+// as zero) are preserved for tmpfile-backed files.
 func Fallocate(fd int, mode uint32, off int64, len int64) error {
 	if mode != 0 {
 		return ENOSYS
 	}
 	if e := C.hu_fallocate(C.int(fd), C.int(mode), C.off_t(off), C.off_t(len)); e != 0 {
-		return Errno(e)
+		// posix_fallocate returns a plain glibc errno number
+		// (ENOSYS==38) on failure; the Hurd stdlib ENOSYS is
+		// Mach-encoded. Accept both spellings.
+		if Errno(e) != ENOSYS && e != 38 {
+			return Errno(e)
+		}
+		// Emulate: grow file to cover [off, off+len) if needed.
+		var st syscall.Stat_t
+		if err := syscall.Fstat(fd, &st); err != nil {
+			return err
+		}
+		if end := off + len; end > st.Size {
+			if err := syscall.Ftruncate(fd, end); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

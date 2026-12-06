@@ -1567,7 +1567,15 @@ func (l *Loader) installSeccompFilters(hostFS filter.HostFSAccess) error {
 			VendorSyscalls:        filter.HostVendorSyscalls(),
 		}
 		if err := filter.Install(opts, l.startupTimer); err != nil {
-			return fmt.Errorf("installing seccomp filters: %w", err)
+			// Hurd has no seccomp substrate (SetFilter always fails
+			// there). Confinement on Hurd is by Mach task separation
+			// (machtrap), so continuing unfiltered is the designed
+			// posture; warn loudly per SECURITY policy.
+			if isSeccompUnsupported(err) {
+				log.Warningf("SECURITY: seccomp filters not installed (%v); sentry running unfiltered on Hurd", err)
+			} else {
+				return fmt.Errorf("installing seccomp filters: %w", err)
+			}
 		}
 	}
 	return nil

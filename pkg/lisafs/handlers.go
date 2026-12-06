@@ -26,6 +26,7 @@ import (
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 )
 
@@ -1750,6 +1751,13 @@ func TryExtractErrno(err error) (hostunix.Errno, bool) {
 	case *errors.Error:
 		return linuxerr.ToUnix(e), true
 	case hostunix.Errno:
+		// The lisafs wire carries Linux-numbered errnos (clients
+		// compare them against Linux constants). Hurd host errnos
+		// are Mach-encoded (0x40000000|n) with Hurd-specific
+		// numbering; normalize via the syserr translation table.
+		if e&0x40000000 != 0 && syserr.IsValid(e) {
+			return hostunix.Errno(syserr.FromHost(e).ToLinux()), true
+		}
 		return e, true
 	case *os.PathError:
 		return TryExtractErrno(e.Err)

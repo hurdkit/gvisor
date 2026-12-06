@@ -33,7 +33,16 @@ const maxErrno = 256
 var hurdHostTranslations = make(map[hostunix.Errno]*Error)
 
 func getHostTranslation(err hostunix.Errno) *Error {
-	return hurdHostTranslations[err]
+	if t, ok := hurdHostTranslations[err]; ok {
+		return t
+	}
+	// Some callers pass Linux-numbered errnos (e.g. via
+	// pkg/errors/linuxerr values reaching FromError) instead of
+	// Mach-encoded host errnos. Accept the-encoded form.
+	if err < 0x40000000 {
+		return hurdHostTranslations[err|0x40000000]
+	}
+	return nil
 }
 
 func addHostTranslation(host hostunix.Errno, trans *Error) {

@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -201,8 +202,15 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		mountOpener = makeRPCMountOpener(goferToHostRPC)
 	}
 
+	// Hurd has no mounts/chroot/procfs: run in testmode-equivalent
+	// shape (serve spec.Root.Path directly).
+	withoutChroot := conf.TestOnlyAllowRunAsCurrentUserWithoutChroot || goferWithoutChrootOS()
+	if withoutChroot {
+		g.setUpRoot = false
+		g.applyCaps = false
+	}
 	var umounter *os.File
-	spawnUnmounter := g.setUpRoot && willReexec && !conf.TestOnlyAllowRunAsCurrentUserWithoutChroot
+	spawnUnmounter := g.setUpRoot && willReexec && !withoutChroot
 	if g.setUpRoot {
 		// The /proc unmounter binary must be opened before SetupRootFS pivots
 		// away from the host filesystem.
@@ -266,7 +274,7 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 
 	// Find what path is going to be served by this gofer.
 	root := spec.Root.Path
-	if !conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
+	if !withoutChroot {
 		root = "/root"
 	}
 
@@ -296,11 +304,15 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 
 	// Open `/proc/self/fd` (needs procfs).
 	procFDPath := sandboxsetup.ProcFDBindMount
-	if conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
+	if withoutChroot {
 		procFDPath = "/proc/self/fd"
 	}
 	if err := fsgofer.OpenProcSelfFD(procFDPath); err != nil {
-		util.Fatalf("failed to open /proc/self/fd: %v", err)
+		// Hurd has no procfs; lisafs falls back to path reopen.
+		if !(procSelfFDTolerable() && errors.Is(err, hostunix.ENOENT)) {
+			util.Fatalf("failed to open /proc/self/fd: %v", err)
+		}
+		log.Warningf("SECURITY: /proc/self/fd unavailable (%v); gofer reopening by path (unlinked files unsupported)", err)
 	}
 
 	canSetGroups := specutils.SetgroupsAllowed()
@@ -316,7 +328,7 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	}
 
 	// Unmount procfs.
-	if g.setUpRoot && !conf.TestOnlyAllowRunAsCurrentUserWithoutChroot && g.syncFDs.procMountFD < 0 {
+	if g.setUpRoot && !withoutChroot && g.syncFDs.procMountFD < 0 {
 		sandboxsetup.UmountProcInProcess()
 	} else {
 		g.syncFDs.unmountProcfs()
@@ -346,12 +358,20 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	}
 
 	if err := hostunix.Chroot(root); err != nil {
-		util.Fatalf("failed to chroot to %q: %v", root, err)
+		// Hurd has no chroot in the Go port (ENOSYS). The gofer pins
+		// the rootfs via an FD and serves it over lisafs; chroot
+		// confinement is defense-in-depth only.
+		if errors.Is(err, hostunix.ENOSYS) {
+			log.Warningf("SECURITY: chroot to %q unavailable (%v); serving rootfs by FD pin without chroot", root, err)
+		} else {
+			util.Fatalf("failed to chroot to %q: %v", root, err)
+		}
+	} else {
+		if err := hostunix.Chdir("/"); err != nil {
+			util.Fatalf("changing working dir: %v", err)
+		}
+		log.Infof("Process chroot'd to %q", root)
 	}
-	if err := hostunix.Chdir("/"); err != nil {
-		util.Fatalf("changing working dir: %v", err)
-	}
-	log.Infof("Process chroot'd to %q", root)
 
 	// Drop all supplementary groups (syscall.Setgroups applies to every thread)
 	// so that an application with none matches ours and connects to host
@@ -383,7 +403,7 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 
 	// Initialize filters.
 	procSelfFD := fsgofer.ProcSelfFD()
-	if procSelfFD < 0 {
+	if procSelfFD < 0 && !procSelfFDTolerable() {
 		util.Fatalf("procSelfFD is not open")
 	}
 	hasExtensions := len(extension.Registered()) > 0
@@ -401,11 +421,17 @@ func (g *Gofer) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		opts.ExtraRules = append(opts.ExtraRules, e.SeccompRules())
 	}
 	if err := filter.Install(opts); err != nil {
-		util.Fatalf("installing seccomp filters: %v", err)
+		// Hurd has no seccomp substrate; running unfiltered is the
+		// only option there (confinement is by Mach task separation).
+		if procSelfFDTolerable() {
+			log.Warningf("SECURITY: seccomp filters not installed (%v); gofer running unfiltered on Hurd", err)
+		} else {
+			util.Fatalf("installing seccomp filters: %v", err)
+		}
 	}
 
 	udsCreateNarrowed := conf.GetHostUDS().AllowCreate() && !udsCreateEnabled
-	return g.serve(spec, conf, cfgs, hostFS, udsCreateNarrowed, ruid, euid, rgid, egid, groups, canSetGroups)
+	return g.serve(spec, conf, cfgs, hostFS, udsCreateNarrowed, ruid, euid, rgid, egid, groups, canSetGroups, root, withoutChroot)
 }
 
 // connectionConfig is the configuration of a lisafs connection.
@@ -563,7 +589,7 @@ func (g *Gofer) connectionConfigs(spec *specs.Spec, root string) []connectionCon
 }
 
 // serve serves the given lisafs connections until all of them are closed.
-func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, cfgs []connectionConfig, hostFS filter.HostFSAccess, udsCreateNarrowed bool, ruid int, euid int, rgid int, egid int, groups []int, canSetGroups bool) subcommands.ExitStatus {
+func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, cfgs []connectionConfig, hostFS filter.HostFSAccess, udsCreateNarrowed bool, ruid int, euid int, rgid int, egid int, groups []int, canSetGroups bool, root string, withoutChroot bool) subcommands.ExitStatus {
 	// These are global fsgofer configurations.
 	fsgoferConf := &fsgofer.Config{
 		HostUDS:            conf.GetHostUDS(),
@@ -616,6 +642,13 @@ func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, cfgs []connectionCo
 				connConf = &devGoferConf
 			} else if rejectDirOrSymlinkRoot(cfg, conf.DirectFS, hostFS, udsCreateNarrowed) {
 				connConf = &narrowFsgoferConf
+			}
+			if withoutChroot && cfg.mountPath == "/" && !cfg.devGofer {
+				// No chroot on Hurd: rebase node paths under the
+				// host rootfs path (see fsgofer.Config.RootPath).
+				c := *connConf
+				c.RootPath = root
+				connConf = &c
 			}
 			connImpl = fsgofer.NewConnectionImpl(connConf)
 			connOpts = fsgofer.ConnectionOpts(cfg.readonly)

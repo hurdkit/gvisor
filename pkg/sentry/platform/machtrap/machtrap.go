@@ -64,7 +64,9 @@ const (
 	// words but only the first two are fs_base/gs_base (verified
 	// by probe; set with count 2 works and round-trips).
 	machFSGSBaseFlavor = 7
-	machFSGSBaseCount  = 2
+	// Kernel expects the full state size (4 words: fs, gs, and two
+	// padding words); count=2 is EINVAL (verified by probe).
+	machFSGSBaseCount = 4
 
 	// i386_XFLOAT_STATE flavor (extended FP state).
 	machXFloatFlavor = 8
@@ -97,6 +99,13 @@ type platformImpl struct {
 	// excMu serializes Switch so only one guest thread runs at a
 	// time (see package comment). Held for the whole Switch call.
 	excMu sync.Mutex
+
+	// userCS/userSS are the Mach kernel's own user selectors,
+	// learned from a probe thread at construction. Linux guest
+	// selectors (0x33/0x2b) must not be installed: executing with
+	// a foreign CS faults on instruction fetch.
+	userCS uint32
+	userSS uint32
 }
 
 type constructor struct{}
@@ -111,7 +120,21 @@ func (*constructor) New(platform.Options) (platform.Platform, error) {
 		_ = hostunix.MachPortDeallocate(self, excPort)
 		return nil, err
 	}
-	return &platformImpl{excPort: excPort}, nil
+	p := &platformImpl{excPort: excPort}
+	// Learn native user CS/SS from a probe thread in our own task.
+	if probe, err := hostunix.MachThreadCreate(self); err == nil {
+		var st hostunix.MachThreadState64
+		count := uint32(hostunix.MachThreadState64Count)
+		if err := hostunix.MachThreadGetState(probe, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&st), &count); err == nil {
+			p.userCS, p.userSS = st.CS, st.SS
+		}
+		_ = hostunix.MachThreadTerminate(probe)
+		_ = hostunix.MachPortDeallocate(self, probe)
+	}
+	if p.userCS == 0 {
+		p.userCS, p.userSS = 0x1f, 0x17 // GNU Mach amd64 defaults (probed)
+	}
+	return p, nil
 }
 
 func (*constructor) PrecompiledSeccompInfo() []platform.SeccompInfo { return nil }
@@ -204,8 +227,12 @@ func (p *platformImpl) PreemptAllCPUs() error { return ErrNotImplemented }
 func (p *platformImpl) GlobalMemoryBarrier() error { return ErrNotImplemented }
 
 // SeccompInfo implements platform.Platform. Machtrap needs no
-// seccomp (Hurd has none); guest confinement is by Mach port rights.
-func (p *platformImpl) SeccompInfo() platform.SeccompInfo { return nil }
+// seccomp (Hurd has none); guest confinement is by Mach port
+// rights. A non-nil empty info is returned because
+// filter.Options.ConfigKey dereferences it unconditionally.
+func (p *platformImpl) SeccompInfo() platform.SeccompInfo {
+	return platform.StaticSeccompInfo{PlatformName: "machtrap"}
+}
 
 // ConcurrencyCount implements platform.Platform. Exception handling
 // is serialized on the shared port with the task goroutine blocked
@@ -245,13 +272,15 @@ func (as *addressSpace) taskPort() (hostunix.MachPort, error) {
 // it into the guest task via io_map + vm_map (the only reliable
 // cross-task loading path on GNU Mach; vm_write always EINVALs).
 //
-// The writable memory object is used so guest writes persist to the
-// pgalloc tmpfile, matching MAP_SHARED semantics that mm expects
-// for private mappings over pgalloc files (COW of private file
-// mappings is handled by mm via needCOW perms: MapFile receives
-// Write=false for COW pages, but the underlying object must still
-// be writable-capable for the initial load; vm_protect enforces
-// the requested permissions).
+// Executable mappings use the read object with copy=TRUE: probed
+// on GNU Mach, writable-object (shared) mappings are not executable
+// (instruction fetch faults), while read-object COW mappings are.
+// Writes to executable private pages fault to the Sentry, which
+// breaks COW at the mm layer into an anonymous pgalloc mapping
+// (non-executable, mapped shared below). Non-executable mappings
+// use the writable object shared, so guest writes persist to the
+// pgalloc tmpfile and remain visible through sentry-internal
+// mappings, matching MAP_SHARED semantics mm expects.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
 	task, err := as.taskPort()
 	if err != nil {
@@ -286,8 +315,14 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	// fails if occupied; deallocate first to get MAP_FIXED semantics.
 	_ = hostunix.MachVMDeallocate(task, uint64(addr), length)
 
+	obj := wtObj
+	copyObj := false
+	if at.Execute {
+		obj = rdObj
+		copyObj = true
+	}
 	mapped, err := hostunix.MachVMMap(task, uint64(addr), length, 0, false,
-		wtObj, fr.Start, false, prot, hostunix.VMProtAll, hostunix.VMInheritNone)
+		obj, fr.Start, copyObj, prot, hostunix.VMProtAll, hostunix.VMInheritNone)
 	if err != nil {
 		return err
 	}
@@ -729,6 +764,8 @@ func (c *taskContext) LastCPUNumber() int32 { return 0 }
 // writeState writes ac (GPRs + FS/GS bases + FP) into the Mach thread.
 func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error {
 	st := machStateFromArch(ac)
+	st.CS = c.platform.userCS
+	st.SS = c.platform.userSS
 	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor,
 		unsafe.Pointer(&st), hostunix.MachThreadState64Count); err != nil {
 		if isDeadErr(err) {
@@ -738,7 +775,7 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 	}
 	// FS/GS bases (flavor 7). SetTLS zeroes Fs selector in ac; Mach
 	// only cares about bases.
-	var fsgs [2]uint64
+	var fsgs [4]uint64
 	fsgs[0] = ac.Regs.Fs_base
 	fsgs[1] = ac.Regs.Gs_base
 	if err := hostunix.MachThreadSetState(th, machFSGSBaseFlavor,
