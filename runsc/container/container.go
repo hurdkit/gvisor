@@ -2054,13 +2054,7 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 		setCmdGoferPdeathsig(cmd, hostunix.SIGKILL)
 	}
 
-	nss := []specs.LinuxNamespace{
-		{Type: specs.CgroupNamespace},
-		{Type: specs.IPCNamespace},
-		{Type: specs.MountNamespace},
-		{Type: specs.PIDNamespace},
-		{Type: specs.UTSNamespace},
-	}
+	nss := goferNamespaces()
 	goferNetNS, goferNetNSFile, pinGoferNetNS := goferNetworkNamespace(conf)
 	if goferNetNSFile != nil {
 		// goferNetNS.Path must remain open until the gofer has started.
@@ -2204,6 +2198,10 @@ func (c *Container) createGoferProcess(conf *config.Config, specFile *os.File, m
 // namespace, which should then be pinned as the shared "null" network
 // namespace (see `pinNullNetNS`) once the gofer starts.
 func goferNetworkNamespace(conf *config.Config) (ns *specs.LinuxNamespace, nsFile *os.File, pinNetNS bool) {
+	if !goferNetNSRequested() {
+		// Hurd: no network namespaces; gofer runs in host namespace.
+		return nil, nil, false
+	}
 	switch conf.GoferNetworkNamespace {
 	case config.GoferNetworkNamespaceNew:
 		return &specs.LinuxNamespace{Type: specs.NetworkNamespace}, nil, false
@@ -2696,13 +2694,10 @@ func modifySpecForDirectfs(conf *config.Config, spec *specs.Spec) error {
 	if !conf.DirectFS || conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
 		return nil
 	}
-	if conf.Network == config.NetworkHost {
-		// Hostnet feature requires the sandbox to run in the current user
-		// namespace, in which the network namespace is configured.
-		return nil
-	}
-	if _, ok := specutils.GetNS(specs.UserNamespace, spec); ok {
-		// If the spec already defines a userns, use that.
+	if !directfsNeedsUserNS(conf, spec) {
+		// Hostnet requires the current userns; Hurd has no userns at
+		// all (see directfs_hurd.go). Otherwise, if the spec already
+		// defines a userns, use that.
 		return nil
 	}
 	if spec.Linux == nil {
@@ -2761,6 +2756,11 @@ func getIdentityMapping(mapFileName string) ([]specs.LinuxIDMapping, error) {
 	mapFile := path.Join("/proc/self", mapFileName)
 	file, err := os.Open(mapFile)
 	if err != nil {
+		if os.IsNotExist(err) {
+			// Hurd has no procfs/user namespaces; identity is the
+			// full range by definition.
+			return []specs.LinuxIDMapping{{ContainerID: 0, HostID: 0, Size: math.MaxUint32}}, nil
+		}
 		return nil, fmt.Errorf("failed to open %s: %v", mapFile, err)
 	}
 	defer file.Close()

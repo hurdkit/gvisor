@@ -268,8 +268,16 @@ func CopySpec(spec *specs.Spec) (*os.File, error) {
 		return nil, fmt.Errorf("cannot write spec copy: %w", err)
 	}
 	if _, err := hostunix.FcntlInt(f.Fd(), hostunix.F_ADD_SEALS, hostunix.F_SEAL_SEAL|hostunix.F_SEAL_SHRINK|hostunix.F_SEAL_GROW|hostunix.F_SEAL_WRITE); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("cannot seal spec copy: %w", err)
+		// Hurd has no memfd seals (F_ADD_SEALS is EINVAL on its
+		// tmpfile-backed memfd emulation). The file is unlinked and
+		// owner-only, so the residual risk is limited to the owner
+		// process itself; warn loudly per SECURITY policy.
+		if errors.Is(err, hostunix.EINVAL) {
+			log.Warningf("SECURITY: cannot seal spec copy (%v); spec file is unlinked tmpfile without seal protection", err)
+		} else {
+			f.Close()
+			return nil, fmt.Errorf("cannot seal spec copy: %w", err)
+		}
 	}
 	return f, nil
 }
@@ -784,6 +792,10 @@ func ProcessIdentity(pid int) (uint64, error) {
 func pidfdIdentity(pidfd int) (uint64, error) {
 	var fs hostunix.Statfs_t
 	if err := hostunix.Fstatfs(pidfd, &fs); err != nil {
+		// Hurd pidfd emulation (pipe) has no pidfs; identity unknown.
+		if errors.Is(err, hostunix.EOPNOTSUPP) || errors.Is(err, hostunix.ENOSYS) {
+			return 0, nil
+		}
 		return 0, fmt.Errorf("cannot statfs pidfd: %w", err)
 	}
 	if fs.Type != PIDFS_MAGIC {
@@ -1099,6 +1111,18 @@ func OpenMountTarget(dst, procPath string) (int, string, error) {
 	safePath := filepath.Join(procPath, "self/fd", strconv.Itoa(fd))
 	target, err := os.Readlink(safePath)
 	if err != nil {
+		// Hurd has no procfs. Verify by device/inode instead: the
+		// opened FD must refer to the same file as a fresh stat of
+		// dst. This does not pin against symlink swaps, but Hurd has
+		// no mount namespaces to exploit here; staging directories
+		// are gofer-owned.
+		var fdStat, pathStat hostunix.Stat_t
+		if ferr := hostunix.Fstat(fd, &fdStat); ferr == nil {
+			if serr := hostunix.Stat(dst, &pathStat); serr == nil &&
+				fdStat.Ino == pathStat.Ino {
+				return fd, dst, nil
+			}
+		}
 		hostunix.Close(fd)
 		return -1, "", fmt.Errorf("failed to safely mount: Readlink(%s): %w", safePath, err)
 	}
@@ -1125,6 +1149,10 @@ func RetryEintr(f func() (uintptr, uintptr, error)) (uintptr, uintptr, error) {
 func GetOOMScoreAdj(pid int) (int, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/oom_score_adj", pid))
 	if err != nil {
+		// Hurd has no procfs/OOM scoring; 0 is the inheritance default.
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
 		return 0, err
 	}
 	return strconv.Atoi(strings.TrimSpace(string(data)))

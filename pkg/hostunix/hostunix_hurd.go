@@ -21,7 +21,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -905,6 +907,12 @@ func Gettid() int {
 func Kill(pid int, sig Signal) error { return syscall.Kill(pid, sig) }
 
 func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (int, error) {
+	// The Hurd stdlib Wait4 dereferences wstatus unconditionally;
+	// substitute a scratch status when the caller does not care.
+	if wstatus == nil {
+		var ws WaitStatus
+		return syscall.Wait4(pid, &ws, options, rusage)
+	}
 	return syscall.Wait4(pid, wstatus, options, rusage)
 }
 
@@ -1576,9 +1584,66 @@ func MoveMount(fromDirfd int, fromPath string, toDirfd int, toPath string, flags
 
 func OpenTree(dfd int, path string, flags uint) (int, error) { return 0, ENOSYS }
 
-func PidfdOpen(pid int, flags uint) (int, error) { return 0, ENOSYS }
+// Pidfd emulation on Hurd: there is no pidfd; PidfdOpen returns the
+// read end of a pipe whose write end is closed by a watcher
+// goroutine when the target process exits (kill(pid,0)==ESRCH).
+// Poll on the read end then reports POLLIN/HUP like a real pidfd.
+// Limitation: PID reuse can cause a stale watcher to fire late or
+// never; identity checks via pidfdIdentity return 0 ("unknown") on
+// Hurd, so callers match on pid alone. Zombie children are reported
+// running until reaped (kill(pid,0) succeeds on zombies); the
+// container layer reaps its own children via Wait4.
+var pidfdMu sync.Mutex
+var pidfdMap = map[int]int{} // read-end fd -> pid
 
-func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error { return ENOSYS }
+func PidfdOpen(pid int, flags uint) (int, error) {
+	if pid <= 0 {
+		return 0, EINVAL
+	}
+	// Fail fast for nonexistent processes, mirroring pidfd_open.
+	if err := syscall.Kill(pid, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return 0, ESRCH
+		}
+		if !errors.Is(err, syscall.EPERM) {
+			return 0, err
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return 0, err
+	}
+	pidfdMu.Lock()
+	pidfdMap[int(r.Fd())] = pid
+	pidfdMu.Unlock()
+	go watchPidExit(pid, w)
+	return int(r.Fd()), nil
+}
+
+func watchPidExit(pid int, w *os.File) {
+	for {
+		time.Sleep(50 * time.Millisecond)
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			break
+		}
+	}
+	// Process gone: closing the write end wakes pollers (POLLIN via
+	// EOF translation in Poll, or POLLHUP directly).
+	_ = w.Close()
+}
+
+func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error {
+	pidfdMu.Lock()
+	pid, ok := pidfdMap[pidfd]
+	pidfdMu.Unlock()
+	if !ok {
+		return EBADF
+	}
+	// info is ignored on Hurd (no siginfo-carrying kill); callers in
+	// runsc pass nil.
+	return syscall.Kill(pid, sig)
+}
 
 func Readlinkat(dirfd int, path string, buf []byte) (int, error) {
 	if path == "" {

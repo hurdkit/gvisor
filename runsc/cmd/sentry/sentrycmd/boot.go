@@ -18,6 +18,7 @@ package sentrycmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -424,7 +425,13 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 		// attached mode is enabled. In the unfortunate event that the parent
 		// terminates before this point, this process leaks.
 		if err := hostunix.Prctl(hostunix.PR_SET_PDEATHSIG, uintptr(hostunix.SIGKILL), 0, 0, 0); err != nil {
-			util.Fatalf("error setting parent death signal: %v", err)
+			// Hurd has no PR_SET_PDEATHSIG (ENOSYS); the sandbox is
+			// killed explicitly by runsc on destroy instead.
+			if errors.Is(err, hostunix.ENOSYS) {
+				log.Warningf("error setting parent death signal: %v (continuing without it)", err)
+			} else {
+				util.Fatalf("error setting parent death signal: %v", err)
+			}
 		}
 	}
 
@@ -606,7 +613,11 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 			// re-arming is free and preserves the re-exec path's behavior,
 			// which re-arms after the exec.)
 			if err := hostunix.Prctl(hostunix.PR_SET_PDEATHSIG, uintptr(hostunix.SIGKILL), 0, 0, 0); err != nil {
-				util.Fatalf("error setting parent death signal: %v", err)
+				if errors.Is(err, hostunix.ENOSYS) {
+					log.Warningf("error setting parent death signal: %v (continuing without it)", err)
+				} else {
+					util.Fatalf("error setting parent death signal: %v", err)
+				}
 			}
 		}
 	}

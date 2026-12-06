@@ -1395,13 +1395,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	// are virtualized inside the sandbox. Be paranoid and run inside an empty
 	// namespace for these.
 	log.Infof("Sandbox will be started in new cgroup, mount, IPC, PID and UTS namespaces")
-	nss := []specs.LinuxNamespace{
-		{Type: specs.CgroupNamespace},
-		{Type: specs.IPCNamespace},
-		{Type: specs.MountNamespace},
-		{Type: specs.UTSNamespace},
-		{Type: specs.PIDNamespace},
-	}
+	nss := sandboxNamespaces()
 
 	if args.NvidiaDriverVersion != "" {
 		cmd.Args = append(cmd.Args, "--nvidia-driver-version="+args.NvidiaDriverVersion)
@@ -1413,7 +1407,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	if ns, ok := specutils.GetNS(specs.NetworkNamespace, args.Spec); ok && conf.Network != config.NetworkNone {
 		log.Infof("Sandbox will be started in the container's network namespace: %+v", ns)
 		nss = append(nss, ns)
-	} else if conf.Network == config.NetworkHost {
+	} else if conf.Network == config.NetworkHost || !sandboxNetNSRequested() {
 		log.Infof("Sandbox will be started in the host network namespace")
 	} else {
 		log.Infof("Sandbox will be started in new network namespace")
@@ -1472,7 +1466,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 
 		// If we have CAP_SYS_ADMIN, we can create an empty chroot and
 		// bind-mount the executable inside it.
-		if conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
+		if sandboxWithoutChroot(conf.TestOnlyAllowRunAsCurrentUserWithoutChroot) {
 			log.Warningf("Running sandbox in test mode without chroot. This is only safe in tests!")
 		} else if specutils.HasCapabilities(capability.CAP_SYS_ADMIN) || rootlessEUID {
 			log.Infof("Sandbox will be started in minimal chroot")
@@ -1486,7 +1480,7 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	} else {
 		// If we have CAP_SETUID and CAP_SETGID, then we can also run
 		// as user nobody.
-		if conf.TestOnlyAllowRunAsCurrentUserWithoutChroot {
+		if sandboxWithoutChroot(conf.TestOnlyAllowRunAsCurrentUserWithoutChroot) {
 			log.Warningf("Running sandbox in test mode as current user (uid=%d gid=%d). This is only safe in tests!", os.Getuid(), os.Getgid())
 			log.Warningf("Running sandbox in test mode without chroot. This is only safe in tests!")
 		} else if rootlessEUID || specutils.HasCapabilities(capability.CAP_SETUID, capability.CAP_SETGID) {
@@ -3227,7 +3221,7 @@ func (s *Sandbox) chownStdios(conf *config.Config, stdios []*os.File) error {
 	for _, file := range stdios {
 		log.Debugf("Changing %q ownership to %d/%d", file.Name(), s.UID, s.GID)
 		if err := file.Chown(s.UID, s.GID); err != nil {
-			if errors.Is(err, hostunix.EINVAL) || errors.Is(err, hostunix.EPERM) || errors.Is(err, hostunix.EROFS) {
+			if errors.Is(err, hostunix.EINVAL) || errors.Is(err, hostunix.EPERM) || errors.Is(err, hostunix.EROFS) || errors.Is(err, hostunix.EOPNOTSUPP) {
 				log.Warningf("can't change an owner of %s: %s", file.Name(), err)
 				continue
 			}
@@ -3553,6 +3547,12 @@ func (s *Sandbox) ReadFile(containerID, path string, offset, size int64, outFD *
 func setCloExeOnAllFDs() error {
 	f, err := os.Open("/proc/self/fd")
 	if err != nil {
+		// Hurd has no procfs. Fall back to scanning the FD range
+		// bounded by RLIMIT_NOFILE (cheap: soft limit is typically
+		// 1024; cap the scan to avoid pathological limits).
+		if os.IsNotExist(err) {
+			return setCloExeByScan()
+		}
 		return fmt.Errorf("failed to open /proc/self/fd: %w", err)
 
 	}
@@ -3592,6 +3592,30 @@ func setCloExeOnAllFDs() error {
 				}
 				return fmt.Errorf("error setting CLOEXEC: %w", errno)
 			}
+		}
+	}
+	return nil
+}
+
+// setCloExeByScan sets CLOEXEC on all open FDs by linear scan.
+// Used on Hurd where /proc/self/fd does not exist.
+func setCloExeByScan() error {
+	var rlim hostunix.Rlimit
+	limit := 1024
+	if err := hostunix.Getrlimit(hostunix.RLIMIT_NOFILE, &rlim); err == nil && rlim.Cur > 0 && rlim.Cur < 1<<20 {
+		limit = int(rlim.Cur)
+	}
+	for fd := 0; fd < limit; fd++ {
+		flags, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(fd), hostunix.F_GETFD, 0)
+		if errno != 0 {
+			continue // closed or invalid; nothing to do
+		}
+		if flags&hostunix.FD_CLOEXEC != 0 {
+			continue
+		}
+		flags |= hostunix.FD_CLOEXEC
+		if _, _, errno := hostunix.RawSyscall(hostunix.SYS_FCNTL, uintptr(fd), hostunix.F_SETFD, flags); errno != 0 {
+			continue
 		}
 	}
 	return nil

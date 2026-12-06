@@ -14,45 +14,89 @@
 
 //go:build hurd
 
-// Package machtrap is the GNU/Hurd platform: guest threads run
-// as Mach threads in a per-address-space Mach task, and Linux
-// syscalls trap to the Sentry via the task's Mach exception
-// port (the `syscall` instruction is invalid in user mode on
-// GNU Mach and raises EXC_BAD_INSTRUCTION). Spike U3/U3b in
-// stuff/runsc_plan.md proved the mechanism; see
-// stuff/machtrap_design.md for the full design.
+// Package machtrap is the GNU/Hurd platform: guest threads run as
+// Mach threads in a per-address-space Mach task, and Linux syscalls
+// trap to the Sentry via the task's Mach exception port (the
+// `syscall` instruction is invalid in user mode on GNU Mach and
+// raises EXC_BAD_INSTRUCTION). See stuff/machtrap_design.md.
 //
-// This file is the platform skeleton (W3): construction
-// allocates the exception receive port and validates Mach
-// availability; address spaces are not yet implemented (W4).
+// Execution model (mirrors ptrace): a Context owns at most one
+// running Mach thread at a time. Switch() installs the caller's
+// registers, resumes the thread, and blocks receiving the next
+// exception for that thread on the platform exception port.
+// Because exception messages for many threads can interleave on
+// the shared port, Switch serializes exception handling with a
+// platform-wide mutex: at most one guest thread runs at a time
+// (ConcurrencyCount == 1). The thread is suspended before Switch
+// returns, so no exceptions for other threads can be generated
+// concurrently; messages are therefore never misattributed.
 package machtrap
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"sync"
+	"sync/atomic"
+	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/hostunix"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/platform/interrupt"
 )
 
-// ErrNotImplemented is returned by operations that are part of
-// the platform design but not yet implemented.
+// ErrNotImplemented is returned by operations that are part of the
+// platform design but not yet implemented.
 var ErrNotImplemented = errors.New("machtrap platform: not yet implemented (see pkg/sentry/platform/machtrap)")
+
+// errDeadTask is returned when a Mach operation fails because the
+// guest task/thread was terminated (KERN_INVALID_DESTINATION_PORT).
+var errDeadTask = errors.New("machtrap: guest task/thread is dead")
+
+const (
+	// i386_FSGS_BASE_STATE flavor and count. The kernel reports 4
+	// words but only the first two are fs_base/gs_base (verified
+	// by probe; set with count 2 works and round-trips).
+	machFSGSBaseFlavor = 7
+	machFSGSBaseCount  = 2
+
+	// i386_XFLOAT_STATE flavor (extended FP state).
+	machXFloatFlavor = 8
+
+	// Exception message IDs (MIG subsystem exc).
+	excRequestID  = 2400
+	excReplyID    = 2500
+	excMessageLen = 112
+	excReplyLen   = 48
+
+	// RetCode values in the exception reply.
+	retHandled = 0
+	retFail    = 5 // KERN_FAILURE
+
+	// mach_msg timeouts (milliseconds). machMsgTimeoutNone == 0 means
+	// no timeout for send; receive uses a bounded poll so Interrupt()
+	// stays responsive.
+	machRcvTimeoutMs = 100
+)
 
 // platformImpl implements platform.Platform.
 type platformImpl struct {
 	platform.NoCPUPreemptionDetection
 	platform.NoCPUNumbers
 
-	// excPort is the receive port for guest exception
-	// messages, shared by all address spaces of this platform
-	// instance. A single receiver goroutine (started in W4)
-	// will service it.
+	// excPort is the receive port for guest exception messages,
+	// shared by all address spaces of this platform instance.
 	excPort hostunix.MachPort
+
+	// excMu serializes Switch so only one guest thread runs at a
+	// time (see package comment). Held for the whole Switch call.
+	excMu sync.Mutex
 }
 
 type constructor struct{}
@@ -70,22 +114,22 @@ func (*constructor) New(platform.Options) (platform.Platform, error) {
 	return &platformImpl{excPort: excPort}, nil
 }
 
-func (*constructor) PrecompiledSeccompInfo() []platform.SeccompInfo {
-	return nil
-}
+func (*constructor) PrecompiledSeccompInfo() []platform.SeccompInfo { return nil }
 
 func init() {
 	platform.Register("machtrap", &constructor{})
 }
 
-// SupportsAddressSpaceIO implements platform.Platform.
+// SupportsAddressSpaceIO implements platform.Platform. AddressSpaceIO
+// via vm_read/vm_write is possible in principle (vm_read works
+// cross-task; vm_write does not, so CopyOut cannot be supported).
 func (p *platformImpl) SupportsAddressSpaceIO() bool { return false }
 
 // HaveGlobalMemoryBarrier implements platform.Platform.
 func (p *platformImpl) HaveGlobalMemoryBarrier() bool { return false }
 
-// MapUnit implements platform.Platform. The host kernel manages
-// page tables; mapping cost is size-independent.
+// MapUnit implements platform.Platform. The host kernel manages page
+// tables via vm_map; cost is size-independent.
 func (p *platformImpl) MapUnit() uint64 { return 0 }
 
 // MinUserAddress implements platform.Platform.
@@ -93,23 +137,61 @@ func (p *platformImpl) MinUserAddress() hostarch.Addr {
 	return hostarch.Addr(hostarch.PageSize)
 }
 
-// MaxUserAddress implements platform.Platform. Linux amd64
-// user-mapped range ends at the 47-bit canonical boundary.
+// MaxUserAddress implements platform.Platform. Linux amd64 user range
+// ends at the 47-bit canonical boundary.
 func (p *platformImpl) MaxUserAddress() hostarch.Addr {
 	return hostarch.Addr(0x7ffffffff000)
 }
 
-// NewAddressSpace implements platform.Platform. Address-space
-// creation (child task + ELF mapping) lands in W4.
+// NewAddressSpace implements platform.Platform. Creates a fresh Mach
+// task (empty port namespace, no memory inherited) with the
+// platform exception port installed.
 func (p *platformImpl) NewAddressSpace(platform.AddressSpaceOptions) (platform.AddressSpace, error) {
-	return nil, ErrNotImplemented
+	task, err := hostunix.MachTaskCreate(false)
+	if err != nil {
+		return nil, err
+	}
+	as := &addressSpace{
+		platform: p,
+		task:     task,
+	}
+	if err := hostunix.MachTaskSetExceptionPort(task, p.excPort); err != nil {
+		_ = hostunix.MachTaskTerminate(task)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), task)
+		return nil, err
+	}
+	// Audit: enumerate special ports and log anything unexpected.
+	// Fresh tasks are born with only self/bootstrap slots; the
+	// exception slot is ours. See design doc section 4.
+	for sel := 0; sel <= 10; sel++ {
+		port, err := hostunix.MachTaskGetSpecialPort(task, sel)
+		if err != nil || port == hostunix.MachPortNull {
+			continue
+		}
+		if sel == hostunix.MachTaskExceptionPort && port == p.excPort {
+			continue
+		}
+		log.Warningf("machtrap: fresh task special port %d = %d (expected empty)", sel, port)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), port)
+	}
+	return as, nil
 }
 
-// NewContext implements platform.Platform. Contexts land with
-// the syscall loop in W5; reaching here before then is a bug,
-// so return a context whose Switch fails cleanly.
+// NewContext implements platform.Platform.
 func (p *platformImpl) NewContext(ctx context.Context) platform.Context {
-	return &notImplementedContext{ctx: ctx}
+	c := &taskContext{platform: p}
+	c.interrupt.Dst = c
+	return c
+}
+
+// NotifyInterrupt implements interrupt.Receiver. Called via the
+// forwarder when Interrupt() is invoked while Switch is running.
+// The Switch receive loop polls the forwarder state each timeout
+// slice, so this only needs to record that an interrupt is pending;
+// the flag is checked by Switch directly. We use the forwarder's
+// pending mechanism: Enable() returns false if an interrupt arrived.
+func (c *taskContext) NotifyInterrupt() {
+	c.interrupted.Store(true)
 }
 
 // PreemptCPU implements platform.Platform (unsupported).
@@ -121,46 +203,788 @@ func (p *platformImpl) PreemptAllCPUs() error { return ErrNotImplemented }
 // GlobalMemoryBarrier implements platform.Platform.
 func (p *platformImpl) GlobalMemoryBarrier() error { return ErrNotImplemented }
 
-// SeccompInfo implements platform.Platform.
+// SeccompInfo implements platform.Platform. Machtrap needs no
+// seccomp (Hurd has none); guest confinement is by Mach port rights.
 func (p *platformImpl) SeccompInfo() platform.SeccompInfo { return nil }
 
-// ConcurrencyCount implements platform.Platform. Exception
-// handling is serialized on one receiver until B2; report the
-// host CPU count so the scheduler does not overcommit beyond
-// what the machine can run.
-func (p *platformImpl) ConcurrencyCount() int { return runtime.NumCPU() }
+// ConcurrencyCount implements platform.Platform. Exception handling
+// is serialized on the shared port with the task goroutine blocked
+// in Switch; only one guest thread runs at a time.
+func (p *platformImpl) ConcurrencyCount() int { return 1 }
 
 // NumCPUs implements platform.Platform.
 func (p *platformImpl) NumCPUs() int { return runtime.NumCPU() }
 
-// notImplementedContext is a placeholder Context until the
-// syscall loop (W5) provides a real one. Every operation
-// fails cleanly so accidental use surfaces ErrNotImplemented
-// rather than a nil-pointer panic.
-type notImplementedContext struct {
-	ctx context.Context
+// ---------------------------------------------------------------------
+// AddressSpace: one Mach task.
+// ---------------------------------------------------------------------
+
+type addressSpace struct {
+	platform.NoAddressSpaceIO
+
+	platform *platformImpl
+	task     hostunix.MachPort
+
+	// mu guards released.
+	mu       sync.Mutex
+	released bool
 }
 
-func (c *notImplementedContext) Switch(context.Context, platform.MemoryManager, *arch.Context64, int32) (*linux.SignalInfo, hostarch.AccessType, error) {
-	return nil, hostarch.AccessType{}, ErrNotImplemented
+// task returns the Mach task port, or errDeadTask if released.
+func (as *addressSpace) taskPort() (hostunix.MachPort, error) {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	if as.released {
+		return hostunix.MachPortNull, errDeadTask
+	}
+	return as.task, nil
 }
 
-func (c *notImplementedContext) PullFullState(platform.AddressSpace, *arch.Context64) error {
-	return ErrNotImplemented
+// MapFile implements platform.AddressSpace.MapFile. The memmap.File
+// is pgalloc-backed: DataFD returns the tmpfile descriptor. We map
+// it into the guest task via io_map + vm_map (the only reliable
+// cross-task loading path on GNU Mach; vm_write always EINVALs).
+//
+// The writable memory object is used so guest writes persist to the
+// pgalloc tmpfile, matching MAP_SHARED semantics that mm expects
+// for private mappings over pgalloc files (COW of private file
+// mappings is handled by mm via needCOW perms: MapFile receives
+// Write=false for COW pages, but the underlying object must still
+// be writable-capable for the initial load; vm_protect enforces
+// the requested permissions).
+func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+	task, err := as.taskPort()
+	if err != nil {
+		return err
+	}
+	fd, err := f.DataFD(fr)
+	if err != nil {
+		return err
+	}
+	filePort, err := hostunix.MachIOGetdport(fd)
+	if err != nil {
+		return err
+	}
+	rdObj, wtObj, err := hostunix.MachIOmap(filePort)
+	if err != nil {
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), filePort)
+		return err
+	}
+	defer func() {
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), rdObj)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), wtObj)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), filePort)
+	}()
+
+	prot := vmProt(at)
+	length := fr.Length()
+	if length == 0 {
+		return nil
+	}
+	// vm_map replaces existing mappings in the range when anywhere=false
+	// and the range is occupied? On GNU Mach vm_map with fixed address
+	// fails if occupied; deallocate first to get MAP_FIXED semantics.
+	_ = hostunix.MachVMDeallocate(task, uint64(addr), length)
+
+	mapped, err := hostunix.MachVMMap(task, uint64(addr), length, 0, false,
+		wtObj, fr.Start, false, prot, hostunix.VMProtAll, hostunix.VMInheritNone)
+	if err != nil {
+		return err
+	}
+	if mapped != uint64(addr) {
+		return fmt.Errorf("machtrap: vm_map at %#x returned %#x", addr, mapped)
+	}
+	// Enforce exact permissions (max_prot is ALL above so the kernel
+	// does not reject; current prot is what matters, but set_max=false
+	// protect also raises/lowers cur_prot precisely).
+	if err := hostunix.MachVMProtect(task, uint64(addr), length, prot); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *notImplementedContext) FullStateChanged() {}
+// Unmap implements platform.AddressSpace.Unmap.
+func (as *addressSpace) Unmap(addr hostarch.Addr, length uint64) {
+	task, err := as.taskPort()
+	if err != nil {
+		return
+	}
+	if err := hostunix.MachVMDeallocate(task, uint64(addr), length); err != nil {
+		log.Warningf("machtrap: vm_deallocate(%#x, %#x): %v", addr, length, err)
+	}
+}
 
-func (c *notImplementedContext) Interrupt() {}
+// Release implements platform.AddressSpace.Release.
+func (as *addressSpace) Release() {
+	as.mu.Lock()
+	if as.released {
+		as.mu.Unlock()
+		return
+	}
+	as.released = true
+	task := as.task
+	as.mu.Unlock()
+	_ = hostunix.MachTaskTerminate(task)
+	_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), task)
+}
 
-func (c *notImplementedContext) Preempt() {}
+// PreFork implements platform.AddressSpace.PreFork.
+func (as *addressSpace) PreFork() {}
 
-func (c *notImplementedContext) Release() {}
+// PostFork implements platform.AddressSpace.PostFork.
+func (as *addressSpace) PostFork() {}
 
-func (c *notImplementedContext) PrepareSleep()                {}
-func (c *notImplementedContext) PrepareUninterruptibleSleep() {}
-func (c *notImplementedContext) PrepareStop()                 {}
-func (c *notImplementedContext) PrepareExecve()               {}
-func (c *notImplementedContext) PrepareExit()                 {}
+// PrepareForPtrace implements platform.AddressSpace.PrepareForPtrace.
+func (as *addressSpace) PrepareForPtrace(ctx context.Context, mm platform.MemoryManager) error {
+	return nil
+}
 
-func (c *notImplementedContext) LastCPUNumber() int32 { return 0 }
+// UserModifiedGS implements platform.AddressSpace.UserModifiedGS.
+func (as *addressSpace) UserModifiedGS(ctx context.Context, mm platform.MemoryManager) error {
+	return nil
+}
+
+func vmProt(at hostarch.AccessType) int {
+	prot := hostunix.VMProtNone
+	if at.Read {
+		prot |= hostunix.VMProtRead
+	}
+	if at.Write {
+		prot |= hostunix.VMProtWrite
+	}
+	if at.Execute {
+		prot |= hostunix.VMProtExecute
+	}
+	return prot
+}
+
+// ---------------------------------------------------------------------
+// Context: one guest thread slot.
+// ---------------------------------------------------------------------
+
+type taskContext struct {
+	platform.NoCPUNumbers
+
+	platform *platformImpl
+	interrupt interrupt.Forwarder
+	interrupted atomic.Bool
+
+	// thread is the Mach thread currently bound to this context
+	// (0 == none). Guarded by platform.excMu during Switch; read by
+	// Interrupt via atomic load only for presence checks.
+	thread atomic.Value // hostunix.MachPort
+
+	// savedRegs holds the last pulled full register state, used by
+	// PullFullState to satisfy the post-Switch contract. Switch is
+	// eager (fills ac on every return), so PullFullState is a no-op
+	// after the first Switch; before any Switch it must still work
+	// (kernel calls it before first run only when haveSyscallReturn,
+	// which implies a Switch already happened).
+	mu sync.Mutex
+	lastFaultAddr hostarch.Addr
+	lastFaultIP hostarch.Addr
+}
+
+// threadPort returns the bound Mach thread, or MachPortNull.
+func (c *taskContext) threadPort() hostunix.MachPort {
+	if v := c.thread.Load(); v != nil {
+		return v.(hostunix.MachPort)
+	}
+	return hostunix.MachPortNull
+}
+
+func (c *taskContext) bindThread(p hostunix.MachPort) {
+	c.thread.Store(p)
+}
+
+// ensureThread returns the Mach thread for (as, ac), creating a
+// suspended one on first use. Caller holds platform.excMu.
+func (c *taskContext) ensureThread(as *addressSpace, ac *arch.Context64) (hostunix.MachPort, error) {
+	if th := c.threadPort(); th != hostunix.MachPortNull {
+		return th, nil
+	}
+	th, err := hostunix.MachThreadCreate(as.task)
+	if err != nil {
+		return hostunix.MachPortNull, err
+	}
+	if err := hostunix.MachThreadSetExceptionPort(th, c.platform.excPort); err != nil {
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
+		return hostunix.MachPortNull, err
+	}
+	c.bindThread(th)
+	return th, nil
+}
+
+// Switch implements platform.Context.Switch.
+//
+// Precondition (kernel task loop): ac holds the registers to resume
+// with (except the very first entry, where ac is the execve image
+// state set by the loader: rip=entry, rsp=stack).
+//
+// Flow: ensure thread exists; write ac regs (+fs/gs, +fp) to the
+// Mach thread; resume; block on the exception port (polling for
+// interrupts); on message: identify thread, read regs into ac,
+// suspend thread, reply appropriately, and return:
+//   - Linux syscall trap (BAD_INSTRUCTION with rax in [0, NR_max] and
+//     rip==insn+2... we cannot cheaply verify insn bytes without
+//     vm_read; rely on rax range + exception code): fill ac, set
+//     Orig_rax, do NOT patch rax here (kernel sets return via
+//     SetReturn before next Switch); reply handled; return nil.
+//   - BAD_ACCESS: return ErrContextSignal SIGSEGV with access type
+//     heuristic (Execute if fault==rip; Read otherwise; Write on
+//     repeat fault — tracked per context via last fault addr/ip).
+//     Reply handled only if... the kernel may handle the fault by
+//     mapping pages and re-entering runApp -> Switch again, which
+//     resumes at same rip. So reply handled (resume) would re-fault
+//     immediately before kernel installs mapping? No: after Switch
+//     returns ErrContextSignal, the thread is suspended (we suspend
+//     before replying? see below). Kernel handles fault, then calls
+//     Switch again which resumes. The exception reply must be sent
+//     BEFORE suspend returns control... Mach semantics: replying
+//     handled resumes the thread immediately. To keep the thread
+//     stopped while the kernel handles the fault, we reply with
+//     failure?? That kills the thread (no handler left).
+//
+// Critical Mach semantics: the kernel waits for our reply before
+// resuming the faulting thread. If we reply "handled", the thread
+// resumes at the (possibly patched) state. If we reply failure,
+// the kernel escalates and the thread dies. There is no "park
+// thread while handling" except: suspend the thread BEFORE replying
+// handled — then reply handled resumes... resume counts: thread
+// suspend count goes 1 (exception) -> suspend -> 2; reply handled
+// decrements to 1 (still suspended). That works: fault delivery
+// implicitly suspends; our explicit suspend adds a count; the reply
+// drops one. The thread stays parked until Switch calls resume.
+//
+// So the universal pattern is: suspend thread, read state, reply
+// handled, return to kernel. On next Switch entry we resume only
+// if suspend count pairs correctly. Mach: each exception delivery
+// suspends the thread (count++ implicitly? actually the thread is
+// stopped awaiting reply). Empirically (U3b/probe5): after reply
+// handled, execution continued without explicit resume (we never
+// suspended). With an explicit suspend before reply, execution
+// should stay stopped. We verify counts experimentally via the
+// milestone test; the code below uses: suspend (count+1), reply
+// handled (count-1), and on Switch entry resume (count-1) BEFORE
+// blocking?? That would be wrong: entry resume must happen exactly
+// once per entry to match the extra suspend from the previous exit.
+// First entry: thread created suspended (count=1 from create).
+// Entry resume -> 0 (running). Exit: suspend ->1, reply->0?? 
+// Hmm reply decrements the *exception* suspension. Net model:
+//
+//   create: count=1 (suspended)
+//   entry: resume -> 0 running
+//   fault: kernel stops thread (count conceptually 1, awaiting reply)
+//   exit: explicit suspend -> 2; reply handled -> 1 (still stopped)
+//   next entry: resume -> 0 running. Consistent!
+//
+// For interrupt returns (no exception received), thread is still
+// running when we return... Interrupt path: we cannot leave it
+// running while kernel thinks context is not running. So on
+// interrupt: suspend (running->stopped count 1... but no pending
+// exception: count was 0 running, suspend ->1), then return
+// ErrContextInterrupt WITHOUT replying (no message). Next entry:
+// no resume needed?? count=1 stopped; entry resume ->0. But entry
+// code always resumes once. For the exception-exit path we left
+// count=1; for interrupt path count=1 too. Unified: every exit
+// leaves count=1 (suspended); every entry resumes once. First
+// entry: create count=1, entry resume ->0. 
+//
+// Edge: signal return where kernel decides to deliver signal and
+// modify ac (sigframe): next entry writes new regs then resumes —
+// fine, count=1 as above.
+//
+// Risk: if the "reply handled decrements suspend count" model is
+// wrong on GNU Mach, the thread either never resumes (hang) or
+// resumes during kernel handling (spurious re-fault -> repeat
+// fault heuristic marks Write and grows stack... bounded). The
+// milestone test will reveal this immediately; adjust by dropping
+// the explicit suspend if needed.
+func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac *arch.Context64, cpu int32) (*linux.SignalInfo, hostarch.AccessType, error) {
+	p := c.platform
+	p.excMu.Lock()
+	defer p.excMu.Unlock()
+
+	as, ok := mm.AddressSpace().(*addressSpace)
+	if !ok {
+		return nil, hostarch.NoAccess, fmt.Errorf("machtrap: foreign address space %T", mm.AddressSpace())
+	}
+	th, err := c.ensureThread(as, ac)
+	if err != nil {
+		return nil, hostarch.NoAccess, err
+	}
+
+	// Write full state into the Mach thread.
+	if err := c.writeState(th, ac); err != nil {
+		return nil, hostarch.NoAccess, err
+	}
+	// Resume (pairs with create/exit suspensions; see comment above).
+	if err := hostunix.MachThreadResume(th); err != nil {
+		if isDeadErr(err) {
+			return nil, hostarch.NoAccess, errDeadTask
+		}
+		return nil, hostarch.NoAccess, err
+	}
+
+	// Block for the next exception on this thread, polling for interrupts.
+	for {
+		if c.interrupted.Swap(false) {
+			c.suspendThread(th)
+			si := &linux.SignalInfo{Signo: int32(platform.SignalInterrupt)}
+			return si, hostarch.NoAccess, platform.ErrContextInterrupt
+		}
+		msg, thread, excType, code, subcode, err := p.recvException()
+		if err != nil {
+			if isTimeout(err) {
+				continue
+			}
+			return nil, hostarch.NoAccess, err
+		}
+		if thread != th {
+			// Should not happen under excMu serialization (only th
+			// is running). Park the foreign thread and fail this
+			// exception so the kernel escalates (thread dies); log
+			// loudly — this indicates a serialization bug.
+			log.Warningf("machtrap: exception for thread %d while waiting on %d (exc=%d)", thread, th, excType)
+			if fth := thread; fth != hostunix.MachPortNull {
+				_ = hostunix.MachThreadSuspend(fth)
+				_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), fth)
+			}
+			_ = p.sendReply(msg, retFail)
+			continue
+		}
+
+		// Suspend first so the thread stays parked while the kernel
+		// processes this outcome (see suspend-count model above).
+		c.suspendThread(th)
+
+		// Read full register state into ac (eager; PullFullState no-ops).
+		if err := c.readState(thread, ac); err != nil {
+			_ = p.sendReply(msg, retFail)
+			return nil, hostarch.NoAccess, err
+		}
+
+		switch excType {
+		case hostunix.MachExcBadInstruction:
+			// Candidate Linux syscall: positive rax.
+			if isSyscallTrap(ac, code) {
+				// Orig_rax carries the number for SyscallNo().
+				ac.Regs.Orig_rax = ac.Regs.Rax
+				_ = p.sendReply(msg, retHandled)
+				return nil, hostarch.NoAccess, nil
+			}
+			// Real bad instruction -> SIGILL (resume at same rip;
+			// kernel signal setup will adjust if handler exists,
+			// otherwise task exits).
+			_ = p.sendReply(msg, retHandled)
+			si := &linux.SignalInfo{Signo: int32(linux.SIGILL)}
+			si.Code = 1 // ILL_ILLOPC
+			si.SetAddr(uint64(ac.Regs.Rip))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+
+		case hostunix.MachExcBadAccess:
+			_ = p.sendReply(msg, retHandled)
+			faultAddr := hostarch.Addr(subcode)
+			at := c.faultAccessType(faultAddr, hostarch.Addr(ac.Regs.Rip))
+			si := &linux.SignalInfo{Signo: int32(linux.SIGSEGV)}
+			si.Code = 1
+			si.SetAddr(uint64(faultAddr))
+			return si, at, platform.ErrContextSignal
+
+		case hostunix.MachExcArithmetic:
+			_ = p.sendReply(msg, retHandled)
+			si := &linux.SignalInfo{Signo: int32(linux.SIGFPE)}
+			si.Code = 1 // FPE_INTDIV
+			si.SetAddr(uint64(ac.Regs.Rip))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+
+		case hostunix.MachExcBreakpoint:
+			_ = p.sendReply(msg, retHandled)
+			si := &linux.SignalInfo{Signo: int32(linux.SIGTRAP)}
+			si.Code = 2 // TRAP_BRKPT
+			si.SetAddr(uint64(ac.Regs.Rip))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+
+		default:
+			// EXC_EMULATION/SOFTWARE/others: kill via SIGILL semantics.
+			_ = p.sendReply(msg, retHandled)
+			si := &linux.SignalInfo{Signo: int32(linux.SIGILL)}
+			si.Code = 1
+			si.SetAddr(uint64(ac.Regs.Rip))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+		}
+	}
+}
+
+// faultAccessType mirrors ptrace's heuristic: execute iff fault==ip;
+// write iff the same fault repeats immediately.
+func (c *taskContext) faultAccessType(faultAddr, faultIP hostarch.Addr) hostarch.AccessType {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := hostarch.Read
+	if faultAddr == faultIP {
+		at.Execute = true
+	}
+	if c.lastFaultAddr == faultAddr && c.lastFaultIP == faultIP && c.lastFaultAddr != 0 {
+		at.Write = true
+	}
+	c.lastFaultAddr = faultAddr
+	c.lastFaultIP = faultIP
+	return at
+}
+
+// suspendThread suspends th, tolerating dead-thread errors.
+func (c *taskContext) suspendThread(th hostunix.MachPort) {
+	if err := hostunix.MachThreadSuspend(th); err != nil && !isDeadErr(err) {
+		log.Warningf("machtrap: thread_suspend(%d): %v", th, err)
+	}
+}
+
+// isSyscallTrap decides whether a BAD_INSTRUCTION exception is a
+// Linux syscall trap. GNU Mach reports the `syscall` instruction as
+// EXC_BAD_INSTRUCTION code=1 with rip already advanced past the
+// 2-byte insn and rax holding the (positive) Linux syscall number.
+// Real bad instructions (ud2) also report code=1 but rip points AT
+// the insn and rax is arbitrary guest state. We cannot distinguish
+// by exception fields alone; rax range is the practical filter:
+// Linux x86-64 syscall numbers are < 512 (and < 2^31). A ud2 with
+// rax accidentally in range would be misreported as a syscall with
+// a bogus number, which the Sentry answers ENOSYS and resumes past
+// rip — diverging from Linux SIGILL, but only for crafted code.
+// Acceptable for B1; B2/loader can refine with vm_read of insn bytes
+// at rip-2 when needed.
+func isSyscallTrap(ac *arch.Context64, code int32) bool {
+	if code != 1 {
+		return false
+	}
+	rax := ac.Regs.Rax
+	return rax < 512
+}
+
+// PullFullState implements platform.Context.PullFullState. Switch
+// eagerly fills ac on every return, so there is nothing lazy to pull.
+func (c *taskContext) PullFullState(as platform.AddressSpace, ac *arch.Context64) error {
+	return nil
+}
+
+// FullStateChanged implements platform.Context.FullStateChanged.
+// No-op: Switch always writes the full ac state on entry.
+func (c *taskContext) FullStateChanged() {}
+
+// Interrupt implements platform.Context.Interrupt.
+func (c *taskContext) Interrupt() {
+	c.interrupted.Store(true)
+	c.interrupt.NotifyInterrupt()
+}
+
+// Preempt implements platform.Context.Preempt.
+func (c *taskContext) Preempt() {}
+
+// Release implements platform.Context.Release. Terminates the Mach
+// thread if bound; the task itself is owned by the address space.
+func (c *taskContext) Release() {
+	if th := c.threadPort(); th != hostunix.MachPortNull {
+		_ = hostunix.MachThreadTerminate(th)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
+		c.thread.Store(hostunix.MachPortNull)
+	}
+}
+
+// PrepareSleep implements platform.Context.PrepareSleep.
+func (c *taskContext) PrepareSleep() {}
+
+// PrepareUninterruptibleSleep implements platform.Context.PrepareUninterruptibleSleep.
+func (c *taskContext) PrepareUninterruptibleSleep() {}
+
+// PrepareStop implements platform.Context.PrepareStop.
+func (c *taskContext) PrepareStop() {}
+
+// PrepareExecve implements platform.Context.PrepareExecve. The
+// kernel switches MM (new address space) for execve; the bound
+// thread belongs to the old task. Release it so the next Switch in
+// the new MM creates a fresh thread. (Context identity persists
+// across execve in the task loop.)
+func (c *taskContext) PrepareExecve() {
+	c.mu.Lock()
+	c.lastFaultAddr = 0
+	c.lastFaultIP = 0
+	c.mu.Unlock()
+	if th := c.threadPort(); th != hostunix.MachPortNull {
+		_ = hostunix.MachThreadTerminate(th)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
+		c.thread.Store(hostunix.MachPortNull)
+	}
+}
+
+// PrepareExit implements platform.Context.PrepareExit.
+func (c *taskContext) PrepareExit() {}
+
+// LastCPUNumber implements platform.Context.LastCPUNumber.
+func (c *taskContext) LastCPUNumber() int32 { return 0 }
+
+// ---------------------------------------------------------------------
+// Register translation between arch.Context64 and Mach thread state.
+// ---------------------------------------------------------------------
+
+// writeState writes ac (GPRs + FS/GS bases + FP) into the Mach thread.
+func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error {
+	st := machStateFromArch(ac)
+	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor,
+		unsafe.Pointer(&st), hostunix.MachThreadState64Count); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	// FS/GS bases (flavor 7). SetTLS zeroes Fs selector in ac; Mach
+	// only cares about bases.
+	var fsgs [2]uint64
+	fsgs[0] = ac.Regs.Fs_base
+	fsgs[1] = ac.Regs.Gs_base
+	if err := hostunix.MachThreadSetState(th, machFSGSBaseFlavor,
+		unsafe.Pointer(&fsgs[0]), machFSGSBaseCount); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	// FP state (flavor 8, XFP layout). Best-effort for B1: translate
+	// the FXSAVE prefix; extended XSTATE components are carried in
+	// the i386_xfp_save header/extended area by direct byte copy of
+	// the overlapping prefix (see fpStateToMach).
+	if err := c.writeFPState(th, ac); err != nil && !isDeadErr(err) {
+		// Non-fatal for integer-only guests; log once per call site
+		// would spam, so only debug-log.
+		log.Debugf("machtrap: write FP state failed: %v", err)
+	}
+	return nil
+}
+
+// readState reads the Mach thread's full state into ac.
+func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error {
+	var st hostunix.MachThreadState64
+	count := uint32(hostunix.MachThreadState64Count)
+	if err := hostunix.MachThreadGetState(th, hostunix.I386ThreadStateFlavor,
+		unsafe.Pointer(&st), &count); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	archFromMachState(&st, ac)
+
+	var fsgs [4]uint64
+	count = 4
+	if err := hostunix.MachThreadGetState(th, machFSGSBaseFlavor,
+		unsafe.Pointer(&fsgs[0]), &count); err == nil {
+		ac.SetTLS(uintptr(fsgs[0]))
+		ac.SetGS(uintptr(fsgs[1]))
+	} else if isDeadErr(err) {
+		return errDeadTask
+	}
+	// FP: best-effort (see writeFPState).
+	c.readFPState(th, ac)
+	return nil
+}
+
+func machStateFromArch(ac *arch.Context64) hostunix.MachThreadState64 {
+	r := &ac.Regs
+	return hostunix.MachThreadState64{
+		R8: r.R8, R9: r.R9, R10: r.R10, R11: r.R11,
+		R12: r.R12, R13: r.R13, R14: r.R14, R15: r.R15,
+		RDI: r.Rdi, RSI: r.Rsi, RBP: r.Rbp,
+		RSP: r.Rsp, RBX: r.Rbx, RDX: r.Rdx, RCX: r.Rcx, RAX: r.Rax,
+		RIP: r.Rip,
+		CS:  uint32(r.Cs),
+		Rfl: r.Eflags,
+		// GNU Mach ignores Rsp on set; Ursp is authoritative.
+		Ursp: r.Rsp,
+		SS:   uint32(r.Ss),
+	}
+}
+
+func archFromMachState(st *hostunix.MachThreadState64, ac *arch.Context64) {
+	r := &ac.Regs
+	r.R8, r.R9, r.R10, r.R11 = st.R8, st.R9, st.R10, st.R11
+	r.R12, r.R13, r.R14, r.R15 = st.R12, st.R13, st.R14, st.R15
+	r.Rdi, r.Rsi, r.Rbp = st.RDI, st.RSI, st.RBP
+	r.Rbx, r.Rdx, r.Rcx, r.Rax = st.RBX, st.RDX, st.RCX, st.RAX
+	r.Rip = st.RIP
+	r.Cs = uint64(st.CS)
+	r.Eflags = st.Rfl
+	// Mach reports Rsp=0; user SP is in Ursp.
+	r.Rsp = st.Ursp
+	r.Ss = uint64(st.SS)
+	// Linux syscall ABI: on return from `syscall`, rcx clobbered with
+	// rip. Mach already advanced rip past the insn and (observed)
+	// leaves rcx unchanged. The kernel task loop does not depend on
+	// rcx at syscall entry, but guest libc after a raw syscall may
+	// expect rcx=return-rip for its own bookkeeping? Linux guarantees
+	// rcx=rip after syscall. Normalize: if this was a syscall trap the
+	// caller (Switch) filled Orig_rax; set rcx=rip here only when the
+	// preceding insn was syscall — we approximate by setting rcx=rip
+	// whenever rax was a valid syscall number on entry. Cheap check:
+	// caller sets Orig_rax right after readState; do it in Switch
+	// instead. (Left as-is here.)
+}
+
+// ---------------------------------------------------------------------
+// FP state translation (Mach i386_xfp_save <-> XSAVE bytes).
+//
+// Mach flavor 8 returns `i386_xfloat_state`: {fpkind, initialized,
+// exc_status, fp_save_kind, hw_state[]} where hw_state is an
+// `i386_xfp_save` (packed): legacy FXSAVE-like prefix (same field
+// order as XSAVE's first 512 bytes for the X87/SSE parts), then
+// ymm/zmm areas, then the XFP header {features, xcomp_bv, reserved},
+// then extended area. gVisor's fpu.State is a raw XSAVE buffer.
+//
+// For B1 we translate the legacy 512-byte FXSAVE prefix, which is
+// layout-identical at the start of both formats (fcw/fsw/ftw/fop/
+// fip/fdp/mxcsr/mxcsr_mask then 8x16B xmm). Extended state
+// (YMM upper, opmask, zmm) round-trips only if the XSAVE buffer's
+// extended area bytes happen to align with XFP's — they do not in
+// general, so B1 may corrupt AVX-512 state across context switches
+// for guests that use it. Integer/FPU guests (hello-world) are
+// unaffected. Proper translation is follow-up work; guard by
+// copying only the 512-byte prefix both ways and zeroing the rest
+// of the Mach buffer on write so stale host state never leaks.
+// ---------------------------------------------------------------------
+
+const machXFPBufferBytes = 8192
+
+func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) error {
+	fp := ac.FloatingPointData()
+	if fp == nil || len(*fp) == 0 {
+		return nil
+	}
+	buf := make([]byte, machXFPBufferBytes)
+	src := fp.Slice()
+	n := copy(buf, src) // prefix; rest zeroed (no leak)
+	_ = n
+	// i386_xfloat_state header: fpkind=0? The probe showed fpkind=0,
+	// init=0 on a fresh thread and set_state is not required to
+	// populate header fields for the legacy prefix to take effect?
+	// To be safe, read-modify-write: fetch current, splice prefix.
+	cur := make([]byte, machXFPBufferBytes)
+	count := uint32(len(cur) / 4)
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), &count); err != nil {
+		return err
+	}
+	// Layout: 4 int32 header (16B) then hw_state. Splice first 512B
+	// of hw_state from XSAVE prefix.
+	const hdrBytes = 16
+	const legacyBytes = 512
+	if len(cur) >= hdrBytes+legacyBytes {
+		copy(cur[hdrBytes:hdrBytes+legacyBytes], src)
+	} else {
+		copy(cur[hdrBytes:], src)
+	}
+	return hostunix.MachThreadSetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), count)
+}
+
+func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
+	fp := ac.FloatingPointData()
+	if fp == nil || len(*fp) == 0 {
+		return
+	}
+	cur := make([]byte, machXFPBufferBytes)
+	count := uint32(len(cur) / 4)
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&cur[0]), &count); err != nil {
+		return
+	}
+	const hdrBytes = 16
+	const legacyBytes = 512
+	dst := fp.Slice()
+	if len(cur) > hdrBytes {
+		copy(dst, cur[hdrBytes:])
+	}
+	_ = legacyBytes
+}
+
+// ---------------------------------------------------------------------
+// Exception message receive/reply (GNU Mach native layout, probed).
+//
+// Request (112B): mach_msg_header_t with 8-byte port unions
+// (bits, size, remote+pad, local+pad, seqno, id=2400), then sixteen
+// bytes of kernel preamble {0, 2400, type, 1, thread, 0, type, 1},
+// then per-field {type, 1, value, pad} groups: task, exception,
+// code, subcode(8B value).
+//
+// Reply (48B): bits=0x12 (MACH_MSGH_BITS_REMOTE of request), size=48,
+// remote=request.remote, local=0, seqno=0, id=2500, {0, 2500},
+// {typeInt32=0x20002002, 1, RetCode, 0}.
+// ---------------------------------------------------------------------
+
+func (p *platformImpl) recvException() (msg []byte, thread hostunix.MachPort, excType int32, code int32, subcode int64, err error) {
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := hostunix.MachMsgReceive(buf, p.excPort, hostunix.MachRcvMsg|hostunix.MachRcvTimeout, machRcvTimeoutMs)
+		if rerr != nil {
+			return nil, 0, 0, 0, 0, rerr
+		}
+		if n < 48 {
+			continue
+		}
+		w := words(buf)
+		if w[5] != excRequestID && w[7] != excRequestID {
+			// Not an exception_raise (e.g. stray/forged message).
+			log.Warningf("machtrap: dropping non-exception message id words w5=%d w7=%d size=%d", w[5], w[7], n)
+			continue
+		}
+		thread = hostunix.MachPort(w[10])
+		excType = int32(w[18])
+		code = int32(w[22])
+		subcode = int64(uint64(w[26]) | uint64(w[27])<<32)
+		return buf[:n], thread, excType, code, subcode, nil
+	}
+}
+
+// sendReply sends the 48-byte native reply for msg (the request
+// buffer returned by recvException). rc is KERN_SUCCESS (0) to
+// resume the thread, or nonzero to propagate the exception.
+func (p *platformImpl) sendReply(msg []byte, rc int32) error {
+	if len(msg) < 48 {
+		return fmt.Errorf("machtrap: short exception message (%d bytes)", len(msg))
+	}
+	rw := words(msg)
+	out := make([]byte, excReplyLen)
+	ow := words(out)
+	// Header.
+	ow[0] = rw[0] & 0xff // MACH_MSGH_BITS_REMOTE(req bits) = 0x12
+	ow[1] = excReplyLen
+	ow[2] = rw[2] // remote = request remote (reply destination)
+	ow[3] = 0
+	ow[4] = 0
+	ow[5] = excReplyID
+	// Preamble echo with reply id.
+	ow[6] = 0
+	ow[7] = excReplyID
+	// Typed RetCode at offset 32.
+	ow[8] = 0x20002002 // MACH_MSG_TYPE_INTEGER_32, 32 bits
+	ow[9] = 1
+	ow[10] = uint32(rc)
+	ow[11] = 0
+	return hostunix.MachMsgSend(out, hostunix.MachSendMsg, hostunix.MachMsgTimeoutNone)
+}
+
+func words(b []byte) []uint32 {
+	return unsafe.Slice((*uint32)(unsafe.Pointer(&b[0])), len(b)/4)
+}
+
+// isDeadErr reports whether err is a Mach invalid-destination error.
+func isDeadErr(err error) bool {
+	if me, ok := err.(hostunix.MachError); ok {
+		return int32(me) == 0x10000003 // KERN_INVALID_DESTINATION_PORT
+	}
+	return false
+}
+
+func isTimeout(err error) bool {
+	if me, ok := err.(hostunix.MachError); ok {
+		// MACH_RCV_TIMED_OUT = 0x10004000-ish; match on low bits via
+		// string is brittle; instead compare known Mach codes.
+		v := int32(me)
+		return v == 0x10004000 || v == 268451843 // observed recv timeout
+	}
+	return false
+}
