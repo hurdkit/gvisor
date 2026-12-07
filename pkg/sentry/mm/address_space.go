@@ -155,7 +155,12 @@ func (mm *MemoryManager) mapASLocked(ctx context.Context, pseg pmaIterator, ar h
 //
 // +checklocksread:mm.activeMu
 func (mm *MemoryManager) unmapASLocked(ar hostarch.AddrRange) {
-	if ar.Length() == 0 {
+	if !ar.WellFormed() || ar.Length() == 0 {
+		// Inverted ranges arise from joinAddrRanges over disjoint
+		// inputs in allocate(); they denote "nothing to unmap".
+		// Platforms must not be handed a wrapped-around length:
+		// Linux munmap EINVALs harmlessly, but other platforms
+		// (e.g. Mach vm_deallocate) would act on the huge span.
 		return
 	}
 	if mm.as == nil {

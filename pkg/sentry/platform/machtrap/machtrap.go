@@ -48,6 +48,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/interrupt"
 )
@@ -308,6 +309,18 @@ func (as *addressSpace) taskPort() (hostunix.MachPort, error) {
 // tmpfile, which WT objects do page in correctly. Writable
 // shared mappings of read-only host files would still read zeros
 // for their initial content; accepting that limitation for B1.
+//
+// Read-only mappings of pgalloc files (tmpfs and anonymous pages
+// the Sentry filled) also use the writable shared object:
+// RD-copy would snapshot page contents at first touch, so a
+// MAP_SHARED readonly mapping would not observe later write()
+// overwrites of the same file, diverging from Linux. The cost
+// is that MAP_PRIVATE readonly pgalloc mappings likewise
+// observe fd writes made after page-in (Linux private mappings
+// do not for already-faulted pages; POSIX leaves this
+// unspecified and no test relies on it). Read-only mappings of
+// other files (gofer-hosted) keep RD-copy, since WT objects of
+// read-only host files read zeros.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
 	task, err := as.taskPort()
 	if err != nil {
@@ -315,14 +328,17 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	}
 	fd, err := f.DataFD(fr)
 	if err != nil {
+		log.Warningf("machtrap: MapFile DataFD failed addr=%#x: %v", addr, err)
 		return err
 	}
 	filePort, err := hostunix.MachIOGetdport(fd)
 	if err != nil {
+		log.Warningf("machtrap: MapFile MachIOGetdport failed addr=%#x: %v", addr, err)
 		return err
 	}
 	rdObj, wtObj, err := hostunix.MachIOmap(filePort)
 	if err != nil {
+		log.Warningf("machtrap: MapFile MachIOmap failed addr=%#x: %v", addr, err)
 		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), filePort)
 		return err
 	}
@@ -345,8 +361,10 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	obj := wtObj
 	copyObj := false
 	if !at.Write {
-		obj = rdObj
-		copyObj = true
+		if _, isPgalloc := f.(*pgalloc.MemoryFile); !isPgalloc {
+			obj = rdObj
+			copyObj = true
+		}
 	}
 	mapped, err := hostunix.MachVMMap(task, uint64(addr), length, 0, false,
 		obj, fr.Start, copyObj, prot, hostunix.VMProtAll, hostunix.VMInheritNone)
@@ -365,6 +383,7 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	// does not reject; current prot is what matters, but set_max=false
 	// protect also raises/lowers cur_prot precisely).
 	if err := hostunix.MachVMProtect(task, uint64(addr), length, prot); err != nil {
+		log.Warningf("machtrap: MapFile vm_protect failed addr=%#x: %v", addr, err)
 		return err
 	}
 	return nil
@@ -375,6 +394,12 @@ func (as *addressSpace) Unmap(addr hostarch.Addr, length uint64) {
 	task, err := as.taskPort()
 	if err != nil {
 		return
+	}
+	// Clip to the user address space: vm_deallocate with a length
+	// extending past it would otherwise deallocate unrelated
+	// mappings (or fail) on this kernel.
+	if max := uint64(as.platform.MaxUserAddress()); uint64(addr) < max && length > max-uint64(addr) {
+		length = max - uint64(addr)
 	}
 	if err := hostunix.MachVMDeallocate(task, uint64(addr), length); err != nil {
 		log.Warningf("machtrap: vm_deallocate(%#x, %#x): %v", addr, length, err)
@@ -703,6 +728,16 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 		case hostunix.MachExcBadInstruction:
 			// Candidate Linux syscall: positive rax.
 			if isSyscallTrap(ac, code) {
+				// A syscall trap proves the guest made progress
+				// since any previous fault; forget the previous
+				// fault so faultAccessType's repeat-fault write
+				// heuristic cannot misfire on an unrelated later
+				// fault at a reused address with the same rip
+				// (e.g. the next test's memcmp at the same VA).
+				c.mu.Lock()
+				c.lastFaultAddr = 0
+				c.lastFaultIP = 0
+				c.mu.Unlock()
 				// Orig_rax carries the number for SyscallNo().
 				ac.Regs.Orig_rax = ac.Regs.Rax
 				// A real syscall instruction reports rip already

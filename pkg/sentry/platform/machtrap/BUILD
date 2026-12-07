@@ -15,7 +15,11 @@ go_library(
         "//pkg/context",
         "//pkg/hostarch",
         "//pkg/hostunix:hostunix",
+        "//pkg/log",
         "//pkg/sentry/arch",
+        "//pkg/sentry/memmap",
+        "//pkg/sentry/pgalloc",
         "//pkg/sentry/platform",
+        "//pkg/sentry/platform/interrupt",
     ],
 )
