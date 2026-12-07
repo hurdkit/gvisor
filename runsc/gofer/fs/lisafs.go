@@ -780,7 +780,7 @@ func (fd *controlFDLisa) OpenCreate(mode linux.FileMode, uid lisafs.UID, gid lis
 
 	// Now open an FD to the newly created file with the flags requested by the client.
 	flags |= openFlags
-	newHostFD, err := reopenHostFD(childHostFD, path.Join(fd.Node().FilePath(), name), int(flags)&^hostunix.O_NOFOLLOW)
+	newHostFD, err := reopenHostFD(childHostFD, path.Join(fd.hostPath(), name), int(flags)&^hostunix.O_NOFOLLOW)
 	if err != nil {
 		return nil, lisafs.Statx{}, nil, -1, err
 	}
@@ -1035,7 +1035,7 @@ func (fd *controlFDLisa) Connect(sockType uint32) (int, error) {
 	// mappings, the app path may have fit in the sockaddr, but we can't fit
 	// hostPath in our sockaddr. We'd need to redirect through a shorter path
 	// in order to actually connect to this socket.
-	hostPath := fd.Node().FilePath()
+	hostPath := fd.hostPath()
 	if len(hostPath) >= linux.UnixPathMax {
 		return -1, hostunix.EINVAL
 	}
@@ -1223,7 +1223,7 @@ func (fd *controlFDLisa) BindAt(name string, sockType uint32, mode linux.FileMod
 
 	// Because there is no "bindat" syscall in Linux, we must create an
 	// absolute path to the socket we are creating,
-	socketPath := filepath.Join(fd.Node().FilePath(), name)
+	socketPath := filepath.Join(fd.hostPath(), name)
 
 	// TODO(gvisor.dev/issue/1003): Due to different app vs replacement
 	// mappings, the app path may have fit in the sockaddr, but we can't fit
@@ -1331,7 +1331,7 @@ func (fd *controlFDLisa) GetXattr(name string, size uint32, getValueBuf func(uin
 	if fd.IsSocket() || fd.IsSymlink() {
 		// Sockets and symlinks use O_PATH host FDs. However, fgetxattr(2) fails
 		// with EBADF for O_PATH FDs. Use lgetxattr(2) instead.
-		xattrSize, err := hostunix.Lgetxattr(fd.Node().FilePath(), name, data)
+		xattrSize, err := hostunix.Lgetxattr(fd.hostPath(), name, data)
 		return uint16(xattrSize), err
 	}
 	xattrSize, err := hostunix.Fgetxattr(fd.hostFD, name, data)
@@ -1343,7 +1343,7 @@ func (fd *controlFDLisa) SetXattr(name string, value string, flags uint32) error
 	if fd.IsSocket() || fd.IsSymlink() {
 		// Sockets and symlinks use O_PATH host FDs. However, fsetxattr(2) fails
 		// with EBADF for O_PATH FDs. Use lsetxattr(2) instead.
-		return hostunix.Lsetxattr(fd.Node().FilePath(), name, []byte(value), int(flags))
+		return hostunix.Lsetxattr(fd.hostPath(), name, []byte(value), int(flags))
 	}
 	return hostunix.Fsetxattr(fd.hostFD, name, []byte(value), int(flags))
 }
@@ -1352,7 +1352,7 @@ func (fd *controlFDLisa) listXattr(data []byte) (int, error) {
 	if fd.IsSocket() || fd.IsSymlink() {
 		// Sockets and symlinks use O_PATH host FDs. However, flistxattr(2) fails
 		// with EBADF for O_PATH FDs. Use llistxattr(2) instead.
-		return hostunix.Llistxattr(fd.Node().FilePath(), data)
+		return hostunix.Llistxattr(fd.hostPath(), data)
 	}
 	return hostunix.Flistxattr(fd.hostFD, data)
 }
@@ -1397,7 +1397,7 @@ func (fd *controlFDLisa) RemoveXattr(name string) error {
 	if fd.IsSocket() || fd.IsSymlink() {
 		// Sockets and symlinks use O_PATH host FDs. However, fremovexattr(2) fails
 		// with EBADF for O_PATH FDs. Use lremovexattr(2) instead.
-		return hostunix.Lremovexattr(fd.Node().FilePath(), name)
+		return hostunix.Lremovexattr(fd.hostPath(), name)
 	}
 	return hostunix.Fremovexattr(fd.hostFD, name)
 }

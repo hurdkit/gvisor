@@ -32,15 +32,23 @@ const maxErrno = 256
 
 var hurdHostTranslations = make(map[hostunix.Errno]*Error)
 
+// hurdLinuxTranslations maps Linux errno numbers to translations.
+// It exists for callers that pass Linux-numbered errnos (e.g. via
+// pkg/errors/linuxerr values reaching FromError) instead of
+// Mach-encoded host errnos. The Mach low byte is Hurd's internal
+// numbering, which differs from Linux numbering, so OR-ing a Linux
+// number with 0x40000000 would resolve to an unrelated host errno
+// (e.g. Linux ELOOP=40 would hit the host errno whose internal
+// number is 40, translating to ENOPROTOOPT=90).
+var hurdLinuxTranslations = make(map[errno.Errno]*Error)
+
 func getHostTranslation(err hostunix.Errno) *Error {
 	if t, ok := hurdHostTranslations[err]; ok {
 		return t
 	}
-	// Some callers pass Linux-numbered errnos (e.g. via
-	// pkg/errors/linuxerr values reaching FromError) instead of
-	// Mach-encoded host errnos. Accept the-encoded form.
+	// Linux-numbered fallback via the reverse map.
 	if err < 0x40000000 {
-		return hurdHostTranslations[err|0x40000000]
+		return hurdLinuxTranslations[errno.Errno(err)]
 	}
 	return nil
 }
@@ -50,6 +58,7 @@ func addHostTranslation(host hostunix.Errno, trans *Error) {
 		panic(fmt.Sprintf("duplicate translation for host errno %q (%d)", host.Error(), host))
 	}
 	hurdHostTranslations[host] = trans
+	hurdLinuxTranslations[trans.ToLinux()] = trans
 	hostunix.RegisterErrnoLinuxNumber(host, hostunix.Errno(trans.ToLinux()))
 }
 

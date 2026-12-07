@@ -397,8 +397,27 @@ func (d *dentry) symlink(ctx context.Context, name, target string, creds *auth.C
 	}
 }
 
+// linuxAccessToHostFlags converts Linux open access-mode bits to host
+// flags. Callers pass Linux-numbered access flags (e.g. from
+// OpenOptions.Flags&linux.O_ACCMODE); both inode implementations hand
+// the result to host operations (directfs Openat in the sentry, or the
+// gofer via lisafs), which expect host numbering. The two numberings
+// differ on Hurd (O_RDONLY=1, O_WRONLY=2, O_RDWR=3) and coincide on
+// Linux.
+func linuxAccessToHostFlags(accessFlags uint32) uint32 {
+	switch accessFlags & linux.O_ACCMODE {
+	case linux.O_RDWR:
+		return hostunix.O_RDWR
+	case linux.O_WRONLY:
+		return hostunix.O_WRONLY
+	default:
+		return hostunix.O_RDONLY
+	}
+}
+
 // Precondition: !d.isSynthetic().
 func (d *dentry) openCreate(ctx context.Context, name string, accessFlags uint32, mode linux.FileMode, uid auth.KUID, gid auth.KGID, createDentry bool) (*dentry, handle, error) {
+	accessFlags = linuxAccessToHostFlags(accessFlags)
 	switch it := d.inode.impl.(type) {
 	case *lisafsInode:
 		return it.openCreate(ctx, name, accessFlags, mode, uid, gid, createDentry)

@@ -490,6 +490,27 @@ type taskContext struct {
 	mu            sync.Mutex
 	lastFaultAddr hostarch.Addr
 	lastFaultIP   hostarch.Addr
+
+	// Cached thread state for Switch fast paths. Guarded by
+	// platform.excMu (Switch serialization); only touched from
+	// writeState/readState. Each Mach thread-state RPC costs tens
+	// of microseconds on GNU Mach, and the common syscall loop
+	// re-enters Switch with state identical to the last readback
+	// (preemption/interrupt returns) or with unchanged FS/GS bases
+	// (TLS is set once at thread setup), so skipping redundant
+	// set_state calls materially reduces per-syscall latency.
+	// Entries are keyed by thread port: a recreated thread (new
+	// port number can theoretically reuse a dead port's number,
+	// but recreation also goes through bindThread after the old
+	// thread's death; to be safe the cache is invalidated there)
+	// never matches a stale entry.
+	stateThread hostunix.MachPort
+	stateValid  bool
+	lastState   hostunix.MachThreadState64
+
+	fsgsThread hostunix.MachPort
+	fsgsValid  bool
+	lastFSGS   [2]uint64
 }
 
 // threadPort returns the bound Mach thread, or MachPortNull.
@@ -502,6 +523,10 @@ func (c *taskContext) threadPort() hostunix.MachPort {
 
 func (c *taskContext) bindThread(p hostunix.MachPort) {
 	c.thread.Store(p)
+	// Invalidate cached state: the port may be a fresh thread (or a
+	// recycled port number) whose state differs from the cache.
+	c.stateValid = false
+	c.fsgsValid = false
 }
 
 // ensureThread returns the Mach thread for (as, ac), creating a
@@ -944,24 +969,46 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 	st := machStateFromArch(ac)
 	st.CS = c.platform.userCS
 	st.SS = c.platform.userSS
-	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor,
+	// Fast path: thread state already equals st (common on
+	// preemption/interrupt re-entry, where ac is the unchanged
+	// readback state). The thread has been parked since readback
+	// and only Switch writes its state, so equality is stable.
+	if c.stateValid && c.stateThread == th && c.lastState == st {
+		// GPRs already in place; fall through to FS/GS check.
+	} else if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor,
 		unsafe.Pointer(&st), hostunix.MachThreadState64Count); err != nil {
 		if isDeadErr(err) {
 			return errDeadTask
 		}
 		return err
+	} else {
+		c.stateThread = th
+		c.stateValid = true
+		c.lastState = st
 	}
 	// FS/GS bases (flavor 7). SetTLS zeroes Fs selector in ac; Mach
-	// only cares about bases.
-	var fsgs [4]uint64
-	fsgs[0] = ac.Regs.Fs_base
-	fsgs[1] = ac.Regs.Gs_base
-	if err := hostunix.MachThreadSetState(th, machFSGSBaseFlavor,
-		unsafe.Pointer(&fsgs[0]), machFSGSBaseCount); err != nil {
-		if isDeadErr(err) {
-			return errDeadTask
+	// only cares about bases. Skipped when unchanged since the last
+	// write/readback for this thread: TLS bases are set once by
+	// arch_prctl and sentry-mediated updates always flow through
+	// ac before Switch, so equality here implies the thread
+	// already carries these bases. (A guest WRFSBASE would change
+	// only the thread; readState's get_state below still picks it
+	// up into ac, keeping the two coherent.)
+	fsgs := [2]uint64{ac.Regs.Fs_base, ac.Regs.Gs_base}
+	if !(c.fsgsValid && c.fsgsThread == th && c.lastFSGS == fsgs) {
+		var fsgs4 [4]uint64
+		fsgs4[0] = fsgs[0]
+		fsgs4[1] = fsgs[1]
+		if err := hostunix.MachThreadSetState(th, machFSGSBaseFlavor,
+			unsafe.Pointer(&fsgs4[0]), machFSGSBaseCount); err != nil {
+			if isDeadErr(err) {
+				return errDeadTask
+			}
+			return err
 		}
-		return err
+		c.fsgsThread = th
+		c.fsgsValid = true
+		c.lastFSGS = fsgs
 	}
 	// FP state (flavor 8, XFP layout). Best-effort for B1: translate
 	// the FXSAVE prefix; extended XSTATE components are carried in
@@ -987,6 +1034,9 @@ func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error 
 		return err
 	}
 	archFromMachState(&st, ac)
+	c.stateThread = th
+	c.stateValid = true
+	c.lastState = st
 
 	var fsgs [4]uint64
 	count = 4
@@ -994,6 +1044,9 @@ func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error 
 		unsafe.Pointer(&fsgs[0]), &count); err == nil {
 		ac.SetTLS(uintptr(fsgs[0]))
 		ac.SetGS(uintptr(fsgs[1]))
+		c.fsgsThread = th
+		c.fsgsValid = true
+		c.lastFSGS = [2]uint64{fsgs[0], fsgs[1]}
 	} else if isDeadErr(err) {
 		return errDeadTask
 	}
