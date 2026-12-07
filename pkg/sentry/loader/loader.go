@@ -34,6 +34,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/mm"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/timing"
@@ -340,6 +341,20 @@ func Load(ctx context.Context, args LoadArgs, extraAuxv []arch.AuxEntry, vdso *V
 		return ImageInfo{}, nil, false, syserr.NewDynamic(fmt.Sprintf("error loading VDSO: %v", err), syserr.FromError(err).ToLinux())
 	}
 	args.StartupTimeline.Reached("VDSO mapped")
+
+	// Platforms whose host kernel does not trap every syscall
+	// instruction to the Sentry (see
+	// platform.SyscallPatchingAddressSpace) require syscall
+	// instructions in executable segments to be rewritten to UD2
+	// so that execution traps reliably. Patching goes through the
+	// MemoryManager, which copy-on-writes private executable pages
+	// into anonymous copies; the backing files are not modified.
+	if sp, ok := args.MemoryManager.AddressSpace().(platform.SyscallPatchingAddressSpace); ok && sp.RequiresSyscallPatching() {
+		if err := patchSyscallInstructions(ctx, args.MemoryManager, loaded.execRanges); err != nil {
+			return ImageInfo{}, nil, false, syserr.NewDynamic(fmt.Sprintf("failed to patch syscall instructions: %v", err), syserr.FromError(err).ToLinux())
+		}
+		args.StartupTimeline.Reached("syscall instructions patched")
+	}
 
 	// Setup the heap. brk starts at the next page after the end of the
 	// executable. Userspace can assume that the remainder of the page after

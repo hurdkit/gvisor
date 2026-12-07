@@ -381,6 +381,14 @@ func (as *addressSpace) Release() {
 	_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), task)
 }
 
+// RequiresSyscallPatching implements
+// platform.SyscallPatchingAddressSpace. GNU Mach's syscall entry
+// handles syscall number 0 (SYS_read) in-kernel, returning
+// KERN_INVALID_ARGUMENT without trapping to the exception port, so
+// the loader rewrites syscall instructions to UD2, which trap
+// reliably for every site.
+func (as *addressSpace) RequiresSyscallPatching() bool { return true }
+
 // PreFork implements platform.AddressSpace.PreFork.
 func (as *addressSpace) PreFork() {}
 
@@ -623,6 +631,28 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 			if isSyscallTrap(ac, code) {
 				// Orig_rax carries the number for SyscallNo().
 				ac.Regs.Orig_rax = ac.Regs.Rax
+				// A real syscall instruction reports rip already
+				// advanced past the 2-byte insn. Loader-patched
+				// UD2 sites report rip at the insn and need the
+				// same +2 adjustment the kernel applies for real
+				// syscalls. Distinguish by reading the bytes at
+				// rip-2..rip+2 in the suspended guest task. If
+				// the read fails, fall back to the unpatched
+				// interpretation (rip already advanced).
+				if task, terr := as.taskPort(); terr == nil {
+					if b, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-2, 4); rerr == nil && len(b) >= 4 {
+						// In loader-patched ranges every syscall
+						// site was rewritten to UD2, so 0f05 at
+						// rip-2 unambiguously means an unpatched
+						// (e.g. JIT-generated) syscall insn whose
+						// rip is already advanced. Check it first.
+						if b[0] == 0x0f && b[1] == 0x05 {
+							// Real syscall insn: no adjustment.
+						} else if b[2] == 0x0f && b[3] == 0x0b {
+							ac.Regs.Rip += 2
+						}
+					}
+				}
 				_ = p.sendReply(msg, retHandled)
 				return nil, hostarch.NoAccess, nil
 			}

@@ -358,6 +358,62 @@ func mapSegment(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescriptio
 	return nil
 }
 
+// patchSyscallInstructions rewrites every amd64 syscall instruction
+// (0x0f 0x05) in the given executable ranges to UD2 (0x0f 0x0b).
+// Platforms that require this (see
+// platform.SyscallPatchingAddressSpace) trap UD2 exceptions to the
+// Sentry for every patched site, including syscall number 0, which
+// their host kernels may otherwise handle in-kernel.
+//
+// The scan is a raw byte scan without disassembly: byte pairs that
+// occur inside other instructions' immediates are patched as well.
+// Such sites are rare in practice, and a patched immediate that is
+// later executed traps as a bogus syscall or SIGILL instead of
+// executing the original instruction. This tradeoff is deliberate:
+// without patching, syscall number 0 does not trap at all on such
+// platforms, breaking read(2) in every guest program.
+//
+// Writes go through the MemoryManager, so private executable pages
+// are copy-on-write broken into anonymous copies owned by this
+// address space; backing files are never modified.
+func patchSyscallInstructions(ctx context.Context, m *mm.MemoryManager, ranges []hostarch.AddrRange) error {
+	var page [hostarch.PageSize]byte
+	ud2 := []byte{0x0f, 0x0b}
+	opts := usermem.IOOpts{IgnorePermissions: true}
+	for _, ar := range ranges {
+		prevLast := byte(0)
+		havePrev := false
+		for addr := ar.Start; addr < ar.End; {
+			n, err := m.CopyIn(ctx, addr, page[:], opts)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return linuxerr.EFAULT
+			}
+			chunk := page[:n]
+			// A syscall pair may straddle the previous chunk's
+			// last byte and this chunk's first byte.
+			if havePrev && prevLast == 0x0f && chunk[0] == 0x05 {
+				if _, err := m.CopyOut(ctx, addr-1, ud2, opts); err != nil {
+					return err
+				}
+			}
+			for i := 0; i+1 < len(chunk); i++ {
+				if chunk[i] == 0x0f && chunk[i+1] == 0x05 {
+					if _, err := m.CopyOut(ctx, addr+hostarch.Addr(i), ud2, opts); err != nil {
+						return err
+					}
+				}
+			}
+			prevLast = chunk[len(chunk)-1]
+			havePrev = true
+			addr += hostarch.Addr(n)
+		}
+	}
+	return nil
+}
+
 // loadedELF describes an ELF that has been successfully loaded.
 type loadedELF struct {
 	// os is the target OS of the ELF.
@@ -394,6 +450,12 @@ type loadedELF struct {
 	//	* AT_BASE
 	//	* AT_ENTRY
 	auxv arch.Auxv
+
+	// execRanges are the page-aligned address ranges of executable
+	// PT_LOAD segments, with any load offset applied. The loader
+	// scans these ranges for syscall instructions when the platform
+	// requires syscall patching (see platform.SyscallPatchingAddressSpace).
+	execRanges []hostarch.AddrRange
 }
 
 // loadParsedELF loads f into mm.
@@ -531,6 +593,7 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 	}
 
 	// Map PT_LOAD segments.
+	var execRanges []hostarch.AddrRange
 	for _, phdr := range info.phdrs {
 		switch phdr.Type {
 		case elf.PT_LOAD:
@@ -543,6 +606,21 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 			if err := mapSegment(ctx, m, fd, &phdr, offset); err != nil {
 				ctx.Infof("Failed to map PT_LOAD segment: %+v", phdr)
 				return loadedELF{}, err
+			}
+			if phdr.Flags&elf.PF_X == elf.PF_X {
+				segStart, ok := offset.AddLength(phdr.Vaddr)
+				if !ok {
+					return loadedELF{}, linuxerr.ENOEXEC
+				}
+				segEnd, ok := segStart.AddLength(phdr.Memsz)
+				if !ok {
+					return loadedELF{}, linuxerr.ENOEXEC
+				}
+				segEnd, ok = segEnd.RoundUp()
+				if !ok {
+					return loadedELF{}, linuxerr.ENOEXEC
+				}
+				execRanges = append(execRanges, hostarch.AddrRange{Start: segStart.RoundDown(), End: segEnd})
 			}
 		}
 	}
@@ -566,6 +644,7 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 		phdrAddr:    phdrAddr,
 		phdrSize:    info.phdrSize,
 		phdrNum:     len(info.phdrs),
+		execRanges:  execRanges,
 	}, nil
 }
 
@@ -680,6 +759,7 @@ func loadELF(ctx context.Context, args LoadArgs, wds *wouldDumpState) (loadedELF
 			ctx.Infof("Interpreter requires an interpreter")
 			return loadedELF{}, nil, linuxerr.ENOEXEC
 		}
+		bin.execRanges = append(bin.execRanges, interp.execRanges...)
 	}
 
 	// ELF-specific auxv entries.

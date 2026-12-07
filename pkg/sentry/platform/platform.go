@@ -427,6 +427,21 @@ type AddressSpace interface {
 	AddressSpaceIO
 }
 
+// SyscallPatchingAddressSpace is an optional AddressSpace interface for
+// platforms whose host kernel does not reliably trap the application
+// syscall instruction to the platform for all syscall numbers. On such
+// platforms the loader rewrites syscall instructions in executable
+// segments to UD2 instructions after mapping (see
+// pkg/sentry/loader), and the platform arranges for the resulting
+// BAD_INSTRUCTION exceptions to be treated as syscalls. Platforms that
+// trap the syscall instruction reliably do not implement this
+// interface.
+type SyscallPatchingAddressSpace interface {
+	// RequiresSyscallPatching reports whether the loader must patch
+	// syscall instructions in this address space.
+	RequiresSyscallPatching() bool
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch
