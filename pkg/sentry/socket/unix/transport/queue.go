@@ -36,17 +36,17 @@ type queue struct {
 	readerWaiters *waiter.Queue
 	writerWaiters *waiter.Queue
 
-	mu       queueMutex `state:"nosave"`
-	closed   atomicbitops.Bool
+	mu     queueMutex `state:"nosave"`
+	closed atomicbitops.Bool
 	// peerClosed distinguishes endpoint close() from
 	// shutdown(SHUT_RD): both close the queue, but Linux reports
 	// ECONNREFUSED for sends to a closed datagram peer and EPIPE
 	// after a read shutdown.
 	peerClosed atomicbitops.Bool
 	unread     bool
-	used     int64
-	limit    int64
-	dataList messageList
+	used       int64
+	limit      int64
+	dataList   messageList
 }
 
 // Close closes q for reading and writing. It is immediately not writable and
