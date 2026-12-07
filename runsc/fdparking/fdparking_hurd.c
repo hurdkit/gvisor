@@ -46,8 +46,12 @@ int main(void) {
       if (errno == EBADF) {
         break;
       }
-      // EINTR or other transient errors: retry the same FD.
-      fd--;
+      if (errno == EINTR) {
+        // Retry the same FD.
+        fd--;
+      }
+      // Any other error: advance anyway. Retrying a persistently
+      // failing close would hang startup holding the pin ring.
     }
   }
 

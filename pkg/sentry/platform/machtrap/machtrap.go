@@ -965,7 +965,8 @@ func (p *platformImpl) fpStateSupported(th hostunix.MachPort, srcLen int) bool {
 		return false
 	}
 	defer p.fpProbing.Store(false)
-	count := uint32((machXFloatHdrBytes + srcLen) / 4)
+	inCount := uint32((machXFloatHdrBytes + srcLen) / 4)
+	count := inCount
 	buf := make([]byte, int(count)*4)
 	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
 		if isDeadErr(err) {
@@ -988,7 +989,10 @@ func (p *platformImpl) fpStateSupported(th hostunix.MachPort, srcLen int) bool {
 	mxcsr := uint32(hw[24]) | uint32(hw[25])<<8 | uint32(hw[26])<<16 | uint32(hw[27])<<24
 	supported := fcw != 0 || mxcsr != 0
 	if supported {
-		p.fpCount.Store(count)
+		// Store the in-count we probed with: that is the exact
+		// size the kernel requires on subsequent get/set calls.
+		// (The out-count in count may legitimately differ.)
+		p.fpCount.Store(inCount)
 	} else {
 		log.Infof("machtrap: Mach kernel returns zeroed FP thread state; FP state stays resident in guest threads")
 	}
@@ -1027,7 +1031,10 @@ func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) err
 		return err
 	}
 	hw := buf[machXFloatHdrBytes:]
-	clear(hw[machXFPExtendedOff:])
+	// Clear header and extended areas first: copy below may be
+	// short (e.g. FXSAVE-only XSAVE buffers without a header area)
+	// and stale Mach bytes must never be interpreted as guest state.
+	clear(hw[machXFPLegacyBytes:])
 	copy(hw, src) // legacy + header; extended handled below
 	if !xsaveCompacted(src) {
 		copy(hw[machXFPExtendedOff:], src[machXFPExtendedOff:])

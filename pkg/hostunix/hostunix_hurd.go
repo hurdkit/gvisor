@@ -1663,18 +1663,34 @@ func PidfdOpen(pid int, flags uint) (int, error) {
 			return 0, err
 		}
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
+	// Use raw syscall.Pipe fds rather than os.Pipe: ownership of
+	// the read end transfers to the caller as a raw fd (closed via
+	// hostunix.Close). An *os.File finalizer could later close the
+	// fd number after caller-close and reuse for an unrelated file.
+	var p [2]int
+	if err := syscall.Pipe(p[:]); err != nil {
+		return 0, err
+	}
+	r, w := p[0], p[1]
+	// pidfd_open returns a CLOEXEC fd.
+	if _, err := FcntlInt(uintptr(r), F_SETFD, FD_CLOEXEC); err != nil {
+		_ = syscall.Close(r)
+		_ = syscall.Close(w)
+		return 0, err
+	}
+	if _, err := FcntlInt(uintptr(w), F_SETFD, FD_CLOEXEC); err != nil {
+		_ = syscall.Close(r)
+		_ = syscall.Close(w)
 		return 0, err
 	}
 	pidfdMu.Lock()
-	pidfdMap[int(r.Fd())] = pid
+	pidfdMap[r] = pid
 	pidfdMu.Unlock()
 	go watchPidExit(pid, r, w)
-	return int(r.Fd()), nil
+	return r, nil
 }
 
-func watchPidExit(pid int, r, w *os.File) {
+func watchPidExit(pid int, r, w int) {
 	defer func() {
 		// The caller owns r, which may be closed (via
 		// hostunix.Close) while copies of it live on in child
@@ -1682,10 +1698,15 @@ func watchPidExit(pid int, r, w *os.File) {
 		// stop merely because this process closed r: its lifetime
 		// is the target's lifetime. It owns w and the pidfdMap
 		// entry; closing w wakes pollers on r (EOF/HUP).
+		// Delete the map entry only if it is still ours: the
+		// caller may have closed r and the fd number may already
+		// have been reused by a newer PidfdOpen.
 		pidfdMu.Lock()
-		delete(pidfdMap, int(r.Fd()))
+		if pidfdMap[r] == pid {
+			delete(pidfdMap, r)
+		}
 		pidfdMu.Unlock()
-		_ = w.Close()
+		_ = syscall.Close(w)
 	}()
 	for {
 		time.Sleep(50 * time.Millisecond)
