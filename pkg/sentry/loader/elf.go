@@ -472,6 +472,16 @@ prefixesDone:
 	if b[i] == 0xc5 || b[i] == 0xc4 {
 		return vexInsnLen(b, i)
 	}
+	// EVEX (0x62) and XOP (0x8f with RXB.xxxxx map selector >= 8)
+	// prefixes. EVEX is common in AVX-512 libc routines; without
+	// decoding it the sweep desynchronizes inside EVEX
+	// displacements/immediates and may patch a false 0x0f05 there.
+	if b[i] == 0x62 {
+		return evexInsnLen(b, i)
+	}
+	if b[i] == 0x8f && i+1 < len(b) && b[i+1]&0x1f >= 8 {
+		return xopInsnLen(b, i)
+	}
 	op := b[i]
 	i++
 	modrm := false
@@ -710,6 +720,85 @@ prefixesDone:
 	return i
 }
 
+// vexImm8Opcode reports whether a 0F-map VEX/EVEX opcode byte
+// carries an imm8 after its ModR/M byte (SSE compare, shuffle and
+// shift-group forms).
+func vexImm8Opcode(opc byte) bool {
+	return opc == 0xc6 || opc == 0xc2 || opc == 0x70 || (opc >= 0x71 && opc <= 0x73)
+}
+
+// evexInsnLen returns the length of the EVEX-encoded instruction
+// starting at b[start] (the 0x62 prefix byte), or 0 if the bytes
+// do not form a complete EVEX instruction within b. EVEX layout:
+// 62, P0 (R/X/B/R'/0/mm[1:0]), P1 (W/vvvv/U/pp), P2
+// (z/L'/L/b/V'/aaa), opcode, ModR/M... mm selects the 0F (1),
+// 0F38 (2) or 0F3A (3) map; 0F3A forms carry an imm8.
+func evexInsnLen(b []byte, start int) int {
+	if start+4 >= len(b) {
+		return 0
+	}
+	mapSel := b[start+1] & 0x03
+	if mapSel == 0 {
+		return 0 // reserved
+	}
+	i := start + 4
+	opc := b[i]
+	i++ // opcode
+	// EVEX instructions have a ModR/M byte, except the
+	// vzeroupper/vzeroall encoding (0F 77), which has no EVEX
+	// form in practice; treat 0x77 as ModR/M-less for parity
+	// with VEX.
+	if opc == 0x77 && mapSel == 1 {
+		return i
+	}
+	n := vexModRM(b, i)
+	if n <= 0 {
+		return 0
+	}
+	if mapSel == 3 || (mapSel == 1 && vexImm8Opcode(opc)) {
+		if n+1 > len(b) {
+			return 0
+		}
+		return n + 1
+	}
+	return n
+}
+
+// xopInsnLen returns the length of the XOP-encoded instruction
+// starting at b[start] (the 0x8f prefix byte), or 0 if the bytes
+// do not form a complete XOP instruction within b. XOP layout:
+// 8f, R/X/B/mmmmm, W/vvvv/L/pp, opcode, ModR/M... mmmmm selects
+// the map (8, 9 or 10); map 9 (0F3A-like) forms commonly carry
+// imm8. XOP is AMD-only and rare; length accuracy here only needs
+// to keep the sweep synchronized.
+func xopInsnLen(b []byte, start int) int {
+	if start+2 >= len(b) {
+		return 0
+	}
+	mapSel := b[start+1] & 0x1f
+	i := start + 3
+	if i >= len(b) {
+		return 0
+	}
+	opc := b[i]
+	i++ // opcode
+	n := vexModRM(b, i)
+	if n <= 0 {
+		return 0
+	}
+	// Map 8 imm8 forms (vpperm, vpcom, vpcmov, vprot): opcode byte
+	// in {0xa2, 0xa3, 0xc3, 0xcf} carries imm8. Map 9 forms are
+	// register-only in the observed set. XOP support is
+	// best-effort length estimation for an extinct ISA.
+	if mapSel == 8 && (opc == 0xa2 || opc == 0xa3 || opc == 0xc3 || opc == 0xcf) {
+		if n+1 > len(b) {
+			return 0
+		}
+		return n + 1
+	}
+	return n
+}
+
 // vexInsnLen returns the length of the VEX-encoded instruction
 // starting at b[start] (the 0xc4/0xc5 prefix byte), or 0 if the
 // bytes do not form a complete VEX instruction within b.
@@ -727,7 +816,7 @@ func vexInsnLen(b []byte, start int) int {
 		}
 		opc := b[i]
 		i++ // opcode
-		if opc == 0xc6 || opc == 0xc2 || opc == 0x70 || (opc >= 0x71 && opc <= 0x73) {
+		if vexImm8Opcode(opc) {
 			// shufps/cmpps: imm8 after ModR/M.
 			if n := vexModRM(b, i); n > 0 && n+1 <= len(b) {
 				return n + 1
@@ -746,7 +835,7 @@ func vexInsnLen(b []byte, start int) int {
 		}
 		opc := b[i]
 		i++ // opcode
-		if opc == 0xc6 || opc == 0xc2 || opc == 0x70 || (opc >= 0x71 && opc <= 0x73) {
+		if vexImm8Opcode(opc) {
 			// shufps/cmpps: imm8 after ModR/M.
 			if n := vexModRM(b, i); n > 0 && n+1 <= len(b) {
 				return n + 1
