@@ -26,9 +26,18 @@ import (
 func vdsoClockGettime(clockid ClockID, ts *hostunix.Timespec) int {
 	if err := hostunix.ClockGettime(int(clockid), ts); err != nil {
 		if e, ok := err.(hostunix.Errno); ok {
+			// Host errno values are Mach codes on Hurd; the
+			// vDSO contract requires the Linux errno number.
+			if linux, tok := hostunix.ErrnoToLinuxNumber(e); tok {
+				return -int(linux)
+			}
 			return -int(e)
 		}
-		return -int(hostunix.EINVAL)
+		return -linuxEINVAL
 	}
 	return 0
 }
+
+// linuxEINVAL is the Linux EINVAL number (22), for the vDSO
+// error contract. hostunix.EINVAL is Mach-coded on Hurd.
+const linuxEINVAL = 22
