@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 const maxErrno = 134
@@ -40,6 +41,7 @@ func addHostTranslation(host unix.Errno, trans *Error) {
 		panic(fmt.Sprintf("duplicate translation for host errno %q (%d)", host.Error(), host))
 	}
 	linuxHostTranslations[host] = trans
+	hostunix.RegisterErrnoLinuxNumber(host, hostunix.Errno(trans.ToLinux()))
 }
 
 // TODO(b/34162363): Remove or replace most of these errors.

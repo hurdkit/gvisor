@@ -495,6 +495,16 @@ func (t *Task) doVsyscallInvoke(sysno uintptr, args arch.SyscallArguments, calle
 	return (*runApp)(nil)
 }
 
+// linuxErrno converts a host errno constant to the Linux errno
+// number with the same meaning, for hosts whose numbering differs
+// from Linux. Unregistered values pass through unchanged.
+func linuxErrno(host hostunix.Errno) int {
+	if linux, ok := hostunix.ErrnoToLinuxNumber(host); ok {
+		return int(linux)
+	}
+	return int(host)
+}
+
 // ExtractErrno extracts an integer error number from the error.
 // The syscall number is purely for context in the error case. Use -1 if
 // syscall number is unknown.
@@ -503,6 +513,12 @@ func ExtractErrno(err error, sysno int) int {
 	case nil:
 		return 0
 	case hostunix.Errno:
+		// Host errno numbering may differ from Linux (e.g. Mach
+		// error codes on GNU/Hurd); the guest ABI requires the
+		// Linux number.
+		if linux, ok := hostunix.ErrnoToLinuxNumber(err); ok {
+			return int(linux)
+		}
 		return int(err)
 	case *errors.Error:
 		return int(linuxerr.ToUnix(err))
@@ -510,11 +526,11 @@ func ExtractErrno(err error, sysno int) int {
 		// Bus errors may generate SIGBUS, but for syscalls they still
 		// return EFAULT. See case in task_run.go where the fault is
 		// handled (and the SIGBUS is delivered).
-		return int(hostunix.EFAULT)
+		return linuxErrno(hostunix.EFAULT)
 	case memmap.BufferedIOFallbackErr:
 		// This situation has no equivalent in Linux. Return ENODEV for
 		// consistency with memmap.NoMapInternal.MapInternal().
-		return int(hostunix.ENODEV)
+		return linuxErrno(hostunix.ENODEV)
 	case *os.PathError:
 		return ExtractErrno(err.Err, sysno)
 	case *os.LinkError:

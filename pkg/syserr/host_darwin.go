@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 const maxErrno = 107
@@ -41,4 +42,5 @@ func addHostTranslation(host unix.Errno, trans *Error) {
 		panic(fmt.Sprintf("duplicate translation for host errno %q (%d)", host.Error(), host))
 	}
 	darwinHostTranslations[host] = trans
+	hostunix.RegisterErrnoLinuxNumber(host, hostunix.Errno(trans.ToLinux()))
 }

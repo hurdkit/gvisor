@@ -329,6 +329,13 @@ func ErrorFromUnix(err hostunix.Errno) error {
 	if err == hostunix.Errno(0) {
 		return nil
 	}
+	// Host errno numbering may differ from Linux (e.g. Mach error
+	// codes on GNU/Hurd); translate to the Linux number first when
+	// a translation is registered. Values without a registration
+	// are already Linux numbers and pass through unchanged.
+	if linux, ok := hostunix.ErrnoToLinuxNumber(err); ok {
+		err = linux
+	}
 	e := errorSlice[errno.Errno(err)]
 	// Done this way because a single comparison in benchmarks is 2-3 faster
 	// than something like ( if err == nil && err > 0 ).
@@ -364,5 +371,16 @@ func Equals(e *errors.Error, err error) bool {
 	if err == nil {
 		err = noError
 	}
-	return e == err || unixErr == err
+	if e == err {
+		return true
+	}
+	// Host errno numbering may differ from Linux (e.g. Mach error
+	// codes on GNU/Hurd); compare Linux numbers when a translation
+	// is registered for the host value.
+	if he, ok := err.(hostunix.Errno); ok {
+		if linux, tok := hostunix.ErrnoToLinuxNumber(he); tok {
+			return unixErr == linux
+		}
+	}
+	return unixErr == err
 }

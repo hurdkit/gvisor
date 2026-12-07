@@ -50,6 +50,7 @@ func addHostTranslation(host hostunix.Errno, trans *Error) {
 		panic(fmt.Sprintf("duplicate translation for host errno %q (%d)", host.Error(), host))
 	}
 	hurdHostTranslations[host] = trans
+	hostunix.RegisterErrnoLinuxNumber(host, hostunix.Errno(trans.ToLinux()))
 }
 
 // The following mirror host_linux.go's extra error variables.

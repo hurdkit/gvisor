@@ -22,6 +22,7 @@ package(
 go_library(
     name = "hostunix",
     srcs = [
+        "errno_linuxnumber.go",
         "hostunix.go",
         "hostunix_hurd.go",
         "hostunix_hurd_cgo.go",
