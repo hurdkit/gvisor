@@ -649,6 +649,14 @@ func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, cfgs []connectionCo
 				c := *connConf
 				c.RootPath = root
 				connConf = &c
+			} else if withoutChroot && !cfg.devGofer && cfg.mount != nil {
+				// Submount connection: lisafs node paths are
+				// rooted at the in-sandbox destination, but host
+				// opens must resolve under the bind source path.
+				c := *connConf
+				c.RootPath = cfg.mount.Source
+				c.MountPath = cfg.mountPath
+				connConf = &c
 			}
 			connImpl = fsgofer.NewConnectionImpl(connConf)
 			connOpts = fsgofer.ConnectionOpts(cfg.readonly)

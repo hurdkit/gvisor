@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -108,6 +109,13 @@ type Config struct {
 	///reopen-by-path. Empty means the gofer is chrooted and
 	// FilePath is used directly.
 	RootPath string
+
+	// MountPath is the in-sandbox destination path of this
+	// connection's mount root (lisafs node path prefix). When
+	// RootPath is set, node paths equal to MountPath or under
+	// MountPath/ are rebased to RootPath instead of RootPath+path.
+	// Empty means the connection root is "/" (the rootfs mount).
+	MountPath string
 }
 
 var procSelfFD *rwfd.FD
@@ -317,11 +325,28 @@ func newControlFDLisa(hostFD int, parent *controlFDLisa, name string, mode linux
 
 // hostPathOf rebases a node path under Config.RootPath when the
 // gofer is not chrooted (Hurd). With chroot, RootPath is empty and
-// the node path is used directly.
+// the node path is used directly. For submount connections the
+// node path prefix is the in-sandbox destination (Config.MountPath)
+// while RootPath is the host source path, so the prefix is swapped.
 func (i *connectionImpl) hostPathOf(node *lisafs.Node) string {
 	p := node.FilePath()
 	if i.config.RootPath == "" {
 		return p
+	}
+	if mp := i.config.MountPath; mp != "" && mp != "/" {
+		if p == mp {
+			return i.config.RootPath
+		}
+		if strings.HasPrefix(p, mp+"/") {
+			return i.config.RootPath + p[len(mp):]
+		}
+		// Node paths on a submount connection are routed under
+		// its destination; anything else is a routing anomaly.
+		// Contain it under RootPath rather than using the raw
+		// node path as a host path: on the no-chroot Hurd gofer
+		// there is no mount namespace to fall back on.
+		log.Warningf("lisafs: node path %q outside mount path %q; containing under rootpath", p, mp)
+		return i.config.RootPath + p
 	}
 	if p == "/" {
 		return i.config.RootPath

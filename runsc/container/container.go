@@ -1431,7 +1431,10 @@ func (c *Container) createGoferFilestores(ovlConf config.Overlay2, mountHints *s
 	// namespace, so that they don't prevent the host mount points from being
 	// unmounted from the host's mount namespace. We will use /proc/pid/root
 	// to access gofer's mount namespace. See proc_pid_root(5).
-	goferRootfs := fmt.Sprintf("/proc/%d/root", c.GoferPid.Load())
+	// GNU/Hurd has no mount namespaces and no procfs: the gofer serves
+	// host paths directly (see goferWithoutChrootOS), so the filestore
+	// prefix is empty and paths are host-absolute.
+	goferRootfs := goferFilestoreRoot(c.GoferPid.Load())
 
 	// Handle rootfs first.
 	rootfsConf := c.GoferMountConfs[0]
