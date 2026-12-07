@@ -38,6 +38,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -83,8 +84,16 @@ const (
 
 	// mach_msg timeouts (milliseconds). machMsgTimeoutNone == 0 means
 	// no timeout for send; receive uses a bounded poll so Interrupt()
-	// stays responsive.
-	machRcvTimeoutMs = 100
+	// stays responsive and guest quanta can be enforced.
+	machRcvTimeoutMs = 5
+
+	// switchQuantum bounds how long a guest thread may run without
+	// trapping before Switch preempts it (ErrContextCPUPreempted).
+	// Without it, a thread spinning in pure userspace (no syscalls)
+	// monopolizes the serialized exception port forever, starving
+	// every sibling task -- including ones whose timers must fire
+	// for the spinner's own process-cputime clock to advance.
+	switchQuantum = 10 * time.Millisecond
 )
 
 // platformImpl implements platform.Platform.
@@ -603,6 +612,7 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 		return nil, hostarch.NoAccess, err
 	}
 	// Resume (pairs with create/exit suspensions; see comment above).
+	resumeTime := time.Now()
 	if err := hostunix.MachThreadResume(th); err != nil {
 		if isDeadErr(err) {
 			return nil, hostarch.NoAccess, errDeadTask
@@ -612,17 +622,54 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 
 	// Block for the next exception on this thread, polling for interrupts.
 	for {
-		if c.interrupted.Swap(false) {
+		var msg []byte
+		var thread hostunix.MachPort
+		var excType, code int32
+		var subcode int64
+		var err error
+		preSuspended := false
+		interrupted := c.interrupted.Swap(false)
+		quantumExpired := !interrupted && time.Since(resumeTime) > switchQuantum
+		if interrupted || quantumExpired {
+			// Interrupt requested. Suspend first, then check the
+			// port: a trap that raced with the interrupt may have
+			// queued an exception message for th while we were
+			// deciding to return. Returning ErrContextInterrupt
+			// here would strand that message; the next Switch
+			// would then consume it against unrelated kernel
+			// state (e.g. a signal-delivery frame), corrupting
+			// dispatch. After our suspend lands the guest cannot
+			// generate new messages, so a zero-timeout poll after
+			// it sees every message that can exist. If one is
+			// queued, fall through and process it normally.
 			c.suspendThread(th)
-			si := &linux.SignalInfo{Signo: int32(platform.SignalInterrupt)}
-			return si, hostarch.NoAccess, platform.ErrContextInterrupt
-		}
-		msg, thread, excType, code, subcode, err := p.recvException()
-		if err != nil {
-			if isTimeout(err) {
-				continue
+			preSuspended = true
+			msg, thread, excType, code, subcode, err = p.recvException(0)
+			if err != nil {
+				if isTimeout(err) {
+					if quantumExpired {
+						// No trap raced us: report preemption
+						// with the guest state read back. The
+						// thread stays parked (suspend count 1)
+						// exactly as on the interrupt path.
+						if rerr := c.readState(th, ac); rerr != nil {
+							return nil, hostarch.NoAccess, rerr
+						}
+						return nil, hostarch.NoAccess, platform.ErrContextCPUPreempted
+					}
+					si := &linux.SignalInfo{Signo: int32(platform.SignalInterrupt)}
+					return si, hostarch.NoAccess, platform.ErrContextInterrupt
+				}
+				return nil, hostarch.NoAccess, err
 			}
-			return nil, hostarch.NoAccess, err
+		} else {
+			msg, thread, excType, code, subcode, err = p.recvException(machRcvTimeoutMs)
+			if err != nil {
+				if isTimeout(err) {
+					continue
+				}
+				return nil, hostarch.NoAccess, err
+			}
 		}
 		if thread != th {
 			// Should not happen under excMu serialization (only th
@@ -640,7 +687,11 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 
 		// Suspend first so the thread stays parked while the kernel
 		// processes this outcome (see suspend-count model above).
-		c.suspendThread(th)
+		// Skipped when the interrupt path already suspended: the
+		// suspend count must balance to exactly one park.
+		if !preSuspended {
+			c.suspendThread(th)
+		}
 
 		// Read full register state into ac (eager; PullFullState no-ops).
 		if err := c.readState(thread, ac); err != nil {
@@ -1157,10 +1208,10 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 // {typeInt32=0x20002002, 1, RetCode, 0}.
 // ---------------------------------------------------------------------
 
-func (p *platformImpl) recvException() (msg []byte, thread hostunix.MachPort, excType int32, code int32, subcode int64, err error) {
+func (p *platformImpl) recvException(timeoutMs uint32) (msg []byte, thread hostunix.MachPort, excType int32, code int32, subcode int64, err error) {
 	buf := make([]byte, 4096)
 	for {
-		n, rerr := hostunix.MachMsgReceive(buf, p.excPort, hostunix.MachRcvMsg|hostunix.MachRcvTimeout, machRcvTimeoutMs)
+		n, rerr := hostunix.MachMsgReceive(buf, p.excPort, hostunix.MachRcvMsg|hostunix.MachRcvTimeout, timeoutMs)
 		if rerr != nil {
 			return nil, 0, 0, 0, 0, rerr
 		}
