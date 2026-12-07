@@ -815,13 +815,28 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 				isPatched  bool
 				isSSEArith bool
 			)
+			// Fast path: every syscall trap is covered by 4 bytes
+			// at rip-2..rip+2 (0f05 ending at rip for a real
+			// syscall insn, 0f0b starting at rip for a patched
+			// site). Only a miss needs the wide window for SSE
+			// classification, which only matters off the syscall
+			// path. This keeps the common case to one small read;
+			// GNU Mach has no vm_read_overwrite, so the read still
+			// costs a vm_read+deallocate pair either way.
 			if task, terr := as.taskPort(); terr == nil {
-				if bb, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-5, 12); rerr == nil && len(bb) >= 12 {
+				if bb, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-2, 4); rerr == nil && len(bb) >= 4 {
 					b = bb
-					// bb[0]=rip-5 ... bb[5]=rip ... bb[11]=rip+6.
-					isSyscall = bb[3] == 0x0f && bb[4] == 0x05
-					isPatched = bb[5] == 0x0f && bb[6] == 0x0b
-					isSSEArith = isSSEArithmeticEnd(bb)
+					// bb[0]=rip-2, bb[1]=rip-1, bb[2]=rip, bb[3]=rip+1.
+					isSyscall = bb[0] == 0x0f && bb[1] == 0x05
+					isPatched = bb[2] == 0x0f && bb[3] == 0x0b
+				}
+				if !isSyscall && !isPatched && b != nil {
+					// Not a syscall: fall through to the wide
+					// window for SSE classification (rare, and
+					// only reached on the signal path).
+					if bb, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-5, 12); rerr == nil && len(bb) >= 12 {
+						isSSEArith = isSSEArithmeticEnd(bb)
+					}
 				}
 			}
 			if isSyscall || isPatched || (b == nil && isSyscallTrap(ac, code)) {

@@ -230,7 +230,9 @@ func (t *Task) doSyscall() taskRunState {
 	// Tracers expect to see this between when the task traps into the kernel
 	// to perform a syscall and when the syscall is actually invoked.
 	// This useless-looking temporary is needed because Go.
-	tmp := uintptr(hostunix.ENOSYS)
+	// The guest ABI requires the Linux ENOSYS number; host errno
+	// numbering differs on GNU/Hurd.
+	tmp := uintptr(ExtractErrno(linuxerr.ENOSYS, -1))
 	t.Arch().SetReturn(-tmp)
 
 	if next, ok := t.ptraceSyscallEnter(); ok {

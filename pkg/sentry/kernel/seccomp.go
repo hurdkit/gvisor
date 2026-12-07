@@ -18,8 +18,6 @@ import (
 	"fmt"
 	"strings"
 
-	"gvisor.dev/gvisor/pkg/hostunix"
-
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/sentry"
 	"gvisor.dev/gvisor/pkg/bpf"
@@ -277,7 +275,9 @@ func (t *Task) checkSeccompSyscall(sysno int32, args arch.SyscallArguments, ip h
 		}
 		if !t.ptraceSeccomp(result.Data()) {
 			// This useless-looking temporary is needed because Go.
-			tmp := uintptr(hostunix.ENOSYS)
+			// The guest ABI requires the Linux ENOSYS number;
+			// host errno numbering differs on GNU/Hurd.
+			tmp := uintptr(ExtractErrno(linuxerr.ENOSYS, -1))
 			t.Arch().SetReturn(-tmp)
 			return linux.SECCOMP_RET_ERRNO
 		}
