@@ -37,3 +37,16 @@ func defaultNetwork() NetworkType { return NetworkNone }
 // if it is. Host networking needs Linux capabilities and network
 // namespace plumbing that GNU/Hurd does not provide.
 const networkHostUnsupported = "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
+
+// unsupportedFlagValue reports whether setting flag name to val is
+// unsupported on this OS. Unsupported bundle values are skipped with
+// a warning instead of failing config validation.
+func unsupportedFlagValue(name, val string) bool {
+	switch name {
+	case "directfs":
+		return val == "true"
+	case "network":
+		return val == "host"
+	}
+	return false
+}

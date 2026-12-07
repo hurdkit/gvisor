@@ -538,6 +538,10 @@ func (c *Config) ApplyBundles(flagSet *flag.FlagSet, bundleNames ...BundleName) 
 		// Note: We verified earlier that valueToBundleName has length 1,
 		// so this loop executes exactly once per flag.
 		for val, bundleName := range valueToBundleName {
+			if unsupportedFlagValue(flagName, val) {
+				log.Warningf("Bundle %s sets --%s=%q, which is not supported on this OS; skipping.", bundleName, flagName, val)
+				continue
+			}
 			if prevValue == val {
 				continue
 			}

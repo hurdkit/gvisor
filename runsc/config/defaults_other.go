@@ -31,3 +31,8 @@ func defaultNetwork() NetworkType { return NetworkSandbox }
 // networkHostUnsupported describes why host networking is unavailable,
 // if it is.
 const networkHostUnsupported = ""
+
+// unsupportedFlagValue reports whether setting flag name to val is
+// unsupported on this OS. Unsupported bundle values are skipped with
+// a warning instead of failing config validation.
+func unsupportedFlagValue(name, val string) bool { return false }
