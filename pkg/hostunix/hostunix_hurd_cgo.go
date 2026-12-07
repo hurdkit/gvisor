@@ -145,10 +145,19 @@ import (
 	"unsafe"
 )
 
+// libcErrno converts a glibc errno value (BSD numbering) returned
+// by the C wrappers below into the Mach-coded Errno form that the
+// stdlib syscall package produces (0x40000000 | BSD number), so
+// error comparisons and guest-boundary translation behave
+// uniformly regardless of which path produced the error.
+func libcErrno(e C.int) Errno {
+	return Errno(uint32(e) | 0x40000000)
+}
+
 // ClockGettime wraps libc clock_gettime (stdlib exports none).
 func ClockGettime(clk int, ts *Timespec) error {
 	if e := C.hu_clock_gettime(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -156,7 +165,7 @@ func ClockGettime(clk int, ts *Timespec) error {
 // ClockGetres wraps libc clock_getres.
 func ClockGetres(clk int, ts *Timespec) error {
 	if e := C.hu_clock_getres(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -233,7 +242,7 @@ func Poll(fds []PollFd, timeout int) (int, error) {
 		}
 		n := C.hu_poll(&cfds[0], C.nfds_t(len(cfds)), C.int(ms), &cerr)
 		if n < 0 {
-			return int(n), Errno(cerr)
+			return int(n), libcErrno(cerr)
 		}
 		ready := 0
 		for i := range fds {
@@ -282,7 +291,7 @@ func mknodat(dirfd int, path string, mode uint32, dev uint64) error {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
 	if e := C.hu_mknodat(C.int(dirfd), cpath, C.mode_t(mode), C.dev_t(dev)); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -290,7 +299,7 @@ func mknodat(dirfd int, path string, mode uint32, dev uint64) error {
 // Futimens wraps libc futimens (no stdlib export on Hurd).
 func Futimens(fd int, times []Timespec) error {
 	if e := C.hu_futimens(C.int(fd), (*C.struct_timespec)(unsafe.Pointer(&times[0]))); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -300,7 +309,7 @@ func Utimensat(dirfd int, path string, times []Timespec, flags int) error {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
 	if e := C.hu_utimensat(C.int(dirfd), cpath, (*C.struct_timespec)(unsafe.Pointer(&times[0])), C.int(flags)); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -325,7 +334,7 @@ func Madvise(b []byte, advice int) error {
 		return nil
 	}
 	if e := C.hu_madvise(unsafe.Pointer(&b[0]), C.size_t(len(b)), C.int(advice)); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -335,7 +344,7 @@ func Mprotect(b []byte, prot int) error {
 		return nil
 	}
 	if e := C.hu_mprotect(unsafe.Pointer(&b[0]), C.size_t(len(b)), C.int(prot)); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -345,7 +354,7 @@ func Mlock(b []byte) error {
 		return nil
 	}
 	if e := C.hu_mlock(unsafe.Pointer(&b[0]), C.size_t(len(b))); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -355,7 +364,7 @@ func Munlock(b []byte) error {
 		return nil
 	}
 	if e := C.hu_munlock(unsafe.Pointer(&b[0]), C.size_t(len(b))); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -374,7 +383,7 @@ func Fallocate(fd int, mode uint32, off int64, len int64) error {
 		// (ENOSYS==38) on failure; the Hurd stdlib ENOSYS is
 		// Mach-encoded. Accept both spellings.
 		if Errno(e) != ENOSYS && e != 38 {
-			return Errno(e)
+			return libcErrno(e)
 		}
 		// Emulate: grow file to cover [off, off+len) if needed.
 		var st syscall.Stat_t
@@ -399,7 +408,7 @@ func Statfs(path string, statfs *Statfs_t) error {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
 	if e := C.hu_statvfs(cpath, &buf); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	fillStatfs(statfs, &buf)
 	return nil
@@ -408,7 +417,7 @@ func Statfs(path string, statfs *Statfs_t) error {
 func Fstatfs(fd int, statfs *Statfs_t) error {
 	var buf C.struct_statvfs
 	if e := C.hu_fstatvfs(C.int(fd), &buf); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	fillStatfs(statfs, &buf)
 	return nil
@@ -430,7 +439,7 @@ func fillStatfs(dst *Statfs_t, src *C.struct_statvfs) {
 func Getrlimit(resource int, rlim *Rlimit) error {
 	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
 	if e := C.hu_getrlimit(C.int(resource), crl); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }
@@ -439,7 +448,7 @@ func Getrlimit(resource int, rlim *Rlimit) error {
 func Setrlimit(resource int, rlim *Rlimit) error {
 	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
 	if e := C.hu_setrlimit(C.int(resource), crl); e != 0 {
-		return Errno(e)
+		return libcErrno(e)
 	}
 	return nil
 }

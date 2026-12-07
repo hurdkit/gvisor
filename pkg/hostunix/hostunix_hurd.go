@@ -713,12 +713,18 @@ func Pwrite(fd int, p []byte, off int64) (int, error) { return syscall.Pwrite(fd
 
 func Readv(fd int, iovs []Iovec) (int, error) {
 	// Std hurd syscall exposes no Readv. Loop singular reads.
+	// Partial-transfer semantics match Linux readv: once any
+	// bytes are read, the count is returned with no error, even
+	// if a later segment fails or is interrupted.
 	total := 0
 	for i := range iovs {
 		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
 		n, err := syscall.Read(fd, b)
 		total += n
 		if err != nil || n < len(b) {
+			if total > 0 {
+				return total, nil
+			}
 			return total, err
 		}
 	}
@@ -727,12 +733,18 @@ func Readv(fd int, iovs []Iovec) (int, error) {
 
 func Writev(fd int, iovs []Iovec) (int, error) {
 	// Std hurd syscall has an unexported writev; loop singular writes.
+	// Partial-transfer semantics match Linux writev: once any
+	// bytes are written, the count is returned with no error, even
+	// if a later segment fails or is interrupted.
 	total := 0
 	for i := range iovs {
 		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
 		n, err := syscall.Write(fd, b)
 		total += n
 		if err != nil || n < len(b) {
+			if total > 0 {
+				return total, nil
+			}
 			return total, err
 		}
 	}
@@ -811,7 +823,10 @@ func Open(path string, mode int, perm uint32) (int, error) {
 			// EACCES; an O_PATH handle does not need it.
 			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
 				return syscall.Open(path, f, perm)
-			}, flags); err2 == nil {
+			}, flags, func() bool {
+				var nst Stat_t
+				return syscall.Lstat(path, &nst) == nil && nst.Mode&S_IFIFO != 0
+			}); err2 == nil {
 				return fd2, nil
 			}
 		}
@@ -837,7 +852,7 @@ func stripOPathSentinel(flags int) int {
 func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 	wantPath := mode&O_PATH != 0
 	flags := stripOPathSentinel(mode)
-	fd, err := syscall.Openat(dirfd, path, mode, perm)
+	fd, err := syscall.Openat(dirfd, path, flags, perm)
 	if err != nil && wantPath {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
 			return openVirtualSymlinkFD(func(st *Stat_t) error {
@@ -854,7 +869,10 @@ func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
 			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
 				return syscall.Openat(dirfd, path, f, perm)
-			}, flags); err2 == nil {
+			}, flags, func() bool {
+				var nst Stat_t
+				return syscall.Fstatat(dirfd, path, &nst, AT_SYMLINK_NOFOLLOW) == nil && nst.Mode&S_IFIFO != 0
+			}); err2 == nil {
 				return fd2, nil
 			}
 		}
@@ -1325,7 +1343,52 @@ type IoContext struct{}
 func LandlockCreateRuleset(flags int) (int, error) { return 0, ENOSYS }
 
 func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
-	return 0, ENOSYS
+	// Hurd has no openat2(2); emulate over openat(2). RESOLVE_BENEATH
+	// is approximated by rejecting absolute paths and ".." components
+	// (the kernel still resolves symlinks in intermediate components —
+	// Hurd has no RESOLVE_NO_SYMLINKS either, so callers that require
+	// symlink-freedom get O_NOFOLLOW on the final component only via
+	// their Flags). RESOLVE_IN_ROOT/NO_XDEV/NO_MAGICLINKS degrade to
+	// the same openat. This is a containment approximation, not a
+	// security boundary: dirfd-relative opens on Hurd cannot escape
+	// via ".." once rejected syntactically, and intermediate symlinks
+	// are the caller's responsibility on this OS.
+	if how.Resolve&(RESOLVE_IN_ROOT) != 0 {
+		return 0, ENOSYS
+	}
+	if path == "" || path[0] == '/' {
+		return 0, EINVAL
+	}
+	for _, elem := range stringsSplitPath(path) {
+		if elem == ".." {
+			return 0, EXDEV
+		}
+	}
+	flags := int(how.Flags)
+	// O_PATH sentinel handling matches Openat.
+	wantPath := flags&O_PATH != 0
+	_ = wantPath
+	flags = stripOPathSentinel(flags)
+	return syscall.Openat(dirfd, path, flags, uint32(how.Mode))
+}
+
+// stringsSplitPath splits a slash-separated path without importing
+// strings here (hostunix_hurd.go already avoids it in this section).
+func stringsSplitPath(p string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(p); i++ {
+		if p[i] == '/' {
+			if i > start {
+				out = append(out, p[start:i])
+			}
+			start = i + 1
+		}
+	}
+	if start < len(p) {
+		out = append(out, p[start:])
+	}
+	return out
 }
 
 type OpenHow struct {

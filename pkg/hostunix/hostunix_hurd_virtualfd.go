@@ -99,7 +99,17 @@ func openVirtualSymlinkFD(lstat func(*Stat_t) error, readlink func() (string, er
 // the symlink protection an O_PATH handle does not need).
 // O_NONBLOCK is added for the attempt so opening a FIFO cannot
 // block, then cleared so the fd's flags match the request.
-func openWithoutNoFollow(open func(int) (int, error), flags int) (int, error) {
+//
+// The retry is only attempted when isFIFO reports the target is a
+// FIFO (the EACCES case on Hurd). Without that check, a path
+// swapped to a symlink between the failed O_NOFOLLOW open and the
+// retry would be silently followed, weakening the no-follow
+// containment the caller asked for. isFIFO must lstat (not stat)
+// the same path the retry will open.
+func openWithoutNoFollow(open func(int) (int, error), flags int, isFIFO func() bool) (int, error) {
+	if !isFIFO() {
+		return -1, syscall.EACCES
+	}
 	fd, err := open((flags &^ syscall.O_NOFOLLOW) | syscall.O_NONBLOCK)
 	if err != nil {
 		return -1, err
