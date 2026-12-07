@@ -365,6 +365,11 @@ type Config struct {
 	// Don't configure cgroups.
 	IgnoreCgroups bool `flag:"ignore-cgroups"`
 
+	// CgroupManager is the --cgroup-manager compatibility flag (see
+	// RegisterFlags). Empty means unset; "disabled" is mapped to
+	// IgnoreCgroups in Validate.
+	CgroupManager string `flag:"cgroup-manager"`
+
 	// InSandboxCgroup indicates the cgroup setup inside the sandbox.
 	InSandboxCgroup InSandboxCgroupType `flag:"in-sandbox-cgroup"`
 
@@ -601,6 +606,16 @@ func (c *Config) PlatformDeviceFor(platform string) string {
 // Config.Override and Config.ApplyBundles do not validate, so callers must call
 // Validate once they are done overriding.
 func (c *Config) Validate() error {
+	// --cgroup-manager=disabled is the Podman spelling of
+	// --ignore-cgroups; map it here so every entry point (flags and
+	// bundles) that validates sees the same semantics.
+	switch c.CgroupManager {
+	case "":
+	case "disabled":
+		c.IgnoreCgroups = true
+	default:
+		return fmt.Errorf("--cgroup-manager=%q is not supported; use --cgroup-manager=disabled (equivalent to --ignore-cgroups)", c.CgroupManager)
+	}
 	if c.DirectFS && directFSUnsupported != "" {
 		return fmt.Errorf("%s", directFSUnsupported)
 	}

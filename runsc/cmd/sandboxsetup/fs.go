@@ -16,6 +16,7 @@
 package sandboxsetup
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -147,6 +148,14 @@ func AdjustMountOptions(conf *config.Config, path string, opts []string) ([]stri
 
 	statfs := hostunix.Statfs_t{}
 	if err := hostunix.Statfs(path, &statfs); err != nil {
+		// The destination may not exist yet in the rootfs (the gofer
+		// creates mount points during setup; e.g. /dev/pts and bind
+		// targets like /etc/resolv.conf are absent from minimal
+		// images). No filesystem type can be determined, so no
+		// adjustment applies. Other errors remain fatal.
+		if errors.Is(err, hostunix.ENOENT) {
+			return rv, nil
+		}
 		return nil, err
 	}
 	log.Debugf("Mount %q is on filesystem type %#x", path, statfs.Type)

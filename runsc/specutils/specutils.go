@@ -420,13 +420,16 @@ type ResolvedMount struct {
 
 // ReadMounts reads the resolved mounts from a file.
 func ReadMounts(f *os.File) ([]ResolvedMount, error) {
-	bytes, err := io.ReadAll(f)
-	if err != nil {
-		return nil, fmt.Errorf("error reading mounts: %v", err)
-	}
+	// Decode a single JSON value instead of reading to EOF: the file
+	// is a pipe whose write end the gofer closes after writing, but
+	// EOF also requires every other write-end reference to be gone.
+	// On GNU/Hurd an inherited duplicate of the write end can outlive
+	// the gofer's close (fd inheritance through the sentry spawn),
+	// which would block a read-to-EOF forever; streaming decode
+	// returns as soon as the value is complete.
 	var mounts []ResolvedMount
-	if err := json.Unmarshal(bytes, &mounts); err != nil {
-		return nil, fmt.Errorf("error unmarshaling mounts: %v\nJSON bytes:\n%s", err, string(bytes))
+	if err := json.NewDecoder(f).Decode(&mounts); err != nil {
+		return nil, fmt.Errorf("error unmarshaling mounts: %v", err)
 	}
 	return mounts, nil
 }

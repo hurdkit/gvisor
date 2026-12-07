@@ -22,6 +22,9 @@ const defaultDirectFS = true
 // defaultIgnoreCgroups is the default value of the --ignore-cgroups flag.
 const defaultIgnoreCgroups = false
 
+// defaultPlatform is the default value of the --platform flag.
+const defaultPlatform = "systrap"
+
 // directFSUnsupported described why directfs is unavailable, if it is.
 const directFSUnsupported = ""
 

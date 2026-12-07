@@ -38,6 +38,12 @@ func defaultNetwork() NetworkType { return NetworkNone }
 // namespace plumbing that GNU/Hurd does not provide.
 const networkHostUnsupported = "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
 
+// defaultPlatform is the default value of the --platform flag. Machtrap is
+// the only real sandbox platform on GNU/Hurd (systrap/kvm/ptrace are
+// Linux-only), and OCI runtimes such as Podman invoke bare `runsc` without
+// --platform, so the Hurd default must select it for any container to run.
+const defaultPlatform = "machtrap"
+
 // unsupportedFlagValue reports whether setting flag name to val is
 // unsupported on this OS. Unsupported bundle values are skipped with
 // a warning instead of failing config validation.
