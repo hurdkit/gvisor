@@ -89,19 +89,28 @@ func StartSignalForwarding(handler func(linux.Signal)) func() {
 		sigchan := make(chan os.Signal, 1)
 		sigchans = append(sigchans, sigchan)
 
-		// SIGURG is used by Go's runtime scheduler.
-		if sig == int(linux.SIGURG) {
+		hostSig, ok := hostSignalForLinux(linux.Signal(sig))
+		if !ok {
+			// No host equivalent (e.g. SIGSTKFLT on GNU/Hurd).
+			continue
+		}
+		// SIGURG is used by Go's runtime scheduler. Compare host
+		// values: on hosts whose numbering differs from Linux
+		// (GNU/Hurd SIGURG is 16, Linux SIGSTKFLT), a Linux-number
+		// comparison would subscribe to the runtime's preemption
+		// signal and forward it into the sandbox.
+		if hostSig == hostunix.SIGURG {
 			continue
 		}
 		// SIGPIPE is received when sending to disconnected host pipes/sockets.
-		if sig == int(linux.SIGPIPE) {
+		if hostSig == hostunix.SIGPIPE {
 			continue
 		}
 		// SIGCHLD is received when a child of the forwarding process exits.
-		if sig == int(linux.SIGCHLD) {
+		if hostSig == hostunix.SIGCHLD {
 			continue
 		}
-		signal.Notify(sigchan, hostunix.Signal(sig))
+		signal.Notify(sigchan, hostSig)
 	}
 	// Start up our listener.
 	go handleSignals(sigchans, handler, stop, done) // S/R-SAFE: synchronized by Kernel.extMu.
