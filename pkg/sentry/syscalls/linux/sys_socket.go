@@ -831,8 +831,23 @@ func recvSingleMsg(t *kernel.Task, s socket.Socket, msgPtr hostarch.Addr, flags 
 		return 0, err
 	}
 
+	// A NULL msg_control (or msg_name) pointer overrides the
+	// corresponding length: Linux treats the buffer as absent
+	// regardless of the length field. Without this, non-zero
+	// lengths with NULL pointers take the slow path and fail
+	// copying control data to address 0 (EFAULT) instead of
+	// reporting MSG_CTRUNC.
+	controlLen := msg.ControlLen
+	if msg.Control == 0 {
+		controlLen = 0
+	}
+	nameLen := msg.NameLen
+	if msg.Name == 0 {
+		nameLen = 0
+	}
+
 	// Fast path when no control message nor name buffers are provided.
-	if msg.ControlLen == 0 && msg.NameLen == 0 {
+	if controlLen == 0 && nameLen == 0 {
 		n, mflags, _, _, cms, err := s.RecvMsg(t, dst, int(flags), haveDeadline, deadline, false, 0)
 		if !cms.Unix.Empty() {
 			mflags |= linux.MSG_CTRUNC
@@ -848,20 +863,27 @@ func recvSingleMsg(t *kernel.Task, s socket.Socket, msgPtr hostarch.Addr, flags 
 				return 0, err
 			}
 		}
+		if msg.ControlLen != 0 {
+			// Control data was dropped (NULL msg_control, above):
+			// Linux reports msg_controllen == 0.
+			if _, err := primitive.CopyUint64Out(t, msgPtr+controlLenOffset, 0); err != nil {
+				return 0, err
+			}
+		}
 
 		return uintptr(n), nil
 	}
 
-	if msg.ControlLen > maxControlLen {
+	if controlLen > maxControlLen {
 		return 0, linuxerr.ENOBUFS
 	}
-	n, mflags, sender, senderLen, cms, e := s.RecvMsg(t, dst, int(flags), haveDeadline, deadline, msg.NameLen != 0, msg.ControlLen)
+	n, mflags, sender, senderLen, cms, e := s.RecvMsg(t, dst, int(flags), haveDeadline, deadline, nameLen != 0, controlLen)
 	defer cms.Release(t)
 	if e != nil {
 		return 0, linuxerr.ConvertIntr(e.ToError(), linuxerr.ERESTARTSYS)
 	}
 
-	controlData := make([]byte, 0, msg.ControlLen)
+	controlData := make([]byte, 0, controlLen)
 	controlData = control.PackControlMessages(t, cms, controlData)
 
 	if cr, ok := s.(transport.Credentialer); ok && cr.Passcred() {
@@ -879,7 +901,7 @@ func recvSingleMsg(t *kernel.Task, s socket.Socket, msgPtr hostarch.Addr, flags 
 	}
 
 	// Copy the address to the caller.
-	if msg.NameLen != 0 {
+	if nameLen != 0 {
 		if err := writeAddress(t, sender, senderLen, hostarch.Addr(msg.Name), hostarch.Addr(msgPtr+nameLenOffset)); err != nil {
 			return 0, err
 		}
