@@ -342,6 +342,11 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	mapped, err := hostunix.MachVMMap(task, uint64(addr), length, 0, false,
 		obj, fr.Start, copyObj, prot, hostunix.VMProtAll, hostunix.VMInheritNone)
 	if err != nil {
+		// The range was deallocated above to force fixed-address
+		// semantics; it is now a hole. The next fault in this
+		// range retries MapFile and reinstalls, so this is
+		// self-healing, but log loudly for diagnosis.
+		log.Warningf("machtrap: vm_map at %#x len %#x failed after deallocate: %v", addr, length, err)
 		return err
 	}
 	if mapped != uint64(addr) {

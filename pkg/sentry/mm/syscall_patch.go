@@ -127,26 +127,6 @@ func patchSyscallRange(ctx context.Context, m *MemoryManager, ar hostarch.AddrRa
 	return nil
 }
 
-// syscallCandidateBad linear-sweeps buf with insnLen64 and returns a
-// mask marking offsets strictly inside a decoded instruction (i.e.
-// not at an instruction start). Bytes the sweep cannot decode are
-// treated as single-byte instructions, so the sweep always
-// terminates and resynchronizes at the next byte.
-func syscallCandidateBad(buf []byte) []bool {
-	bad := make([]bool, len(buf))
-	for i := 0; i < len(buf); {
-		n := insnLen64(buf[i:])
-		if n <= 0 {
-			n = 1
-		}
-		for j := i + 1; j < i+n && j < len(buf); j++ {
-			bad[j] = true
-		}
-		i += n
-	}
-	return bad
-}
-
 // insnLen64 returns the length of the first x86-64 instruction in
 // b, or 0 if b does not start a valid instruction. It implements
 // only the length-relevant parts of the encoding: legacy prefixes,

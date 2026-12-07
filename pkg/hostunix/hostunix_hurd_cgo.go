@@ -297,18 +297,29 @@ func mknodat(dirfd int, path string, mode uint32, dev uint64) error {
 }
 
 // Futimens wraps libc futimens (no stdlib export on Hurd).
+// An empty times slice means UTIME_NOW for both timestamps
+// (NULL pointer), matching utimensat semantics.
 func Futimens(fd int, times []Timespec) error {
-	if e := C.hu_futimens(C.int(fd), (*C.struct_timespec)(unsafe.Pointer(&times[0]))); e != 0 {
+	var p *C.struct_timespec
+	if len(times) > 0 {
+		p = (*C.struct_timespec)(unsafe.Pointer(&times[0]))
+	}
+	if e := C.hu_futimens(C.int(fd), p); e != 0 {
 		return libcErrno(e)
 	}
 	return nil
 }
 
 // Utimensat wraps libc utimensat (no stdlib export on Hurd).
+// An empty times slice means UTIME_NOW for both timestamps.
 func Utimensat(dirfd int, path string, times []Timespec, flags int) error {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
-	if e := C.hu_utimensat(C.int(dirfd), cpath, (*C.struct_timespec)(unsafe.Pointer(&times[0])), C.int(flags)); e != 0 {
+	var p *C.struct_timespec
+	if len(times) > 0 {
+		p = (*C.struct_timespec)(unsafe.Pointer(&times[0]))
+	}
+	if e := C.hu_utimensat(C.int(dirfd), cpath, p, C.int(flags)); e != 0 {
 		return libcErrno(e)
 	}
 	return nil
