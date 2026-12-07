@@ -790,8 +790,41 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 
 		switch excType {
 		case hostunix.MachExcBadInstruction:
-			// Candidate Linux syscall: positive rax.
-			if isSyscallTrap(ac, code) {
+			// Classify by instruction bytes near rip (read
+			// rip-5..rip+7 in the suspended guest task). Mach
+			// delivers #UD, #GP and unmasked FP exceptions here
+			// with codes that do not reliably distinguish them
+			// (code=1 for #UD/#XM/syscall alike; code=13 observed
+			// for #GP from hlt/in), so bytes are the primary signal:
+			//   - 0f05 at rip-2: real syscall insn, rip advanced.
+			//   - 0f0b at rip: loader-patched syscall site, rip at insn.
+			//     (Genuine UD2 is byte-identical and is dispatched as a
+			//     syscall for any rax: bounded divergence from Linux
+			//     SIGILL, same class as the historical rax<512 case.)
+			//   - SSE arithmetic (0F 5C..5F ending at rip): unmasked
+			//     FP exception -> SIGFPE.
+			//   - code==13: #GP (hlt, in/out) -> SIGSEGV.
+			// Byte classification runs before the rax range check so
+			// syscall(-1) and other out-of-range numbers at patched
+			// sites dispatch to the kernel (ENOSYS) instead of dying
+			// with SIGILL. When the byte read fails, fall back to
+			// isSyscallTrap (previous behavior).
+			var (
+				b          []byte
+				isSyscall  bool
+				isPatched  bool
+				isSSEArith bool
+			)
+			if task, terr := as.taskPort(); terr == nil {
+				if bb, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-5, 12); rerr == nil && len(bb) >= 12 {
+					b = bb
+					// bb[0]=rip-5 ... bb[5]=rip ... bb[11]=rip+6.
+					isSyscall = bb[3] == 0x0f && bb[4] == 0x05
+					isPatched = bb[5] == 0x0f && bb[6] == 0x0b
+					isSSEArith = isSSEArithmeticEnd(bb)
+				}
+			}
+			if isSyscall || isPatched || (b == nil && isSyscallTrap(ac, code)) {
 				// A syscall trap proves the guest made progress
 				// since any previous fault; forget the previous
 				// fault so faultAccessType's repeat-fault write
@@ -804,57 +837,29 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 				c.mu.Unlock()
 				// Orig_rax carries the number for SyscallNo().
 				ac.Regs.Orig_rax = ac.Regs.Rax
-				// A real syscall instruction reports rip already
-				// advanced past the 2-byte insn. Loader-patched
-				// UD2 sites report rip at the insn and need the
-				// same +2 adjustment the kernel applies for real
-				// syscalls. Distinguish by reading the bytes at
-				// rip-2..rip+2 in the suspended guest task. If
-				// the read fails, fall back to the unpatched
-				// interpretation (rip already advanced).
-				if task, terr := as.taskPort(); terr == nil {
-					if b, rerr := hostunix.MachVMRead(task, uint64(ac.Regs.Rip)-2, 4); rerr == nil && len(b) >= 4 {
-						// In loader-patched ranges every syscall
-						// site was rewritten to UD2, so 0f05 at
-						// rip-2 unambiguously means an unpatched
-						// (e.g. JIT-generated) syscall insn whose
-						// rip is already advanced. Check it first.
-						if b[0] == 0x0f && b[1] == 0x05 {
-							// Real syscall insn: no adjustment.
-						} else if b[2] == 0x0f && b[3] == 0x0b {
-							ac.Regs.Rip += 2
-						} else {
-							// Neither a syscall insn nor a patched
-							// site (bytes are some other bad insn
-							// that isSyscallTrap misclassified on rax
-							// alone). Deliver SIGILL instead of
-							// dispatching a bogus syscall, which
-							// would resume at the same rip and
-							// re-trap here forever. Note a genuine
-							// UD2 is byte-identical to a patched
-							// site and takes the branch above: with
-							// rax < 512 it is indistinguishable from
-							// a patched syscall and is dispatched as
-							// one (bounded divergence from Linux
-							// SIGILL, no hang).
-							_ = p.sendReply(msg, retHandled)
-							si := &linux.SignalInfo{Signo: int32(linux.SIGILL)}
-							si.Code = 1 // ILL_ILLOPC
-							si.SetAddr(uint64(ac.Regs.Rip))
-							return si, hostarch.NoAccess, platform.ErrContextSignal
-						}
-					}
+				if isPatched {
+					ac.Regs.Rip += 2
 				}
 				_ = p.sendReply(msg, retHandled)
 				return nil, hostarch.NoAccess, nil
 			}
-			// Real bad instruction -> SIGILL (resume at same rip;
-			// kernel signal setup will adjust if handler exists,
-			// otherwise task exits).
 			_ = p.sendReply(msg, retHandled)
-			si := &linux.SignalInfo{Signo: int32(linux.SIGILL)}
-			si.Code = 1 // ILL_ILLOPC
+			si := &linux.SignalInfo{}
 			si.SetAddr(uint64(ac.Regs.Rip))
+			switch {
+			case code == 13:
+				// #GP: hlt, in/out and other privileged instructions
+				// at CPL3 report SIGSEGV on Linux.
+				si.Signo = int32(linux.SIGSEGV)
+				si.Code = 2 // SEGV_ACCERR
+			case isSSEArith:
+				// Unmasked SSE arithmetic exception (#XM).
+				si.Signo = int32(linux.SIGFPE)
+				si.Code = 1 // FPE_FLTDIV (approximation)
+			default:
+				si.Signo = int32(linux.SIGILL)
+				si.Code = 1 // ILL_ILLOPC
+			}
 			return si, hostarch.NoAccess, platform.ErrContextSignal
 
 		case hostunix.MachExcBadAccess:
@@ -928,6 +933,39 @@ func (c *taskContext) suspendThread(th hostunix.MachPort) {
 // rip — diverging from Linux SIGILL, but only for crafted code.
 // Acceptable for B1; B2/loader can refine with vm_read of insn bytes
 // at rip-2 when needed.
+// isSSEArithmeticEnd reports whether an SSE arithmetic
+// instruction (0F 5C..5F: subps/addps/mulps/divps and their
+// scalar/packed-double forms, with optional F2/F3/66 prefix or
+// REX) ends at rip (bb[5] in a window starting at rip-5) or
+// starts at rip. Mach reports rip after the faulting instruction
+// for some #XM traps and at it for others, so check both.
+// Layouts ending at rip:
+//   0F 5x ModRM          (bb[2]=0F, bb[3]=5x)
+//   prefix/REX 0F 5x ModRM (bb[1]=0F, bb[2]=5x)
+// Layouts starting at rip:
+//   0F 5x ModRM          (bb[5]=0F, bb[6]=5x)
+//   prefix 0F 5x ModRM   (bb[6]=0F, bb[7]=5x)
+// Such instructions only trap here when the corresponding FP
+// exception is unmasked, hence SIGFPE.
+func isSSEArithmeticEnd(bb []byte) bool {
+	if len(bb) < 8 {
+		return false
+	}
+	if bb[2] == 0x0f && bb[3] >= 0x5c && bb[3] <= 0x5f {
+		return true
+	}
+	if bb[1] == 0x0f && bb[2] >= 0x5c && bb[2] <= 0x5f {
+		return true
+	}
+	if bb[5] == 0x0f && bb[6] >= 0x5c && bb[6] <= 0x5f {
+		return true
+	}
+	if bb[6] == 0x0f && bb[7] >= 0x5c && bb[7] <= 0x5f {
+		return true
+	}
+	return false
+}
+
 func isSyscallTrap(ac *arch.Context64, code int32) bool {
 	if code != 1 {
 		return false
