@@ -99,8 +99,10 @@ const (
 
 // platformImpl implements platform.Platform.
 type platformImpl struct {
-	platform.NoCPUPreemptionDetection
-	platform.NoCPUNumbers
+	// currentCtx is the context currently inside Switch (at most
+	// one, due to excMu serialization), targeted by PreemptCPU /
+	// PreemptAllCPUs. Set under excMu; read via atomic load.
+	currentCtx atomic.Pointer[taskContext]
 
 	// excPort is the receive port for guest exception messages,
 	// shared by all address spaces of this platform instance.
@@ -235,11 +237,39 @@ func (c *taskContext) NotifyInterrupt() {
 	c.interrupted.Store(true)
 }
 
-// PreemptCPU implements platform.Platform (unsupported).
-func (p *platformImpl) PreemptCPU(int32) error { return ErrNotImplemented }
+// DetectsCPUPreemption implements platform.Platform. Switch
+// returns ErrContextCPUPreempted both on quantum expiry and on
+// explicit PreemptCPU/PreemptAllCPUs requests, which is exactly
+// the signal the kernel's rseq abort logic keys on.
+func (p *platformImpl) DetectsCPUPreemption() bool { return true }
 
-// PreemptAllCPUs implements platform.Platform (unsupported).
-func (p *platformImpl) PreemptAllCPUs() error { return ErrNotImplemented }
+// HasCPUNumbers implements platform.Platform. Machtrap reports
+// CPU numbers (all contexts report CPU 0 via LastCPUNumber; the
+// guest VM is single-vCPU in practice, and serialized Switch
+// makes per-CPU identity unobservable). Returning true enables
+// rseq (RSeqAvailable requires DetectsCPUPreemption plus CPU
+// numbers or host cores).
+func (p *platformImpl) HasCPUNumbers() bool { return true }
+
+// PreemptCPU implements platform.Platform. With serialized
+// Switch there is at most one running context; preempt it.
+func (p *platformImpl) PreemptCPU(cpu int32) error {
+	if cpu < 0 || int(cpu) >= p.NumCPUs() {
+		return fmt.Errorf("machtrap: PreemptCPU out of range cpu %d", cpu)
+	}
+	if c := p.currentCtx.Load(); c != nil {
+		c.preempt()
+	}
+	return nil
+}
+
+// PreemptAllCPUs implements platform.Platform.
+func (p *platformImpl) PreemptAllCPUs() error {
+	if c := p.currentCtx.Load(); c != nil {
+		c.preempt()
+	}
+	return nil
+}
 
 // GlobalMemoryBarrier implements platform.Platform.
 func (p *platformImpl) GlobalMemoryBarrier() error { return ErrNotImplemented }
@@ -468,6 +498,9 @@ type taskContext struct {
 	platform    *platformImpl
 	interrupt   interrupt.Forwarder
 	interrupted atomic.Bool
+	// preempted is set by platform PreemptCPU/PreemptAllCPUs to
+	// make Switch return ErrContextCPUPreempted (rseq abort path).
+	preempted atomic.Bool
 
 	// thread is the Mach thread currently bound to this context
 	// (0 == none). Guarded by platform.excMu during Switch; read by
@@ -647,6 +680,8 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 	p := c.platform
 	p.excMu.Lock()
 	defer p.excMu.Unlock()
+	p.currentCtx.Store(c)
+	defer p.currentCtx.CompareAndSwap(c, nil)
 
 	as, ok := mm.AddressSpace().(*addressSpace)
 	if !ok {
@@ -679,7 +714,11 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 		var err error
 		preSuspended := false
 		interrupted := c.interrupted.Swap(false)
-		quantumExpired := !interrupted && time.Since(resumeTime) > switchQuantum
+		// Explicit preemption (PreemptCPU/membarrier) shares the
+		// quantum-expiry return path: park with ErrContextCPUPreempted
+		// so the kernel aborts any rseq critical section.
+		preempted := c.preempted.Swap(false)
+		quantumExpired := !interrupted && (preempted || time.Since(resumeTime) > switchQuantum)
 		if interrupted || quantumExpired {
 			// Interrupt requested. Suspend first, then check the
 			// port: a trap that raced with the interrupt may have
@@ -914,7 +953,14 @@ func (c *taskContext) Interrupt() {
 }
 
 // Preempt implements platform.Context.Preempt.
-func (c *taskContext) Preempt() {}
+func (c *taskContext) Preempt() { c.preempt() }
+
+// preempt requests that Switch return ErrContextCPUPreempted at
+// the next poll slice (rseq abort / membarrier semantics).
+func (c *taskContext) preempt() {
+	c.preempted.Store(true)
+	c.interrupt.NotifyInterrupt()
+}
 
 // Release implements platform.Context.Release. Terminates the Mach
 // thread if bound; the task itself is owned by the address space.
