@@ -350,7 +350,7 @@ func Load(ctx context.Context, args LoadArgs, extraAuxv []arch.AuxEntry, vdso *V
 	// MemoryManager, which copy-on-writes private executable pages
 	// into anonymous copies; the backing files are not modified.
 	if sp, ok := args.MemoryManager.AddressSpace().(platform.SyscallPatchingAddressSpace); ok && sp.RequiresSyscallPatching() {
-		if err := patchSyscallInstructions(ctx, args.MemoryManager, loaded.execRanges); err != nil {
+		if err := mm.PatchSyscallInstructions(ctx, args.MemoryManager, loaded.execRanges); err != nil {
 			return ImageInfo{}, nil, false, syserr.NewDynamic(fmt.Sprintf("failed to patch syscall instructions: %v", err), syserr.FromError(err).ToLinux())
 		}
 		args.StartupTimeline.Reached("syscall instructions patched")

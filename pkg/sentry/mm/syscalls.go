@@ -21,11 +21,13 @@ import (
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/futex"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
 // HandleUserFault handles an application page fault. sp is the faulting
@@ -174,7 +176,41 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		mm.mappingMu.Unlock()
 	}
 
+	mm.maybePatchSyscallInstructions(ctx, ar, opts)
+
 	return ar.Start, nil
+}
+
+// maybePatchSyscallInstructions rewrites syscall instructions to
+// UD2 in a freshly installed private executable file mapping when
+// the platform requires it (see platform.SyscallPatchingAddressSpace).
+// This covers libraries the guest dynamic loader mmaps after the
+// initial image load, which the loader-time patch pass in
+// loader.Load cannot see. Anonymous executable mappings (JIT
+// output) have no backing file to scan and are left unpatched:
+// their syscall instructions trap normally except for syscall
+// number 0 on such platforms. Patching is best-effort after a
+// successful install: failures are logged, not returned, because
+// the mapping is already visible to the guest.
+func (mm *MemoryManager) maybePatchSyscallInstructions(ctx context.Context, ar hostarch.AddrRange, opts memmap.MMapOpts) {
+	if mm.as == nil || opts.Mappable == nil || !opts.Private || !opts.Perms.Execute {
+		return
+	}
+	sp, ok := mm.as.(platform.SyscallPatchingAddressSpace)
+	if !ok || !sp.RequiresSyscallPatching() {
+		return
+	}
+	// Bound the work: executable mappings of library segments are
+	// a few MiB; a huge exec mapping is not a library and scanning
+	// it would blow the sentry's memory budget for no benefit.
+	const maxPatchLength = 256 << 20
+	if opts.Length > maxPatchLength {
+		log.Warningf("mm: skipping syscall patching for oversized executable mapping (%#x bytes)", opts.Length)
+		return
+	}
+	if err := PatchSyscallInstructions(ctx, mm, []hostarch.AddrRange{ar}); err != nil {
+		log.Warningf("mm: failed to patch syscall instructions in mapping [%#x, %#x): %v", ar.Start, ar.End, err)
+	}
 }
 
 // populateVMA obtains pmas for addresses in ar in the given vma, and maps them

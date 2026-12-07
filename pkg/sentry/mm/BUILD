@@ -143,6 +143,7 @@ go_library(
         "shm.go",
         "special_mappable.go",
         "special_mappable_refs.go",
+        "syscall_patch.go",
         "syscalls.go",
         "vma.go",
         "vma_set.go",
