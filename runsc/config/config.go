@@ -1512,11 +1512,6 @@ type Overlay2 struct {
 	size string
 }
 
-func defaultOverlay2() *Overlay2 {
-	// Rootfs overlay is enabled by default and backed by a file in rootfs itself.
-	return &Overlay2{rootMount: true, subMounts: false, medium: SelfOverlay}
-}
-
 func setOverlay2Err(v string) error {
 	return fmt.Errorf("expected format is --overlay2={mount}:{medium}[,size={size}], got %q", v)
 }
