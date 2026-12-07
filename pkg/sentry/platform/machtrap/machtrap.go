@@ -109,8 +109,9 @@ type platformImpl struct {
 
 	// FP state flavor-8 support, probed lazily on first use (see
 	// fpStateSupported). fpCount is the exact Mach state word count
-	// when supported.
+	// when supported. fpProbing guards concurrent probes.
 	fpProbed    atomic.Bool
+	fpProbing   atomic.Bool
 	fpSupported atomic.Bool
 	fpCount     atomic.Uint32
 }
@@ -953,12 +954,27 @@ const (
 // 16-byte xfloat header plus an hw_state of the same size as the
 // XSAVE buffer (both are legacy + header + extended components).
 func (p *platformImpl) fpStateSupported(th hostunix.MachPort, srcLen int) bool {
+	// Fast path after probing. ConcurrencyCount==1 serializes
+	// Switch, so concurrent probing is not expected, but guard
+	// anyway: if another goroutine is probing, report unsupported
+	// for this call rather than racing the stores below.
 	if p.fpProbed.Load() {
 		return p.fpSupported.Load()
 	}
+	if !p.fpProbing.CompareAndSwap(false, true) {
+		return false
+	}
+	defer p.fpProbing.Store(false)
 	count := uint32((machXFloatHdrBytes + srcLen) / 4)
 	buf := make([]byte, int(count)*4)
 	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
+		if isDeadErr(err) {
+			// Transient: the thread tied to this first call died
+			// (e.g. exec teardown). Do not latch unsupported;
+			// retry the probe on a later Switch.
+			return false
+		}
+		p.fpSupported.Store(false)
 		p.fpProbed.Store(true)
 		log.Infof("machtrap: Mach kernel does not expose FP thread state (get_state flavor %d: %v); FP state stays resident in guest threads", machXFloatFlavor, err)
 		return false
@@ -1036,10 +1052,12 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 	clear(dst)
 	hw := buf[machXFloatHdrBytes:]
 	copy(dst, hw)
-	if xsaveCompacted(dst) {
-		// Extended components in dst keep the legacy-clearing
-		// above plus the header copy; Mach non-compacted extended
-		// bytes must not be interpreted as compacted offsets.
+	if xsaveCompacted(hw) {
+		// The Mach buffer's xcomp_bv carries the compacted bit
+		// only if it was copied from a compacted XSAVE buffer by
+		// writeFPState. Extended bytes in the Mach non-compacted
+		// layout must not be interpreted at compacted offsets in
+		// dst; zero them (legacy and header already copied).
 		clear(dst[machXFPExtendedOff:])
 	}
 }

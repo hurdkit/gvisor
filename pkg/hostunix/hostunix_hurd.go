@@ -1670,21 +1670,29 @@ func PidfdOpen(pid int, flags uint) (int, error) {
 	pidfdMu.Lock()
 	pidfdMap[int(r.Fd())] = pid
 	pidfdMu.Unlock()
-	go watchPidExit(pid, w)
+	go watchPidExit(pid, r, w)
 	return int(r.Fd()), nil
 }
 
-func watchPidExit(pid int, w *os.File) {
+func watchPidExit(pid int, r, w *os.File) {
+	defer func() {
+		// The caller owns r, which may be closed (via
+		// hostunix.Close) while copies of it live on in child
+		// processes (fd-parking). The watcher therefore cannot
+		// stop merely because this process closed r: its lifetime
+		// is the target's lifetime. It owns w and the pidfdMap
+		// entry; closing w wakes pollers on r (EOF/HUP).
+		pidfdMu.Lock()
+		delete(pidfdMap, int(r.Fd()))
+		pidfdMu.Unlock()
+		_ = w.Close()
+	}()
 	for {
 		time.Sleep(50 * time.Millisecond)
-		err := syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			break
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
 		}
 	}
-	// Process gone: closing the write end wakes pollers (POLLIN via
-	// EOF translation in Poll, or POLLHUP directly).
-	_ = w.Close()
 }
 
 func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error {
