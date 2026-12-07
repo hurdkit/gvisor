@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	runtimedebug "runtime/debug"
 	"strconv"
@@ -2406,7 +2407,18 @@ func (l *Loader) WaitExit() linux.WaitStatus {
 	// Wait for container.
 	l.k.WaitExited()
 
-	return l.k.GlobalInit().ExitStatus()
+	ws := l.k.GlobalInit().ExitStatus()
+	// Persist the root container exit status for non-parent
+	// observers (e.g. a conmon watcher calling `runsc wait` after
+	// this process exits, where the in-memory fallback status is
+	// unavailable). Best-effort: failure only degrades that path.
+	if l.root.conf != nil && l.root.conf.RootDir != "" && l.sandboxID != "" {
+		p := filepath.Join(l.root.conf.RootDir, l.sandboxID+".exitstatus")
+		if err := os.WriteFile(p, []byte(strconv.Itoa(int(ws))), 0o644); err != nil {
+			log.Warningf("WaitExit: persisting exit status to %q: %v", p, err)
+		}
+	}
+	return ws
 }
 
 func newRootNetworkNamespace(conf *config.Config, clock tcpip.Clock, userns *auth.UserNamespace, uid uniqueid.Provider) (*inet.Namespace, error) {

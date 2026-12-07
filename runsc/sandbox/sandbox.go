@@ -1931,6 +1931,17 @@ func (s *Sandbox) Wait(cid string) (hostunix.WaitStatus, error) {
 		if s.NoRootContainer && s.IsRootContainer(cid) {
 			return hostunix.WaitStatus(0), nil
 		}
+		// The sentry persists the root container exit status before
+		// exiting (see Loader.WaitExit); a non-parent waiter (e.g.
+		// conmon) can recover it from there even though the sandbox
+		// process is gone.
+		if s.IsRootContainer(cid) {
+			if b, err := os.ReadFile(filepath.Join(s.rootDir, s.ID+".exitstatus")); err == nil {
+				if code, aerr := strconv.Atoi(strings.TrimSpace(string(b))); aerr == nil {
+					return hostunix.WaitStatus(code), nil
+				}
+			}
+		}
 		return hostunix.WaitStatus(0), fmt.Errorf("sandbox no longer running and its exit status is unavailable")
 	}
 
