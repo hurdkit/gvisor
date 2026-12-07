@@ -426,8 +426,8 @@ func vmProt(at hostarch.AccessType) int {
 type taskContext struct {
 	platform.NoCPUNumbers
 
-	platform *platformImpl
-	interrupt interrupt.Forwarder
+	platform    *platformImpl
+	interrupt   interrupt.Forwarder
 	interrupted atomic.Bool
 
 	// thread is the Mach thread currently bound to this context
@@ -435,15 +435,22 @@ type taskContext struct {
 	// Interrupt via atomic load only for presence checks.
 	thread atomic.Value // hostunix.MachPort
 
+	// threadAS is the address space thread belongs to. Set under
+	// excMu by ensureThread; validated on every Switch so a stale
+	// binding (e.g. an address-space switch that bypassed
+	// PrepareExecve) recreates the thread in the right task
+	// instead of writing state into a foreign task.
+	threadAS atomic.Pointer[addressSpace]
+
 	// savedRegs holds the last pulled full register state, used by
 	// PullFullState to satisfy the post-Switch contract. Switch is
 	// eager (fills ac on every return), so PullFullState is a no-op
 	// after the first Switch; before any Switch it must still work
 	// (kernel calls it before first run only when haveSyscallReturn,
 	// which implies a Switch already happened).
-	mu sync.Mutex
+	mu            sync.Mutex
 	lastFaultAddr hostarch.Addr
-	lastFaultIP hostarch.Addr
+	lastFaultIP   hostarch.Addr
 }
 
 // threadPort returns the bound Mach thread, or MachPortNull.
@@ -462,7 +469,17 @@ func (c *taskContext) bindThread(p hostunix.MachPort) {
 // suspended one on first use. Caller holds platform.excMu.
 func (c *taskContext) ensureThread(as *addressSpace, ac *arch.Context64) (hostunix.MachPort, error) {
 	if th := c.threadPort(); th != hostunix.MachPortNull {
-		return th, nil
+		if c.threadAS.Load() == as {
+			return th, nil
+		}
+		// Stale binding from another address space (PrepareExecve
+		// normally releases it first; treat any survivor as a
+		// programming error, release it, and recreate).
+		log.Warningf("machtrap: discarding thread bound to foreign address space")
+		_ = hostunix.MachThreadTerminate(th)
+		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
+		c.thread.Store(hostunix.MachPortNull)
+		c.threadAS.Store(nil)
 	}
 	th, err := hostunix.MachThreadCreate(as.task)
 	if err != nil {
@@ -473,6 +490,7 @@ func (c *taskContext) ensureThread(as *addressSpace, ac *arch.Context64) (hostun
 		return hostunix.MachPortNull, err
 	}
 	c.bindThread(th)
+	c.threadAS.Store(as)
 	return th, nil
 }
 
@@ -530,14 +548,14 @@ func (c *taskContext) ensureThread(as *addressSpace, ac *arch.Context64) (hostun
 // blocking?? That would be wrong: entry resume must happen exactly
 // once per entry to match the extra suspend from the previous exit.
 // First entry: thread created suspended (count=1 from create).
-// Entry resume -> 0 (running). Exit: suspend ->1, reply->0?? 
+// Entry resume -> 0 (running). Exit: suspend ->1, reply->0??
 // Hmm reply decrements the *exception* suspension. Net model:
 //
-//   create: count=1 (suspended)
-//   entry: resume -> 0 running
-//   fault: kernel stops thread (count conceptually 1, awaiting reply)
-//   exit: explicit suspend -> 2; reply handled -> 1 (still stopped)
-//   next entry: resume -> 0 running. Consistent!
+//	create: count=1 (suspended)
+//	entry: resume -> 0 running
+//	fault: kernel stops thread (count conceptually 1, awaiting reply)
+//	exit: explicit suspend -> 2; reply handled -> 1 (still stopped)
+//	next entry: resume -> 0 running. Consistent!
 //
 // For interrupt returns (no exception received), thread is still
 // running when we return... Interrupt path: we cannot leave it
@@ -549,7 +567,7 @@ func (c *taskContext) ensureThread(as *addressSpace, ac *arch.Context64) (hostun
 // code always resumes once. For the exception-exit path we left
 // count=1; for interrupt path count=1 too. Unified: every exit
 // leaves count=1 (suspended); every entry resumes once. First
-// entry: create count=1, entry resume ->0. 
+// entry: create count=1, entry resume ->0.
 //
 // Edge: signal return where kernel decides to deliver signal and
 // modify ac (sigframe): next entry writes new regs then resumes —
@@ -650,6 +668,25 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 							// Real syscall insn: no adjustment.
 						} else if b[2] == 0x0f && b[3] == 0x0b {
 							ac.Regs.Rip += 2
+						} else {
+							// Neither a syscall insn nor a patched
+							// site (bytes are some other bad insn
+							// that isSyscallTrap misclassified on rax
+							// alone). Deliver SIGILL instead of
+							// dispatching a bogus syscall, which
+							// would resume at the same rip and
+							// re-trap here forever. Note a genuine
+							// UD2 is byte-identical to a patched
+							// site and takes the branch above: with
+							// rax < 512 it is indistinguishable from
+							// a patched syscall and is dispatched as
+							// one (bounded divergence from Linux
+							// SIGILL, no hang).
+							_ = p.sendReply(msg, retHandled)
+							si := &linux.SignalInfo{Signo: int32(linux.SIGILL)}
+							si.Code = 1 // ILL_ILLOPC
+							si.SetAddr(uint64(ac.Regs.Rip))
+							return si, hostarch.NoAccess, platform.ErrContextSignal
 						}
 					}
 				}
@@ -770,6 +807,7 @@ func (c *taskContext) Release() {
 		_ = hostunix.MachThreadTerminate(th)
 		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
 		c.thread.Store(hostunix.MachPortNull)
+		c.threadAS.Store(nil)
 	}
 }
 
@@ -796,6 +834,7 @@ func (c *taskContext) PrepareExecve() {
 		_ = hostunix.MachThreadTerminate(th)
 		_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), th)
 		c.thread.Store(hostunix.MachPortNull)
+		c.threadAS.Store(nil)
 	}
 }
 
@@ -1066,7 +1105,7 @@ func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) err
 	// and stale Mach bytes must never be interpreted as guest state.
 	clear(hw[machXFPLegacyBytes:])
 	copy(hw, src) // legacy + header; extended handled below
-	if !xsaveCompacted(src) {
+	if !xsaveCompacted(src) && len(src) > machXFPExtendedOff {
 		copy(hw[machXFPExtendedOff:], src[machXFPExtendedOff:])
 	}
 	return hostunix.MachThreadSetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), count)
