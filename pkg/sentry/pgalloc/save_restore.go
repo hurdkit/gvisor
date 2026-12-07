@@ -600,6 +600,14 @@ func (f *MemoryFile) newHostFileDataSeeker() *hostFileDataSeeker {
 	if f.opts.DiskBackedFile && !f.seekDataReportsDirtyPages() {
 		return nil
 	}
+	// Probe SEEK_DATA support. Some hosts (e.g. Hurd) reject SEEK_DATA
+	// with EINVAL even on memfd/tmpfs backing files, which take the
+	// non-disk-backed path above without the allowlist check. ENXIO
+	// (no data at or after offset 0) means the operation is supported.
+	if _, err := hostunix.Seek(f.FD(), 0, hostunix.SEEK_DATA); err != nil && err != hostunix.ENXIO {
+		log.Warningf("MemoryFile(%p): SEEK_DATA unsupported (%v), scanning all pages", f, err)
+		return nil
+	}
 	return &hostFileDataSeeker{fd: f.FD(), size: f.TotalSize()}
 }
 

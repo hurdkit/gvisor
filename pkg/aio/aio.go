@@ -150,12 +150,51 @@ func (q *GoQueue) workerMain() {
 		case r := <-q.requests:
 			var n int
 			var e error
-			buf := unsafe.Slice((*byte)(unsafe.Pointer(r.Buf)), int(r.Len))
 			switch r.Op {
-			case OpRead, OpReadv:
+			case OpRead:
+				buf := unsafe.Slice((*byte)(unsafe.Pointer(r.Buf)), int(r.Len))
 				n, e = hostunix.Pread(int(r.FD), buf, r.Off)
-			case OpWrite, OpWritev:
+			case OpWrite:
+				buf := unsafe.Slice((*byte)(unsafe.Pointer(r.Buf)), int(r.Len))
 				n, e = hostunix.Pwrite(int(r.FD), buf, r.Off)
+			case OpReadv:
+				// r.Buf points to an array of r.Len iovecs. Transfer
+				// each iovec in order at advancing offsets; stop at
+				// the first short transfer or error, matching
+				// readv(2) semantics that callers' retry logic
+				// (DropFirst) relies on.
+				iovecs := unsafe.Slice((*hostunix.Iovec)(unsafe.Pointer(r.Buf)), int(r.Len))
+				off := r.Off
+				for _, iov := range iovecs {
+					if iov.Len == 0 {
+						continue
+					}
+					buf := unsafe.Slice(iov.Base, int(iov.Len))
+					var m int
+					m, e = hostunix.Pread(int(r.FD), buf, off)
+					n += m
+					off += int64(m)
+					if e != nil || m < len(buf) {
+						break
+					}
+				}
+			case OpWritev:
+				// As OpReadv, but transferring out of each iovec.
+				iovecs := unsafe.Slice((*hostunix.Iovec)(unsafe.Pointer(r.Buf)), int(r.Len))
+				off := r.Off
+				for _, iov := range iovecs {
+					if iov.Len == 0 {
+						continue
+					}
+					buf := unsafe.Slice(iov.Base, int(iov.Len))
+					var m int
+					m, e = hostunix.Pwrite(int(r.FD), buf, off)
+					n += m
+					off += int64(m)
+					if e != nil || m < len(buf) {
+						break
+					}
+				}
 			default:
 				panic(fmt.Sprintf("unknown op %v", r.Op))
 			}
