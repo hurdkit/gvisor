@@ -247,7 +247,7 @@ func (e *connectionedEndpoint) Close(ctx context.Context) {
 	switch {
 	case e.Connected():
 		e.peer.CloseSend()
-		e.receiver.CloseRecv()
+		closeReceiverPeerClosed(e.receiver)
 		// Still have unread data? If yes, we set this into the write
 		// end so that the peer can get ECONNRESET) when it does read.
 		if e.receiver.RecvQueuedSize() > 0 {

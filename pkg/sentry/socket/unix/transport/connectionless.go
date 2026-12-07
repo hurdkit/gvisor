@@ -66,7 +66,7 @@ func (e *connectionlessEndpoint) Close(ctx context.Context) {
 		e.path = ""
 	}
 
-	e.receiver.CloseRecv()
+	closeReceiverPeerClosed(e.receiver)
 	r := e.receiver
 	e.receiver = nil
 	e.Unlock()

@@ -520,6 +520,28 @@ func (q *queueReceiver) CloseRecv() {
 	q.readQueue.Close()
 }
 
+// closeRecvPeerClosed is CloseRecv for endpoint close(2): it also
+// records that the peer is gone entirely (not merely shut down),
+// so datagram senders report ECONNREFUSED instead of EPIPE.
+func (q *queueReceiver) closeRecvPeerClosed() {
+	q.readQueue.MarkPeerClosed()
+	q.readQueue.Close()
+}
+
+// closeReceiverPeerClosed applies closeRecvPeerClosed to r when r
+// is queue-backed; other Receiver implementations (host-backed)
+// keep plain CloseRecv semantics.
+func closeReceiverPeerClosed(r Receiver) {
+	switch r := r.(type) {
+	case *queueReceiver:
+		r.closeRecvPeerClosed()
+	case *streamQueueReceiver:
+		r.closeRecvPeerClosed()
+	default:
+		r.CloseRecv()
+	}
+}
+
 // IsRecvClosed implements Receiver.IsRecvClosed.
 func (q *queueReceiver) IsRecvClosed() bool {
 	return q.readQueue.isClosed()
@@ -826,6 +848,11 @@ func (e *queueSender) Passcred() bool {
 	return e.endpoint.Passcred()
 }
 
+// Type returns the type of the endpoint this Sender sends into.
+func (e *queueSender) Type() linux.SockType {
+	return e.endpoint.Type()
+}
+
 // GetLocalAddress implements Sender.GetLocalAddress.
 func (e *queueSender) GetLocalAddress() (Address, tcpip.Error) {
 	return e.endpoint.GetLocalAddress()
@@ -847,7 +874,18 @@ func (e *queueSender) Send(ctx context.Context, data [][]byte, c ControlMessages
 		truncate = true
 	}
 
-	return e.writeQueue.Enqueue(ctx, data, c, from, discardEmpty, truncate)
+	n, notify, err := e.writeQueue.Enqueue(ctx, data, c, from, discardEmpty, truncate)
+	// Linux reports ECONNREFUSED when writing to a datagram peer
+	// that was closed with close(2), and EPIPE for peer read
+	// shutdowns and for stream/seqpacket peers. The queue marks
+	// the close(2) case via peerClosed. Unknown socket types are
+	// datagram-like on Linux (only stream and seqpacket are not).
+	if err == syserr.ErrClosedForSend && e.writeQueue.isPeerClosed() {
+		if t := e.endpoint.Type(); t != linux.SOCK_STREAM && t != linux.SOCK_SEQPACKET {
+			err = syserr.ErrConnectionRefused
+		}
+	}
+	return n, notify, err
 }
 
 // NotifyDataReady implements Sender.NotifyDataReady.

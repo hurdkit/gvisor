@@ -38,7 +38,12 @@ type queue struct {
 
 	mu       queueMutex `state:"nosave"`
 	closed   atomicbitops.Bool
-	unread   bool
+	// peerClosed distinguishes endpoint close() from
+	// shutdown(SHUT_RD): both close the queue, but Linux reports
+	// ECONNREFUSED for sends to a closed datagram peer and EPIPE
+	// after a read shutdown.
+	peerClosed atomicbitops.Bool
+	unread     bool
 	used     int64
 	limit    int64
 	dataList messageList
@@ -58,6 +63,17 @@ func (q *queue) Close() {
 
 func (q *queue) isClosed() bool {
 	return q.closed.Load()
+}
+
+// MarkPeerClosed records that the reading endpoint was closed
+// (close(2)), as opposed to shut down for reading. Senders use it
+// to choose ECONNREFUSED over EPIPE for datagram sockets.
+func (q *queue) MarkPeerClosed() {
+	q.peerClosed.Store(true)
+}
+
+func (q *queue) isPeerClosed() bool {
+	return q.peerClosed.Load()
 }
 
 // Reset empties the queue and Releases all of the Entries.
