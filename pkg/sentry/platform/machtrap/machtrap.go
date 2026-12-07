@@ -940,11 +940,15 @@ func (c *taskContext) suspendThread(th hostunix.MachPort) {
 // starts at rip. Mach reports rip after the faulting instruction
 // for some #XM traps and at it for others, so check both.
 // Layouts ending at rip:
-//   0F 5x ModRM          (bb[2]=0F, bb[3]=5x)
-//   prefix/REX 0F 5x ModRM (bb[1]=0F, bb[2]=5x)
+//
+//	0F 5x ModRM          (bb[2]=0F, bb[3]=5x)
+//	prefix/REX 0F 5x ModRM (bb[1]=0F, bb[2]=5x)
+//
 // Layouts starting at rip:
-//   0F 5x ModRM          (bb[5]=0F, bb[6]=5x)
-//   prefix 0F 5x ModRM   (bb[6]=0F, bb[7]=5x)
+//
+//	0F 5x ModRM          (bb[5]=0F, bb[6]=5x)
+//	prefix 0F 5x ModRM   (bb[6]=0F, bb[7]=5x)
+//
 // Such instructions only trap here when the corresponding FP
 // exception is unmasked, hence SIGFPE.
 func isSSEArithmeticEnd(bb []byte) bool {
