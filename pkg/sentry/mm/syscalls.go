@@ -181,6 +181,40 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 	return ar.Start, nil
 }
 
+// MaybePatchExecRange rewrites syscall instructions to UD2 in an
+// executable range when the platform requires it (see
+// platform.SyscallPatchingAddressSpace). It is the shared hook for
+// transitions that make guest bytes executable after the initial
+// load: fresh private executable file mappings (libraries the guest
+// dynamic loader mmaps at runtime) and mprotect-to-exec transitions
+// (JIT output). Patching is best-effort: failures are logged, not
+// returned, because the mapping is already visible to the guest.
+//
+// Anonymous mappings that are executable from creation and written
+// afterwards (RWX JIT buffers filled after mmap) are not covered:
+// there is no later transition to hook, and their syscall
+// instructions trap normally except for syscall number 0.
+func (mm *MemoryManager) MaybePatchExecRange(ctx context.Context, ar hostarch.AddrRange) {
+	if mm.as == nil {
+		return
+	}
+	sp, ok := mm.as.(platform.SyscallPatchingAddressSpace)
+	if !ok || !sp.RequiresSyscallPatching() {
+		return
+	}
+	// Bound the work: executable mappings of library segments are
+	// a few MiB; a huge exec mapping is not a library and scanning
+	// it would blow the sentry's memory budget for no benefit.
+	const maxPatchLength = 256 << 20
+	if ar.Length() > maxPatchLength {
+		log.Warningf("mm: skipping syscall patching for oversized executable range (%#x bytes)", ar.Length())
+		return
+	}
+	if err := PatchSyscallInstructions(ctx, mm, []hostarch.AddrRange{ar}); err != nil {
+		log.Warningf("mm: failed to patch syscall instructions in range [%#x, %#x): %v", ar.Start, ar.End, err)
+	}
+}
+
 // maybePatchSyscallInstructions rewrites syscall instructions to
 // UD2 in a freshly installed private executable file mapping when
 // the platform requires it (see platform.SyscallPatchingAddressSpace).
@@ -193,24 +227,10 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 // successful install: failures are logged, not returned, because
 // the mapping is already visible to the guest.
 func (mm *MemoryManager) maybePatchSyscallInstructions(ctx context.Context, ar hostarch.AddrRange, opts memmap.MMapOpts) {
-	if mm.as == nil || opts.Mappable == nil || !opts.Private || !opts.Perms.Execute {
+	if opts.Mappable == nil || !opts.Private || !opts.Perms.Execute {
 		return
 	}
-	sp, ok := mm.as.(platform.SyscallPatchingAddressSpace)
-	if !ok || !sp.RequiresSyscallPatching() {
-		return
-	}
-	// Bound the work: executable mappings of library segments are
-	// a few MiB; a huge exec mapping is not a library and scanning
-	// it would blow the sentry's memory budget for no benefit.
-	const maxPatchLength = 256 << 20
-	if opts.Length > maxPatchLength {
-		log.Warningf("mm: skipping syscall patching for oversized executable mapping (%#x bytes)", opts.Length)
-		return
-	}
-	if err := PatchSyscallInstructions(ctx, mm, []hostarch.AddrRange{ar}); err != nil {
-		log.Warningf("mm: failed to patch syscall instructions in mapping [%#x, %#x): %v", ar.Start, ar.End, err)
-	}
+	mm.MaybePatchExecRange(ctx, ar)
 }
 
 // populateVMA obtains pmas for addresses in ar in the given vma, and maps them

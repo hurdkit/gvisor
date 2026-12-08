@@ -204,6 +204,19 @@ func Mprotect(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintpt
 		Write:   linux.PROT_WRITE&prot != 0,
 		Execute: linux.PROT_EXEC&prot != 0,
 	}, linux.PROT_GROWSDOWN&prot != 0)
+	if err == nil && linux.PROT_EXEC&prot != 0 {
+		// Making a range executable exposes any syscall
+		// instructions already written there (JIT output) to
+		// execution; patch them on platforms that require it.
+		// Best-effort: the protection change already succeeded.
+		// MProtect requires a page-aligned addr and rounds the
+		// length up; patch the same page-aligned range.
+		if ar, ok := args[0].Pointer().ToRange(length); ok {
+			if end, ok := ar.End.RoundUp(); ok {
+				t.MemoryManager().MaybePatchExecRange(t, hostarch.AddrRange{Start: ar.Start, End: end})
+			}
+		}
+	}
 	return 0, nil, err
 }
 

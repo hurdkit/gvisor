@@ -336,9 +336,13 @@ func (as *addressSpace) taskPort() (hostunix.MachPort, error) {
 // through sentry-internal mappings, matching MAP_SHARED
 // semantics mm expects. Writable anonymous pages (stack, COW
 // copies) are zero-initialized or filled by the Sentry into the
-// tmpfile, which WT objects do page in correctly. Writable
-// shared mappings of read-only host files would still read zeros
-// for their initial content; accepting that limitation for B1.
+// tmpfile, which WT objects do page in correctly. Write perms
+// only reach here for genuinely shared-writable segments:
+// mm clears Write for COW segments, and sys_mmap rejects
+// MAP_SHARED|PROT_WRITE on non-writable files with EACCES, so a
+// WT mapping over a read-only host fd cannot arise (verified by
+// guest probe: shared-write content and write-through on O_RDWR
+// files match Linux, EACCES preserved).
 //
 // Read-only mappings of pgalloc files (tmpfs and anonymous pages
 // the Sentry filled) also use the writable shared object:
