@@ -16,17 +16,17 @@
 
 package config
 
-// defaultOverlay2 keeps the self-backed rootfs overlay on Hurd.
+// defaultOverlay2 disables the rootfs overlay by default on Hurd.
 //
-// The overlay upper is a sandbox tmpfs backed by a filestore
-// file in the rootfs; guest writes work in-session. Persistence
-// of guest writes to the host rootfs directory (needed by
-// podman commit/build, which diff the host dir) additionally
-// requires extracting the upper via `runsc tar rootfs-upper`,
-// or fixing direct-gofer creation (lisafs OpenCreate currently
-// fails/hangs on Hurd root dirs -- verified in-guest). Until
-// then, Hurd keeps upstream's self default so containers run
-// correctly even though committed layers miss guest writes.
+// With donation disabled (lisafs_donate_hurd.go), direct gofer
+// writes through the RPC path persist to the host rootfs dir --
+// verified in-guest (manual runsc lifecycle + podman detached
+// write land in the container layer dir). The self-backed
+// overlay upper is sandbox-private tmpfs: guest writes work
+// in-session but never reach the host dir, which breaks podman
+// commit/build (layer diffed from host dir). Direct writes
+// match vfs container semantics, so Hurd defaults to no overlay.
+// Users may opt in explicitly with --overlay2.
 func defaultOverlay2() *Overlay2 {
-	return &Overlay2{rootMount: true, subMounts: false, medium: SelfOverlay}
+	return &Overlay2{}
 }

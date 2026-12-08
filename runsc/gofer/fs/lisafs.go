@@ -721,13 +721,13 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 
 	hostFDToDonate := -1
 	switch {
-	case ftype == hostunix.S_IFREG:
+	case ftype == hostunix.S_IFREG && donateHostFDs:
 		// Best effort to donate file to the Sentry (for performance only).
 		hostFDToDonate, _ = hostunix.Dup(openHostFD)
 
-	case ftype == hostunix.S_IFIFO,
-		ftype == hostunix.S_IFCHR,
-		fd.isMountPoint && impl.config.DonateMountPointFD:
+	case donateHostFDs && (ftype == hostunix.S_IFIFO ||
+		ftype == hostunix.S_IFCHR ||
+		(fd.isMountPoint && impl.config.DonateMountPointFD)):
 
 		// Pipes and character devices (which only get here when
 		// --character-device-policy allows passthrough) can block indefinitely
@@ -794,8 +794,10 @@ func (fd *controlFDLisa) OpenCreate(mode linux.FileMode, uid lisafs.UID, gid lis
 	// to-be-donated FD. Eat the error if one occurs, it is better to have an FD
 	// without a host FD, than failing the Open attempt.
 	hostOpenFD := -1
-	if dupFD, err := hostunix.Dup(newFD.hostFD); err == nil {
-		hostOpenFD = dupFD
+	if donateHostFDs {
+		if dupFD, err := hostunix.Dup(newFD.hostFD); err == nil {
+			hostOpenFD = dupFD
+		}
 	}
 
 	return childFD.FD(), childStat, newFD.FD(), hostOpenFD, nil
