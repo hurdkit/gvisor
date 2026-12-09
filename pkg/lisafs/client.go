@@ -32,6 +32,13 @@ const (
 	// fdsToCloseBatchSize is the number of closed FDs batched before an Close
 	// RPC is made to close them all. fdsToCloseBatchSize is immutable.
 	fdsToCloseBatchSize = 100
+
+	// watchdogPollTimeoutNsec bounds each watchdog poll so the
+	// loop re-checks the closing flag periodically; Hurd poll
+	// may never wake for a locally shut-down socket (see
+	// watchdog). 100ms keeps teardown latency low at
+	// negligible idle cost (10 wakeups/sec/client).
+	watchdogPollTimeoutNsec = 100 * 1000 * 1000
 )
 
 // Client helps manage a connection to the lisafs server and pass messages
@@ -194,14 +201,30 @@ func (c *Client) watchdog() {
 	// (masked-wakeup pacing) keeps this re-poll loop cheap
 	// (~100/sec worst case) when a dead peer leaves the fd
 	// permanently ready, instead of busy-spinning.
+	//
+	// The poll carries a timeout because Hurd poll may not
+	// wake at all for a locally shut-down socket: Close()
+	// shutdown()s the socket and waits for this goroutine,
+	// so without periodic wakeups to re-check the closing
+	// flag, teardown parks forever in watchdogWg.Wait
+	// (captured goroutine dump, boot46). On timeout (n==0)
+	// loop unless closing; real events keep upstream
+	// semantics.
+	timeout := &hostunix.Timespec{Sec: 0, Nsec: watchdogPollTimeoutNsec}
 	for {
-		n, err := hostunix.Ppoll(events, nil, nil)
+		n, err := hostunix.Ppoll(events, timeout, nil)
 		if err == hostunix.EINTR || err == hostunix.EAGAIN {
 			continue
 		}
 		if err != nil {
 			log.Warningf("lisafs.Client.watch(): %v", err)
 			break
+		}
+		if n == 0 {
+			if c.closing.Load() {
+				break
+			}
+			continue
 		}
 		if n != 1 {
 			log.Warningf("lisafs.Client.watch(): got %d events, wanted 1", n)
