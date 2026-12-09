@@ -183,8 +183,17 @@ func (c *Client) watchdog() {
 		}
 		if err != nil {
 			log.Warningf("lisafs.Client.watch(): %v", err)
-		} else if n != 1 {
+			break
+		}
+		if n != 1 {
 			log.Warningf("lisafs.Client.watch(): got %d events, wanted 1", n)
+			break
+		}
+		if !c.sockClosed(events[0]) {
+			// Spurious wakeup (Hurd reports POLLIN for live
+			// traffic even under HUP-only interest; see
+			// sockClosed). Keep watching.
+			continue
 		}
 		break
 	}

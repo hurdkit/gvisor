@@ -42,6 +42,15 @@ type sockCommunicator struct {
 	fdTracker
 	sock *unet.Socket
 	buf  []byte
+
+	// pushback holds bytes and FDs consumed by the watchdog's
+	// close probe (watchdog_hurd.go) before any reader claimed
+	// them. readFrom drains pushback before socket reads so the
+	// probe is transparent to the protocol. Hurd only; empty on
+	// other platforms. Guarded by Client.sockMu (the probe and
+	// all socket reads hold it via acquireCommunicator).
+	pushback []byte
+	pushFDs  []int
 }
 
 var _ Communicator = (*sockCommunicator)(nil)
@@ -157,7 +166,7 @@ func writeTo(sock *unet.Socket, iovec [][]byte, dataLen int, fds []int) error {
 // fds with any donated FDs. Payloads larger than maxPayloadLen are rejected
 // before any buffer is allocated for them.
 func (s *sockCommunicator) rcvMsg(wantFDs uint8, maxPayloadLen uint32) (MID, uint32, error) {
-	fds, err := readFrom(s.sock, s.buf[:sockHeaderLen], wantFDs)
+	fds, err := s.readFrom(s.buf[:sockHeaderLen], wantFDs)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -177,7 +186,7 @@ func (s *sockCommunicator) rcvMsg(wantFDs uint8, maxPayloadLen uint32) (MID, uin
 		return 0, 0, fmt.Errorf("payload too large: %d bytes, max %d", header.payloadLen, maxPayloadLen)
 	}
 
-	if _, err := readFrom(s.sock, s.PayloadBuf(header.payloadLen), 0); err != nil {
+	if _, err := s.readFrom(s.PayloadBuf(header.payloadLen), 0); err != nil {
 		return 0, 0, err
 	}
 
@@ -185,15 +194,26 @@ func (s *sockCommunicator) rcvMsg(wantFDs uint8, maxPayloadLen uint32) (MID, uin
 }
 
 // readFrom fills the passed buffer with data from the socket. It also returns
-// any donated FDs.
-func readFrom(sock *unet.Socket, buf []byte, wantFDs uint8) ([]int, error) {
+// any donated FDs. Watchdog pushback (Hurd probe bytes) is drained
+// first; its FDs ride along with the first real socket read's FDs.
+func (s *sockCommunicator) readFrom(buf []byte, wantFDs uint8) ([]int, error) {
+	sock := s.sock
+	var fds []int
+	if len(s.pushback) > 0 {
+		n := copy(buf, s.pushback)
+		s.pushback = s.pushback[n:]
+		fds = append(fds, s.pushFDs...)
+		s.pushFDs = nil
+		if n == len(buf) {
+			return fds, nil
+		}
+		buf = buf[n:]
+		wantFDs = 0
+	}
 	r := sock.Reader(true)
 	r.EnableFDs(int(wantFDs))
 
-	var (
-		fds    []int
-		fdInit bool
-	)
+	var fdInit bool
 	n := len(buf)
 	for got := 0; got < n; {
 		cur, err := r.ReadVec([][]byte{buf[got:]})
@@ -205,10 +225,11 @@ func readFrom(sock *unet.Socket, buf []byte, wantFDs uint8) ([]int, error) {
 		}
 
 		if !fdInit && cur > 0 {
-			fds, err = r.ExtractFDs()
+			gotFDs, err := r.ExtractFDs()
 			if err != nil {
 				return nil, err
 			}
+			fds = append(fds, gotFDs...)
 
 			fdInit = true
 			r.EnableFDs(0)

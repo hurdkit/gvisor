@@ -98,13 +98,17 @@ static int hu_fallocate(int fd, int mode, off_t off, off_t len) {
 	return posix_fallocate(fd, off, len);
 }
 static int hu_peek_eof(int fd) {
-	// Returns 1 if peer closed (peek recv = 0), 0 if data/EAGAIN.
-	// WARNING: a peek recv with no control buffer consumes any
-	// pending SCM_RIGHTS on Hurd pflocal sockets. Only call this
-	// on fds where FIONREAD is unavailable (non-sockets).
-	char c;
-	ssize_t r = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
-	if (r == 0) return 1;
+	// Never peek: Hurd pflocal destroys pending SCM_RIGHTS on any
+	// MSG_PEEK recv, with or without a control buffer (verified
+	// in-guest: peek-with-control also steals the rights, and the
+	// real recv then gets controllen=0). Lisafs transports FDs
+	// over stream sockets, so a peek corrupts donation and wedges
+	// the peer. Report "not EOF": Poll then leaves unrequested
+	// wakeups masked, and callers that need close notification
+	// must poll POLLIN and confirm EOF with a real recv (see
+	// lisafs watchdog), which Hurd pflocal does distinguish
+	// (EAGAIN live vs 0 closed, verified in-guest).
+	(void)fd;
 	return 0;
 }
 static int hu_fionread(int fd, int *avail) {
@@ -181,30 +185,22 @@ func pollReadable(fd int) bool {
 	return n > 0 && pfd.revents&0x1 != 0
 }
 
-// pollEOF reports whether fd is at EOF: poll says readable
-// but FIONREAD reports no queued data. A single observation
-// races with a concurrent reader: data drained before the
-// FIONREAD sample, then new data arriving before the confirm
-// poll, would falsely look like EOF. Requiring two
-// consecutive (FIONREAD==0 and readable) observations makes
-// a false EOF practically impossible, while a truly closed
-// peer stays readable with FIONREAD==0 indefinitely. When
-// FIONREAD is unavailable (non-socket fds, which carry no
-// SCM_RIGHTS to steal), fall back to the MSG_PEEK test.
+// pollEOF reports whether fd is at EOF. Hurd offers no
+// non-consuming distinguisher: poll reports POLLIN for both
+// data and peer-close (SO_ERROR and revents HUP/ERR are equally
+// uninformative, verified in-guest), FIONREAD fails with
+// ENOTTY on sockets, and any MSG_PEEK destroys pending
+// SCM_RIGHTS. FIONREAD success (regular files) still proves
+// data presence. Otherwise report "not EOF" so live traffic
+// never masquerades as HUP; HUP-only callers must instead
+// include POLLIN in their interest set (readable covers both
+// data and close on Hurd) and confirm close with a real recv.
 func pollEOF(fd int) bool {
 	var avail C.int
-	if C.hu_fionread(C.int(fd), &avail) != 0 {
-		return C.hu_peek_eof(C.int(fd)) != 0
+	if C.hu_fionread(C.int(fd), &avail) == 0 {
+		return avail == 0
 	}
-	for round := 0; round < 2; round++ {
-		if avail != 0 || !pollReadable(fd) {
-			return false
-		}
-		if C.hu_fionread(C.int(fd), &avail) != 0 {
-			return false
-		}
-	}
-	return avail == 0
+	return C.hu_peek_eof(C.int(fd)) != 0
 }
 
 // Poll wraps libc poll. Hurd poll quirk: requesting only
@@ -224,9 +220,11 @@ func Poll(fds []PollFd, timeout int) (int, error) {
 		cfds[i].events = C.short(p.Events) | 0x1 // POLLIN (see above)
 	}
 	// Loop: Hurd poll returns POLLIN for both data and EOF.
-	// If caller didn't request IN, distinguish via FIONREAD:
-	// avail>0 means data (mask out, keep waiting); avail==0
-	// means EOF (translate to HUP if requested).
+	// If caller didn't request IN, pollEOF decides: FIONREAD
+	// proves data on regular files; on sockets nothing can
+	// distinguish, so wakeups map to the requested HUP bit
+	// (callers treat HUP as "check the fd", never as proof of
+	// close, and real readers handle live traffic themselves).
 	deadline := int64(-1)
 	if timeout >= 0 {
 		deadline = nowMillis() + int64(timeout)
