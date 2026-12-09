@@ -95,6 +95,23 @@ func openVirtualSymlinkFD(lstat func(*Stat_t) error, readlink func() (string, er
 	return fd, nil
 }
 
+// openVirtualStatFD builds a virtual fd for a non-regular file
+// Hurd cannot open() at all (bound Unix sockets): an O_PATH
+// handle only needs stat identity, so register an lstat snapshot
+// on a /dev/null placeholder. Same contract as symlinks above.
+func openVirtualStatFD(lstat func(*Stat_t) error) (int, error) {
+	var st Stat_t
+	if err := lstat(&st); err != nil {
+		return -1, err
+	}
+	fd, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
+	if err != nil {
+		return -1, err
+	}
+	registerVirtualFD(fd, virtualFDInfo{stat: st})
+	return fd, nil
+}
+
 // openWithoutNoFollow retries open without O_NOFOLLOW (dropping
 // the symlink protection an O_PATH handle does not need).
 // O_NONBLOCK is added for the attempt so opening a FIFO cannot

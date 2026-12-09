@@ -819,8 +819,11 @@ func Open(path string, mode int, perm uint32) (int, error) {
 			})
 		}
 		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
-			// Hurd rejects O_NOFOLLOW opens of FIFOs with
-			// EACCES; an O_PATH handle does not need it.
+			// Hurd rejects O_NOFOLLOW opens of FIFOs and sockets
+			// with EACCES; an O_PATH handle does not need it.
+			// Sockets cannot be opened at all (ENXIO territory on
+			// Linux for plain open, but O_PATH must succeed), so
+			// fall back to a virtual fd carrying the lstat.
 			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
 				return syscall.Open(path, f, perm)
 			}, flags, func() bool {
@@ -828,6 +831,17 @@ func Open(path string, mode int, perm uint32) (int, error) {
 				return syscall.Lstat(path, &nst) == nil && nst.Mode&S_IFIFO != 0
 			}); err2 == nil {
 				return fd2, nil
+			}
+			var nst Stat_t
+			if lerr := syscall.Lstat(path, &nst); lerr == nil && nst.Mode&S_IFSOCK != 0 {
+				clean := flags &^ syscall.O_NOFOLLOW &^ syscall.O_NONBLOCK
+				if clean&0x3 == 0 {
+					clean |= syscall.O_RDONLY
+				}
+				_ = clean
+				return openVirtualStatFD(func(st *Stat_t) error {
+					return syscall.Lstat(path, st)
+				})
 			}
 		}
 	}
@@ -874,6 +888,17 @@ func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 				return syscall.Fstatat(dirfd, path, &nst, AT_SYMLINK_NOFOLLOW) == nil && nst.Mode&S_IFIFO != 0
 			}); err2 == nil {
 				return fd2, nil
+			}
+			// Sockets: Hurd cannot open() a bound socket at all;
+			// an O_PATH handle only needs stat identity, so use a
+			// virtual fd with an lstat snapshot (see Open).
+			var nst Stat_t
+			if lerr := syscall.Fstatat(dirfd, path, &nst, AT_SYMLINK_NOFOLLOW); lerr == nil && nst.Mode&S_IFSOCK != 0 {
+				// Capture dirfd/path for the snapshot closure.
+				dfd, p := dirfd, path
+				return openVirtualStatFD(func(st *Stat_t) error {
+					return syscall.Fstatat(dfd, p, st, AT_SYMLINK_NOFOLLOW)
+				})
 			}
 		}
 	}
@@ -1039,7 +1064,24 @@ func Readlink(path string) (string, error) {
 
 func Chmod(path string, mode uint32) error { return syscall.Chmod(path, mode) }
 
-func Fchmod(fd int, mode uint32) error { return syscall.Fchmod(fd, mode) }
+func Fchmod(fd int, mode uint32) error {
+	if err := syscall.Fchmod(fd, mode); err != nil {
+		if e, ok := err.(syscall.Errno); ok && e == syscall.EOPNOTSUPP {
+			// Hurd cannot fchmod a socket (nor a FIFO): the mode
+			// is fixed at creation. gofer BindAt fchmods before
+			// bind so the bound file carries the requested mode;
+			// on Hurd accept the default (0777 & ~umask) instead
+			// of failing the whole bind. Only sockets/FIFOs hit
+			// this; regular files fchmod fine.
+			var st Stat_t
+			if ferr := syscall.Fstat(fd, &st); ferr == nil && st.Mode&S_IFMT == S_IFSOCK {
+				return nil
+			}
+		}
+		return err
+	}
+	return nil
+}
 
 func Chown(path string, uid int, gid int) error { return syscall.Chown(path, uid, gid) }
 
