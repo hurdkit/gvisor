@@ -66,6 +66,31 @@ while IFS= read -r f; do
 done < <(git log --name-only --pretty=format: "$BASE..hurd" | sort -u)
 echo "   pruned $deleted files"
 
+# Reconcile content: files touched on hurd that *still exist* in HEAD
+# must match HEAD exactly. The AM overlay above only copies files
+# whose content changed between BASE and HEAD in the A/M sense; a
+# diagnostic patch committed and later reset away leaves HEAD
+# identical to BASE for that file, so the overlay never re-copies
+# it and the stale patched copy keeps shipping. Observed: DIAG
+# prints in kernel/task_stop.go (calling ThreadID while
+# maybeBeginVforkStop holds owner.mu.Lock deadlocked every vfork
+# that lost the exec race) survived in the export tree long after
+# the diag commits were reset. Overlay every touched file that
+# exists in HEAD, skipping the export-only materialized fixups.
+echo "== reconciling export files touched on hurd to HEAD content"
+reconciled=0
+while IFS= read -r f; do
+    case "$f" in
+        *_autogen.go|*_go_proto/*|*_asm_impl_*.s|*.tmpl.s) continue ;;
+    esac
+    if git cat-file -e "hurd:$f" 2>/dev/null; then
+        mkdir -p "$EXPORT/$(dirname "$f")"
+        git show "hurd:$f" > "$EXPORT/$f"
+        reconciled=$((reconciled + 1))
+    fi
+done < <(git log --name-only --pretty=format: "$BASE..hurd" | sort -u)
+echo "   reconciled $reconciled files"
+
 # --- export-only fixups -------------------------------------------------
 # Master *.tmpl.s sources must not enter the export tree: the export
 # materializes them as *_asm_impl_*.s with offsets substituted. A
