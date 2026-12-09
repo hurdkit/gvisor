@@ -1503,6 +1503,32 @@ const (
 	xcompCompactedBit = uint64(1) << 63
 )
 
+// fpExtendedDiverges reports whether src's extended XSAVE
+// components (past the 512-byte legacy area) are nonzero or the
+// header claims extended state, i.e. XRSTOR seeding is needed.
+// A zeroed/default extended area needs only the FXRSTOR path.
+func fpExtendedDiverges(src []byte) bool {
+	if len(src) <= machXFPLegacyBytes {
+		return false
+	}
+	// Header xstate_bv bits 2.. (AVX and wider) set?
+	if len(src) >= machXFPLegacyBytes+8 {
+		bv := uint64(src[machXFPLegacyBytes]) | uint64(src[machXFPLegacyBytes+1])<<8 |
+			uint64(src[machXFPLegacyBytes+2])<<16 | uint64(src[machXFPLegacyBytes+3])<<24 |
+			uint64(src[machXFPLegacyBytes+4])<<32 | uint64(src[machXFPLegacyBytes+5])<<40 |
+			uint64(src[machXFPLegacyBytes+6])<<48 | uint64(src[machXFPLegacyBytes+7])<<56
+		if bv&^uint64(0x3) != 0 {
+			return true
+		}
+	}
+	for _, b := range src[machXFPExtendedOff:] {
+		if b != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // defaultFPImage is the canonical untouched-FPU state (hardware
 // FXSAVE defaults captured from a fresh fpu.State), substituted
 // when the Mach kernel reports an all-zero FP save area for a
@@ -1704,6 +1730,29 @@ const fpScratchBase = 0x0000600000000000
 // until an XRSTOR path is probed on GNU Mach.
 var fpSeedStub = []byte{0x48, 0x0F, 0xAE, 0x08, 0xCC}
 
+// fpSeedStubX is the XRSTOR64 stub run in the guest thread to
+// install extended FP state: mov $0x7,%eax; xor %edx,%edx;
+// xrstor64 (%rbx); int3. Probed on the guest host (FX-8350, AVX
+// present): xrstor64 with EAX=EDX=0 restores nothing (the
+// zero mask selects no components), while EAX=0x7,EDX=0 with a
+// valid non-compacted buffer restores YMM state correctly,
+// natively and under machtrap. EAX=0x7 selects x87+SSE+AVX;
+// wider masks (ZMM/opmask bits 5-7) fault on this CPU without
+// AVX-512, so they are masked out by fpExtendedMask below.
+var fpSeedStubX = []byte{
+	0xB8, 0x07, 0x00, 0x00, 0x00, // mov $7, %eax
+	0x31, 0xD2,                     // xor %edx, %edx
+	0x48, 0x0F, 0xAE, 0x2B,         // xrstor64 (%rbx)
+	0xCC,                           // int3
+}
+
+// fpXstateBufPages is the number of scratch pages the XRSTOR
+// image may span. The guest fpu.State is sized by the host CPU
+// (832B on the FX-8350: 512 legacy + 64 header + 256 YMM), well
+// within one page, but size the buffer for larger XSAVE areas
+// (ZMM/opmask runs to ~2.7KB) so seeding stays correct there.
+const fpXstateBufPages = 4
+
 // fpScratch ensures the platform FP seed backing file exists and
 // returns its write-object port. GNU Mach rejects vm_write to
 // anonymous objects in another task (EINVAL, probed) and vm_map
@@ -1727,13 +1776,17 @@ func (p *platformImpl) fpScratch() (hostunix.MachPort, error) {
 	if err != nil {
 		return fail(fmt.Errorf("fp scratch create: %w", err))
 	}
-	if err := f.Truncate(2 * hostarch.PageSize); err != nil {
+	if err := f.Truncate((1 + fpXstateBufPages) * hostarch.PageSize); err != nil {
 		f.Close()
 		return fail(fmt.Errorf("fp scratch truncate: %w", err))
 	}
 	if _, err := f.WriteAt(fpSeedStub, 0); err != nil {
 		f.Close()
 		return fail(fmt.Errorf("fp scratch stub write: %w", err))
+	}
+	if _, err := f.WriteAt(fpSeedStubX, int64(hostarch.PageSize)); err != nil {
+		f.Close()
+		return fail(fmt.Errorf("fp scratch xstub write: %w", err))
 	}
 	// The mapping keeps the object alive; unlink so no litter
 	// remains if the Sentry dies.
@@ -1776,18 +1829,25 @@ func (c *taskContext) seedFPState(th hostunix.MachPort, src []byte) error {
 	if err != nil {
 		return err
 	}
-	// Ensure scratch pages are mapped at fpScratchBase with the
-	// stub intact. Fast path: previous mapping still verifies.
+	// Scratch layout in the backing file (1 stub page + buffer
+	// pages): [0] FXRSTOR stub, [1] XRSTOR stub, [2..] buffer.
+	// Existing deployments mapped only 2 pages (stub+legacy
+	// buffer); the buffer now starts at page 2 so the XRSTOR
+	// stub has its own page without aliasing the buffer.
+	bufOff := int64(2 * hostarch.PageSize)
+	scratchPages := uint64(2 + fpXstateBufPages)
 	ensureScratch := func() error {
 		if as.fpStubAddr == fpScratchBase {
 			if b, rerr := hostunix.MachVMRead(task, as.fpStubAddr, uint64(len(fpSeedStub))); rerr == nil && bytes.Equal(b, fpSeedStub) {
-				return nil
+				if b2, rerr2 := hostunix.MachVMRead(task, as.fpStubAddr+hostarch.PageSize, uint64(len(fpSeedStubX))); rerr2 == nil && bytes.Equal(b2, fpSeedStubX) {
+					return nil
+				}
 			}
 		}
 		// (Re)map: clear any occupant first (vm_map fixed fails
 		// on occupied ranges on GNU Mach).
-		_ = hostunix.MachVMDeallocate(task, fpScratchBase, 2*hostarch.PageSize)
-		base, err := hostunix.MachVMMap(task, fpScratchBase, 2*hostarch.PageSize, 0, false,
+		_ = hostunix.MachVMDeallocate(task, fpScratchBase, scratchPages*hostarch.PageSize)
+		base, err := hostunix.MachVMMap(task, fpScratchBase, scratchPages*hostarch.PageSize, 0, false,
 			obj, 0, false, hostunix.VMProtAll, hostunix.VMProtAll, hostunix.VMInheritNone)
 		if err != nil {
 			return fmt.Errorf("seed scratch map: %w", err)
@@ -1796,17 +1856,28 @@ func (c *taskContext) seedFPState(th hostunix.MachPort, src []byte) error {
 			return fmt.Errorf("seed scratch map at %#x, want %#x", base, uint64(fpScratchBase))
 		}
 		as.fpStubAddr = base
-		as.fpBufAddr = base + hostarch.PageSize
+		as.fpBufAddr = base + 2*hostarch.PageSize
 		return nil
 	}
 	if err := ensureScratch(); err != nil {
 		return err
 	}
-	// Stage the legacy image in the buffer page.
-	img := make([]byte, machXFPLegacyBytes)
+	// Stage the image in the buffer pages. Extended components
+	// beyond the legacy area are seeded via XRSTOR (EAX=7 mask
+	// covers x87+SSE+AVX); with no extended divergence the
+	// legacy image alone suffices for FXRSTOR, but the full
+	// buffer is staged either way so one code path serves both.
+	img := make([]byte, fpXstateBufPages*hostarch.PageSize)
 	copy(img, src)
-	if _, err := p.fpScratchFile.WriteAt(img, int64(hostarch.PageSize)); err != nil {
+	if _, err := p.fpScratchFile.WriteAt(img, bufOff); err != nil {
 		return fmt.Errorf("seed buf write: %w", err)
+	}
+	useX := fpExtendedDiverges(src)
+	stubAddr := as.fpStubAddr
+	stubLen := uint64(len(fpSeedStub))
+	if useX {
+		stubAddr = as.fpStubAddr + hostarch.PageSize
+		stubLen = uint64(len(fpSeedStubX))
 	}
 	// Save current GPR state, point rip/rax at the stub, run to
 	// the int3, then restore. Mirrors the Switch suspend model:
@@ -1821,9 +1892,10 @@ func (c *taskContext) seedFPState(th hostunix.MachPort, src []byte) error {
 		return err
 	}
 	st := saved
-	st.RIP = as.fpStubAddr
+	st.RIP = stubAddr
 	st.RAX = as.fpBufAddr
-	st.RCX = as.fpStubAddr + uint64(len(fpSeedStub)) - 1 // int3 rip for sanity checks
+	st.RBX = as.fpBufAddr
+	st.RCX = stubAddr + stubLen - 1 // int3 rip for sanity checks
 	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&st), hostunix.MachThreadState64Count); err != nil {
 		if isDeadErr(err) {
 			return errDeadTask
