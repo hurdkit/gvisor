@@ -686,10 +686,17 @@ func (conn *connection) handleInterruptReplyLocked(hdr *linux.FUSEHeaderOut, siz
 	if size != int64(linux.SizeOfFUSEHeaderOut) {
 		return nil, linuxerr.EINVAL
 	}
+	// hdr.Error carries a guest (Linux) errno negated. Compare
+	// against the Linux numbers, not pkg/hostunix: on Hurd the
+	// hostunix constants are Mach error codes (0x400000xx) that
+	// never match a guest reply, which silently broke interrupt
+	// EAGAIN requeue and ENOSYS disable there. Linux numbers are
+	// identical to the hostunix ones on Linux, so this is a
+	// no-op there.
 	switch hdr.Error {
-	case -int32(hostunix.ENOSYS):
+	case -int32(linuxerr.ENOSYS.Errno()):
 		conn.noInterrupt = true
-	case -int32(hostunix.EAGAIN):
+	case -int32(linuxerr.EAGAIN.Errno()):
 		if !fut.interrupted {
 			return nil, linuxerr.EINVAL
 		}
