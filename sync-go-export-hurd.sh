@@ -47,19 +47,24 @@ echo "   copied $copied files"
 # keeps compiling (and shipping) long after the master file is gone.
 # Observed: watchdog_hurd.go deleted in 56335bd07 yet still present
 # in stage t, with client.go still referencing sockClosed only
-# because the stale file happened to define it.
-echo "== propagating hurd deletions since merge-base $BASE"
+# because the stale file happened to define it. A plain BASE..hurd
+# diff-filter=D misses files added AND deleted inside the range
+# (net diff is empty), so prune by existence in the hurd tree:
+# every path ever touched in BASE..hurd that is absent from hurd
+# HEAD must not exist in the export tree.
+echo "== pruning export files deleted on hurd since merge-base $BASE"
 deleted=0
 while IFS= read -r f; do
     case "$f" in
         *_autogen.go|*_go_proto/*) continue ;;
     esac
-    if [ -f "$EXPORT/$f" ]; then
+    if [ -f "$EXPORT/$f" ] && ! git cat-file -e "hurd:$f" 2>/dev/null; then
         rm -f "$EXPORT/$f"
         deleted=$((deleted + 1))
+        echo "   pruned stale $f"
     fi
-done < <(git diff --name-only --diff-filter=D "$BASE..hurd")
-echo "   deleted $deleted files"
+done < <(git log --name-only --pretty=format: "$BASE..hurd" | sort -u)
+echo "   pruned $deleted files"
 
 # --- export-only fixups -------------------------------------------------
 # Master *.tmpl.s sources must not enter the export tree: the export
