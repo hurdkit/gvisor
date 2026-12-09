@@ -126,6 +126,7 @@ func isEpollable(fd int) bool {
 		if hostunix.IsPollable(fd) {
 			return true
 		}
+		diagIsEpollable(fd, err)
 		// This shouldn't happen. If it does, just say file doesn't support epoll.
 		return false
 	}
@@ -137,6 +138,19 @@ func isEpollable(fd int) bool {
 	}
 	err = hostunix.EpollCtl(epollfd, hostunix.EPOLL_CTL_ADD, fd, &event)
 	return err == nil
+}
+
+// diagIsEpollable is TEMPORARY diagnostic instrumentation: records
+// why the poll fallback rejected an fd. Remove before landing.
+func diagIsEpollable(fd int, epollErr error) {
+	fds := []hostunix.PollFd{{Fd: int32(fd), Events: hostunix.POLLIN}}
+	n, perr := hostunix.Poll(fds, 0)
+	flags, ferr := hostunix.FcntlInt(uintptr(fd), hostunix.F_GETFL, 0)
+	msg := fmt.Sprintf("isEpollable fd=%d epollErr=%v pollN=%d pollErr=%v revents=%v getfl=%v ferr=%v\n", fd, epollErr, n, perr, fds[0].Revents, flags, ferr)
+	if f, err := os.OpenFile("/tmp/isepollable-diag.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		_, _ = f.WriteString(msg)
+		_ = f.Close()
+	}
 }
 
 // inode implements kernfs.Inode.
