@@ -806,9 +806,9 @@ func (conn *connection) read(ctx context.Context, dst usermem.IOSequence) (int64
 		// The request is too large so we cannot process it. All requests must be
 		// smaller than the negotiated size as specified by Connection.MaxWrite set
 		// as part of the FUSE_INIT handshake.
-		errno := -int32(hostunix.EIO)
+		errno := -int32(linuxerr.EIO.Errno())
 		if req.hdr.Opcode == linux.FUSE_SETXATTR {
-			errno = -int32(hostunix.E2BIG)
+			errno = -int32(linuxerr.E2BIG.Errno())
 		}
 
 		if err := conn.sendError(ctx, errno, req.hdr.Unique); err != nil {

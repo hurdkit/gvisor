@@ -142,7 +142,7 @@ func (hc *hostConnection) abortPending() {
 		hc.conn.numActiveRequests--
 		fut.hdr = &linux.FUSEHeaderOut{
 			Len:    linux.SizeOfFUSEHeaderOut,
-			Error:  -int32(hostunix.ECONNABORTED),
+			Error:  -int32(linuxerr.ECONNABORTED.Errno()),
 			Unique: id,
 		}
 		close(fut.ch)
