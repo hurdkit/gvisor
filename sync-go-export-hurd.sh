@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Sync /tmp/gvisor-go-export to gVisor hurd HEAD and build Hurd artifacts.
+#
+# Replaces the manual steps discovered across many sessions:
+#   1. worktree the origin/go export tree (plain-go buildable).
+#   2. overlay every file changed on the hurd branch since the
+#      merge-base with origin/go.
+#   3. export-only fixups (templates/materialized asm) that the
+#      overlay would otherwise break.
+#   4. build runsc, sentry, prewarmer; stage tarball.
+#
+# Usage: sync-go-export-hurd.sh [--stage-only]
+# Env: GO_EXPORT (default /tmp/gvisor-go-export), STAGE_TGZ (default /tmp/stage9090.tgz)
+set -euo pipefail
+
+GVISOR=~/src/gvisor
+EXPORT="${GO_EXPORT:-/tmp/gvisor-go-export}"
+STAGE_TGZ="${STAGE_TGZ:-/tmp/stage9090.tgz}"
+export GOROOT=$HOME/src/golang-hurd/go
+export PATH=$GOROOT/bin:$PATH
+export GOOS=hurd GOARCH=amd64 CC=$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc
+export CGO_ENABLED=1 CGO_LDFLAGS="-static" GOTOOLCHAIN=local
+
+cd "$GVISOR"
+if [ ! -d "$EXPORT/.git" ] && [ ! -f "$EXPORT/go.mod" ]; then
+    echo "== creating export worktree from origin/go"
+    git worktree add "$EXPORT" origin/go
+fi
+
+BASE=$(git merge-base origin/go hurd)
+echo "== overlaying hurd files since merge-base $BASE"
+copied=0
+while IFS= read -r f; do
+    case "$f" in
+        *_autogen.go|*_go_proto/*) continue ;;
+    esac
+    if [ -f "$f" ]; then
+        mkdir -p "$EXPORT/$(dirname "$f")"
+        cp "$f" "$EXPORT/$f"
+        copied=$((copied + 1))
+    fi
+done < <(git diff --name-only --diff-filter=AM "$BASE..hurd")
+echo "   copied $copied files"
+
+# --- export-only fixups -------------------------------------------------
+# Master *.tmpl.s sources must not enter the export tree: the export
+# materializes them as *_asm_impl_*.s with offsets substituted. A
+# stray template breaks asm assembly (observed: goid template).
+rm -f "$EXPORT/pkg/goid/goid_hurd_amd64.tmpl.s"
+# vdso_asm_impl_*.s are export-materialized from vdso_*.tmpl.s; on
+# Hurd the Go implementation vdso_hurd.go provides the symbol, so
+# the asm impl must be removed or it collides (duplicate symbol).
+rm -f "$EXPORT/pkg/sentry/time/vdso_asm_impl_amd64.s" \
+      "$EXPORT/pkg/sentry/time/vdso_asm_impl_arm64.s"
+# Hurd goid impl is hand-materialized (template Offset expression
+# cannot be evaluated by the plain-go export). GOID_OFFSET=152 was
+# probe-verified against the golang-hurd runtime (g.goid offset in
+# runtime2.go); re-probe if the Go toolchain changes:
+#   scan 64(FS)->g fields for the value from runtime.Stack header.
+if [ ! -f "$EXPORT/pkg/goid/goid_hurd_impl_amd64.s" ]; then
+    echo "== materializing Hurd goid asm impl"
+    cat > "$EXPORT/pkg/goid/goid_hurd_impl_amd64.s" <<'EOF'
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build hurd && amd64
+
+#include "textflag.h"
+
+#define GOID_OFFSET 152
+
+// func goid() int64
+//
+// On Hurd the Go runtime stores the g pointer at %fs:0x40 (an unused
+// tcbhead_t field reserved by HTL), not at %fs:0 as the (TLS) form
+// assumes. Mirror the compiler's loadG sequence for Hurd amd64.
+// GOID_OFFSET verified by probe against runtime.Stack goroutine
+// header (goid field offset in runtime2.go).
+TEXT ·goid(SB),NOSPLIT|NOFRAME,$0-8
+	MOVQ 64(FS), R14
+	MOVQ GOID_OFFSET(R14), R14
+	MOVQ R14, ret+0(FP)
+	RET
+EOF
+fi
+# The generic asm impls match hurd/amd64 too; exclude Hurd there so
+# only the Hurd impl provides goid().
+python3 - "$EXPORT" <<'PY'
+import sys
+root = sys.argv[1]
+for p in ["pkg/goid/goid_asm_impl_amd64.s", "pkg/goid/goid_asm_impl_arm64.s"]:
+    full = f"{root}/{p}"
+    try:
+        s = open(full).read()
+    except FileNotFoundError:
+        continue
+    s2 = s.replace("//go:build amd64\n", "//go:build amd64 && !hurd\n").replace(
+        "//go:build arm64\n", "//go:build arm64 && !hurd\n")
+    if s2 != s:
+        open(full, "w").write(s2)
+PY
+
+if [ "${1:-}" = "--stage-only" ]; then
+    echo "== sync done (stage-only)"
+    exit 0
+fi
+
+echo "== building runsc"
+(cd "$EXPORT" && go build -o /tmp/runsc-hurd ./runsc)
+echo "== building sentry"
+(cd "$EXPORT" && go build -o /tmp/sentry-hurd ./runsc/cmd/sentry)
+echo "== building prewarmer"
+"$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc" -O2 -static -o /tmp/gvisor-sentry-prewarmer-hurd \
+    "$EXPORT/runsc/prewarmer/prewarmer_hurd.c"
+
+echo "== staging $STAGE_TGZ"
+STAGEDIR=$(mktemp -d)
+mkdir -p "$STAGEDIR/gvisor-bin"
+cp /tmp/runsc-hurd "$STAGEDIR/runsc"
+cp /tmp/sentry-hurd "$STAGEDIR/gvisor-bin/gvisor_sentry"
+cp /tmp/gvisor-sentry-prewarmer-hurd "$STAGEDIR/gvisor-bin/gvisor-sentry-prewarmer"
+tar -czf "$STAGE_TGZ" -C "$STAGEDIR" .
+rm -rf "$STAGEDIR"
+echo "done: $STAGE_TGZ"
