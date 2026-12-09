@@ -146,6 +146,7 @@ import "C"
 import (
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -184,6 +185,13 @@ func pollReadable(fd int) bool {
 	n := C.hu_poll(&pfd, 1, 0, new(C.int))
 	return n > 0 && pfd.revents&0x1 != 0
 }
+
+// pollMaskedBackoff paces Poll re-entry after an iteration
+// whose wakeups were all masked out as unrequested data (see
+// Poll). 10ms caps a permanently-ready masked fd at ~100
+// iterations/sec; close detection for real readers goes
+// through their reads, not this loop.
+const pollMaskedBackoff = 10 * time.Millisecond
 
 // pollEOF reports whether fd is at EOF. Hurd offers no
 // non-consuming distinguisher: poll reports POLLIN for both
@@ -266,6 +274,16 @@ func Poll(fds []PollFd, timeout int) (int, error) {
 		if deadline >= 0 && nowMillis() >= deadline {
 			return 0, nil
 		}
+		// All wakeups were masked data: the fd stays readable
+		// (live traffic buffered, or a dead peer Hurd reports
+		// ready forever without ERR), so re-polling immediately
+		// busy-loops. The kernel poll already blocked until
+		// readable; pace re-entry so a permanently-ready fd
+		// costs ~100 wakeups/sec worst case instead of a core.
+		// Real readers still see data/close promptly: their
+		// next read (or Close shutdown) wakes the kernel poll
+		// immediately; only this masked-recheck path sleeps.
+		time.Sleep(pollMaskedBackoff)
 		// Reset revents for next poll round.
 		for i := range cfds {
 			cfds[i].revents = 0

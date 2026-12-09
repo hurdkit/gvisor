@@ -175,7 +175,17 @@ func (c *Client) watchdog() {
 		},
 	}
 
-	// Wait for a shutdown event.
+	// Wait for a shutdown event. Upstream breaks on the first
+	// wakeup: on Hurd the hostunix Poll shim already masks
+	// data-only wakeups under HUP-only interest (pollEOF never
+	// confirms EOF on sockets), so any wakeup here means the
+	// socket is ready for HUP/ERR or the peer closed. A
+	// previous Hurd variant re-checked closes via sockClosed
+	// and re-polled; with a dead peer the fd stays instantly
+	// ready (Hurd never reports ERR on pflocal), so that loop
+	// busy-spun in Poll for the life of the sandbox (observed
+	// via gdb on boot42: watchdog thread cycling
+	// hostunix.Poll/pollEOF at 100% CPU after gofer death).
 	for {
 		n, err := hostunix.Ppoll(events, nil, nil)
 		if err == hostunix.EINTR || err == hostunix.EAGAIN {
@@ -183,17 +193,8 @@ func (c *Client) watchdog() {
 		}
 		if err != nil {
 			log.Warningf("lisafs.Client.watch(): %v", err)
-			break
-		}
-		if n != 1 {
+		} else if n != 1 {
 			log.Warningf("lisafs.Client.watch(): got %d events, wanted 1", n)
-			break
-		}
-		if !c.sockClosed(events[0]) {
-			// Spurious wakeup (Hurd reports POLLIN for live
-			// traffic even under HUP-only interest; see
-			// sockClosed). Keep watching.
-			continue
 		}
 		break
 	}

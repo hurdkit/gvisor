@@ -42,6 +42,25 @@ while IFS= read -r f; do
 done < <(git diff --name-only --diff-filter=AM "$BASE..hurd")
 echo "   copied $copied files"
 
+# Propagate deletions: the AM overlay above never removes files, so
+# a hurd-side deletion leaves a stale copy in the export tree that
+# keeps compiling (and shipping) long after the master file is gone.
+# Observed: watchdog_hurd.go deleted in 56335bd07 yet still present
+# in stage t, with client.go still referencing sockClosed only
+# because the stale file happened to define it.
+echo "== propagating hurd deletions since merge-base $BASE"
+deleted=0
+while IFS= read -r f; do
+    case "$f" in
+        *_autogen.go|*_go_proto/*) continue ;;
+    esac
+    if [ -f "$EXPORT/$f" ]; then
+        rm -f "$EXPORT/$f"
+        deleted=$((deleted + 1))
+    fi
+done < <(git diff --name-only --diff-filter=D "$BASE..hurd")
+echo "   deleted $deleted files"
+
 # --- export-only fixups -------------------------------------------------
 # Master *.tmpl.s sources must not enter the export tree: the export
 # materializes them as *_asm_impl_*.s with offsets substituted. A
