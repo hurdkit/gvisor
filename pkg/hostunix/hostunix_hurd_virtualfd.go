@@ -112,6 +112,16 @@ func openVirtualStatFD(lstat func(*Stat_t) error) (int, error) {
 	return fd, nil
 }
 
+// IsVirtualFD reports whether fd is a virtual (placeholder) fd
+// with no real host file behind it. Such fds must not be passed
+// to host syscalls that need the real object (e.g. linkat(2) as a
+// dirfd fails ENOTDIR/EOPNOTSUPP on /dev/null); callers fall back
+// to path-based operations instead.
+func IsVirtualFD(fd int) bool {
+	_, ok := lookupVirtualFD(fd)
+	return ok
+}
+
 // openWithoutNoFollow retries open without O_NOFOLLOW (dropping
 // the symlink protection an O_PATH handle does not need).
 // O_NONBLOCK is added for the attempt so opening a FIFO cannot

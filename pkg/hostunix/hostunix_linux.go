@@ -1444,6 +1444,10 @@ func Linkat(olddirfd int, oldname string, newdirfd int, newname string, flags in
 	return unix.Linkat(olddirfd, oldname, newdirfd, newname, flags)
 }
 
+// IsVirtualFD reports whether fd is a virtual placeholder fd.
+// Linux has real O_PATH handles, so no fd is ever virtual.
+func IsVirtualFD(fd int) bool { return false }
+
 func Major(dev uint64) uint64 { return uint64(unix.Major(dev)) }
 
 func Minor(dev uint64) uint64 { return uint64(unix.Minor(dev)) }

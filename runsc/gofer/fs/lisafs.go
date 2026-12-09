@@ -948,7 +948,17 @@ func (fd *controlFDLisa) Link(dir lisafs.ControlFDImpl, name string) (*lisafs.Co
 		return nil, lisafs.Statx{}, err
 	}
 	dirFD := dir.(*controlFDLisa)
-	err = hostunix.Linkat(oldDirFD, oldName, dirFD.hostFD, name, 0)
+	// Hurd O_PATH handles for sockets are virtual /dev/null
+	// placeholders (Hurd cannot open bound sockets): linkat(2)
+	// with such a dirfd fails ENOTDIR/EOPNOTSUPP even though the
+	// underlying file links fine by path. Fall back to path-based
+	// link(2) on the rebased host paths; the rename lock held by
+	// the caller excludes concurrent renames by this server.
+	if hostunix.IsVirtualFD(oldDirFD) || hostunix.IsVirtualFD(dirFD.hostFD) {
+		err = hostunix.Link(fd.hostPath(), filepath.Join(dirFD.hostPath(), name))
+	} else {
+		err = hostunix.Linkat(oldDirFD, oldName, dirFD.hostFD, name, 0)
+	}
 	_ = hostunix.Close(oldDirFD)
 	if err != nil {
 		return nil, lisafs.Statx{}, err

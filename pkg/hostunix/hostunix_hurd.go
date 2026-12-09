@@ -1398,8 +1398,21 @@ func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
 	if how.Resolve&(RESOLVE_IN_ROOT) != 0 {
 		return 0, ENOSYS
 	}
-	if path == "" || path[0] == '/' {
+	// Absolute paths with AT_FDCWD are just plain opens; the
+	// RESOLVE_NO_SYMLINKS approximation above only constrains the
+	// final component via O_NOFOLLOW, same as the relative case.
+	if path == "" {
 		return 0, EINVAL
+	}
+	if path[0] == '/' {
+		if dirfd != AT_FDCWD {
+			return 0, EINVAL
+		}
+		flags := int(how.Flags)
+		wantPath := flags&O_PATH != 0
+		_ = wantPath
+		flags = stripOPathSentinel(flags)
+		return Open(path, flags, uint32(how.Mode))
 	}
 	for _, elem := range stringsSplitPath(path) {
 		if elem == ".." {
