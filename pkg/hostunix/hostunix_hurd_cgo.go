@@ -354,6 +354,17 @@ func Ppoll(fds []PollFd, timeout *Timespec, sigmask []Signal) (int, error) {
 	return Poll(fds, ms)
 }
 
+// IsPollable reports whether fd supports poll(2) readiness
+// notification (used by the sentry host filesystem to decide
+// fdnotifier registration on Hurd, where epoll is ENOSYS but the
+// poll-backed fdnotifier provides the same waiter contract).
+// A zero-timeout poll that does not error means pollable.
+func IsPollable(fd int) bool {
+	fds := []PollFd{{Fd: int32(fd), Events: POLLIN}}
+	_, err := Poll(fds, 0)
+	return err == nil
+}
+
 // Madvise wraps libc madvise. Hurd glibc madvise is a stub that
 // always fails; callers log-and-continue, so surfacing ENOSYS
 // faithfully is correct (not a shim lie).

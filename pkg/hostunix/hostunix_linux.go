@@ -1424,6 +1424,16 @@ func Unlinkat(dirfd int, path string, flags int) error { return unix.Unlinkat(di
 
 func Poll(fds []PollFd, timeout int) (int, error) { return unix.Poll(fds, timeout) }
 
+// IsPollable is the Linux twin of the Hurd helper: a zero-timeout
+// poll that does not error means the fd supports readiness
+// notification. On Linux epoll succeeds first, so this is only a
+// compile-time counterpart for the shared isEpollable fallback.
+func IsPollable(fd int) bool {
+	fds := []PollFd{{Fd: int32(fd), Events: POLLIN}}
+	_, err := Poll(fds, 0)
+	return err == nil
+}
+
 func PidfdOpen(pid int, flags uint) (int, error) { return unix.PidfdOpen(pid, int(flags)) }
 
 func PidfdSendSignal(pidfd int, sig Signal, info *Siginfo, flags uint) error {

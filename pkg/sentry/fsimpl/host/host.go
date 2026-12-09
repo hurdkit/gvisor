@@ -110,6 +110,22 @@ func (v *virtualOwner) atomicMode() uint32 {
 func isEpollable(fd int) bool {
 	epollfd, err := hostunix.EpollCreate1(0)
 	if err != nil {
+		// Hurd has no epoll (ENOSYS), but its fdnotifier is
+		// poll-backed (pkg/fdnotifier/fdnotifier_hurd.go), so
+		// "epollable" there means "pollable": readiness is
+		// level-triggered via poll(2). Probe with a zero-
+		// timeout poll: success (0 or 1 ready) means the fd
+		// supports readiness notification and must be
+		// registered with fdnotifier + set nonblocking, else
+		// guest reads block inside the sentry on the host fd
+		// and EOF/data/EOF transitions never wake the guest
+		// (verified: attached `cat` never saw stdin EOF;
+		// `sh read` never returned). Regular files poll-ready
+		// immediately and also qualify, matching Linux behavior
+		// where regular files are epollable.
+		if hostunix.IsPollable(fd) {
+			return true
+		}
 		// This shouldn't happen. If it does, just say file doesn't support epoll.
 		return false
 	}
