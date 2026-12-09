@@ -72,6 +72,14 @@ var errDeadTask = errors.New("machtrap: guest task/thread is dead")
 // Linux would deliver on the faulting fetch instead.
 var errNonCanonicalRip = errors.New("machtrap: non-canonical guest RIP")
 
+// errNonCanonicalRsp is returned by writeState when the guest RSP
+// is not a canonical x86-64 user address. GNU Mach silently
+// ignores a bad RSP on set_state (readback 0, probed) and the
+// thread resumes with garbage stack, faulting unpredictably;
+// Linux delivers SIGBUS when a non-canonical RSP is installed
+// via ptrace and the traced child continues (SysretTest.BadRsp).
+var errNonCanonicalRsp = errors.New("machtrap: non-canonical guest RSP")
+
 // isCanonicalUserAddr reports whether addr is a canonical 47-bit
 // sign-extended user address (guest uses 4-level paging; 32-bit
 // compat is not supported by this platform).
@@ -800,6 +808,17 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 
 	// Write full state into the Mach thread.
 	if err := c.writeState(th, ac); err != nil {
+		if errors.Is(err, errNonCanonicalRsp) {
+			// Non-canonical RSP: Linux delivers SIGBUS when
+			// the traced child continues with a bad stack
+			// pointer (SysretTest.BadRsp). Synthesize it
+			// pre-resume with the RSP as the fault address.
+			si := &linux.SignalInfo{}
+			si.Signo = int32(linux.SIGBUS)
+			si.Code = 2 // BUS_ADRERR
+			si.SetAddr(uint64(ac.Regs.Rsp))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+		}
 		if errors.Is(err, errNonCanonicalRip) {
 			// Never resume the Mach thread with a non-canonical
 			// RIP or FS/GS base (kernel panic, probed). Deliver
@@ -1265,6 +1284,9 @@ func (c *taskContext) LastCPUNumber() int32 { return 0 }
 func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error {
 	if !isCanonicalUserAddr(uint64(ac.Regs.Rip)) {
 		return errNonCanonicalRip
+	}
+	if !isCanonicalUserAddr(uint64(ac.Regs.Rsp)) {
+		return errNonCanonicalRsp
 	}
 	// EFLAGS.TF must never reach the Mach thread: delivering a
 	// single-step exception costs GNU Mach a double-fault panic
