@@ -19,6 +19,7 @@ package host
 import (
 	"fmt"
 	"math"
+	"os"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
