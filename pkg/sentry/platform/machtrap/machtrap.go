@@ -33,8 +33,10 @@
 package machtrap
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -47,6 +49,7 @@ import (
 	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/arch/fpu"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
@@ -141,6 +144,14 @@ type platformImpl struct {
 	fpProbing   atomic.Bool
 	fpSupported atomic.Bool
 	fpCount     atomic.Uint32
+
+	// FP seed scratch backing file (see seedFPState): one host
+	// file io_map'ed shared into every guest task (stub page at
+	// offset 0, buffer page at offset 4096). Lazily created
+	// under excMu; kept open for the platform's lifetime.
+	fpScratchFile *os.File
+	fpScratchObj  hostunix.MachPort
+	fpScratchErr  error
 }
 
 type constructor struct{}
@@ -330,6 +341,16 @@ type addressSpace struct {
 	// and Unmap do not).
 	siteMu      sync.Mutex
 	sitePatched map[uint64]bool
+
+	// FP seed scratch pages in the Mach task (see seedFPState):
+	// one RX page holding the FXRSTOR stub, one RW page holding
+	// the FP image to install. Zero until allocated. Allocated
+	// lazily under platform.excMu (Switch serialization); guest
+	// code has no mapping for these VAs in the Sentry address
+	// space, but it shares the Mach task, so stub bytes are
+	// re-verified by readback before each use.
+	fpStubAddr uint64
+	fpBufAddr  uint64
 }
 
 // task returns the Mach task port, or errDeadTask if released.
@@ -593,6 +614,14 @@ type taskContext struct {
 	fsgsValid  bool
 	lastFSGS   [2]uint64
 
+	// FP compare cache: the last FP image known resident in
+	// fpCacheThread (set by readFPState/seedFPState). Lets
+	// writeFPState skip the Mach read when the kernel has not
+	// modified ac FP since. Guarded by platform.excMu.
+	fpCache       []byte
+	fpCacheThread hostunix.MachPort
+	fpCacheValid  bool
+
 	// Pending single-step syscall replay. When TF is set, the
 	// syscall-step trap is synthesized at the syscall-entry
 	// classification instead of executing the syscall: the
@@ -619,6 +648,7 @@ func (c *taskContext) bindThread(p hostunix.MachPort) {
 	// recycled port number) whose state differs from the cache.
 	c.stateValid = false
 	c.fsgsValid = false
+	c.fpCacheValid = false
 }
 
 // ensureThread returns the Mach thread for (as, ac), creating a
@@ -1451,6 +1481,52 @@ const (
 	xcompCompactedBit = uint64(1) << 63
 )
 
+// defaultFPImage is the canonical untouched-FPU state (hardware
+// FXSAVE defaults captured from a fresh fpu.State), substituted
+// when the Mach kernel reports an all-zero FP save area for a
+// thread that has not executed FP instructions yet (probed:
+// flavor-8 get returns zeros with fpkind=0 in that case). Guarded
+// by platform init order: initialized lazily under excMu via
+// defaultFP().
+var defaultFP []byte
+
+func defaultFPImage() []byte {
+	if defaultFP == nil {
+		st := fpu.NewState()
+		defaultFP = append([]byte(nil), st.Slice()...)
+	}
+	return defaultFP
+}
+
+func fpAllZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// getMachFP reads the thread's flavor-8 FP state and returns the
+// hw_state bytes (without the 16-byte xfloat header), normalized:
+// an all-zero save area (FPU untouched) is reported as the default
+// image. count is the kernel-reported state size in words.
+func (p *platformImpl) getMachFP(th hostunix.MachPort) (hw []byte, count uint32, err error) {
+	buf := make([]byte, int(p.fpCount.Load())*4)
+	count = p.fpCount.Load()
+	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
+		return nil, 0, err
+	}
+	hw = buf[machXFloatHdrBytes:]
+	if fpAllZero(hw) {
+		def := defaultFPImage()
+		out := make([]byte, len(hw))
+		copy(out, def)
+		return out, count, nil
+	}
+	return hw, count, nil
+}
+
 // fpStateSupported reports whether the Mach kernel exposes FP state
 // via flavor 8, probing lazily on first use. th must be a suspended
 // thread (get_state on a running thread is not supported by GNU
@@ -1485,22 +1561,21 @@ func (p *platformImpl) fpStateSupported(th hostunix.MachPort, srcLen int) bool {
 		log.Infof("machtrap: Mach kernel does not expose FP thread state (get_state flavor %d: %v); FP state stays resident in guest threads", machXFloatFlavor, err)
 		return false
 	}
-	hw := buf[machXFloatHdrBytes:]
-	// A real kernel returns the default FXSAVE state for a thread
-	// that has not touched the FPU: fcw=0x037f at offset 0 and/or
-	// mxcsr=0x1f80 at offset 24. An all-zero hw_state means the
-	// kernel stubs out FP state (probed on GNU Mach 1.8).
-	fcw := uint16(hw[0]) | uint16(hw[1])<<8
-	mxcsr := uint32(hw[24]) | uint32(hw[25])<<8 | uint32(hw[26])<<16 | uint32(hw[27])<<24
-	supported := fcw != 0 || mxcsr != 0
-	if supported {
-		// Store the in-count we probed with: that is the exact
-		// size the kernel requires on subsequent get/set calls.
-		// (The out-count in count may legitimately differ.)
-		p.fpCount.Store(inCount)
-	} else {
-		log.Infof("machtrap: Mach kernel returns zeroed FP thread state; FP state stays resident in guest threads")
-	}
+	// GNU Mach 1.8 flavor-8 semantics (probed on the guest): get
+	// succeeds and reports live FP state once the thread has
+	// executed FP instructions, but returns an all-zero buffer
+	// for a thread that has not touched the FPU yet, and set is
+	// silently ignored (accepted, readback stays zero, resumed
+	// thread observes default state). So: supported iff get
+	// succeeds; all-zero reads mean "hardware default" and are
+	// translated by readFPState; writes go through seedFPState's
+	// FXRSTOR stub because set_state cannot install FP state.
+	_ = buf
+	supported := true
+	// Store the in-count we probed with: that is the exact size
+	// the kernel requires on subsequent get calls. (The
+	// out-count in count may legitimately differ.)
+	p.fpCount.Store(inCount)
 	p.fpSupported.Store(supported)
 	p.fpProbed.Store(true)
 	return supported
@@ -1518,33 +1593,256 @@ func xsaveCompacted(src []byte) bool {
 	return xcomp&xcompCompactedBit != 0
 }
 
+// normalizeFP returns the image to compare/install for ac's FP
+// buffer: an all-zero buffer (fresh context that never had FP
+// read into it) means the default image.
+func normalizeFP(src []byte) []byte {
+	if fpAllZero(src) {
+		out := make([]byte, len(src))
+		copy(out, defaultFPImage())
+		return out
+	}
+	return src
+}
+
+// writeFPState installs ac's FP state into the Mach thread when
+// it diverges from the thread's current FP state. Flavor-8
+// set_state is silently ignored by GNU Mach (probed), so the
+// install runs a 5-byte FXRSTOR stub in the guest thread itself
+// (seedFPState): sigreturn restore, fork inheritance, and ptrace
+// SETFPREGS all funnel through here. The common case (ac FP
+// identical to the thread's, e.g. straight-line syscall loops)
+// costs one flavor-8 get and no seeding. Caller holds excMu.
 func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) error {
 	fp := ac.FloatingPointData()
 	if fp == nil || len(*fp) == 0 {
 		return nil
 	}
-	src := fp.Slice()
+	src := normalizeFP(fp.Slice())
 	if !c.platform.fpStateSupported(th, len(src)) {
 		return nil
 	}
-	count := c.platform.fpCount.Load()
-	buf := make([]byte, int(count)*4)
-	// Preserve the kernel's xfloat header (fpkind etc. are
-	// read-only); start from the thread's current header.
-	hdrCount := count
-	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &hdrCount); err != nil {
+	// No valid cache: ac FP may be stale (never refreshed from
+	// the Mach thread). The Mach thread is ground truth here;
+	// refresh ac from it instead of seeding ac over it. Seeding
+	// a stale default image over live guest FP state would lose
+	// registers the guest set since the last readback.
+	if !c.fpCacheValid || c.fpCacheThread != th {
+		c.readFPState(th, ac)
+		return nil
+	}
+	// Fast path: identical FP was resident at the last readState
+	// or seed for this thread, and the kernel did not modify ac
+	// since (sigreturn/ptrace would have changed the bytes).
+	if bytes.Equal(c.fpCache, src) {
+		return nil
+	}
+	hw, _, err := c.platform.getMachFP(th)
+	if err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
 		return err
 	}
-	hw := buf[machXFloatHdrBytes:]
-	// Clear header and extended areas first: copy below may be
-	// short (e.g. FXSAVE-only XSAVE buffers without a header area)
-	// and stale Mach bytes must never be interpreted as guest state.
-	clear(hw[machXFPLegacyBytes:])
-	copy(hw, src) // legacy + header; extended handled below
-	if !xsaveCompacted(src) && len(src) > machXFPExtendedOff {
-		copy(hw[machXFPExtendedOff:], src[machXFPExtendedOff:])
+	// Compare over the overlap; a zeroed Mach extended area
+	// (kernel reports only part of the XSAVE size) must not
+	// force seeding when the guest-visible legacy state matches
+	// and the guest ac extended area is also zero/default.
+	n := min(len(src), len(hw))
+	if bytes.Equal(src[:n], hw[:n]) {
+		c.fpCache = append(c.fpCache[:0], src...)
+		c.fpCacheThread = th
+		c.fpCacheValid = true
+		return nil
 	}
-	return hostunix.MachThreadSetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), count)
+	if err := c.seedFPState(th, src); err != nil {
+		return err
+	}
+	c.fpCache = append(c.fpCache[:0], src...)
+	c.fpCacheThread = th
+	c.fpCacheValid = true
+	return nil
+}
+
+// fpScratchBase is the fixed VA of the FP seed scratch pages in
+// every guest Mach task. Mach's anywhere allocation landed inside
+// the guest executable image tail (0x47e000 for a 0x400000-based
+// static binary, overlapping .fini), so the VA is pinned far
+// above the guest stack top where the Sentry's VA allocator
+// never allocates. If a guest MAP_FIXED lands there anyway, the
+// per-seed readback verification detects the loss and the pages
+// are remapped.
+const fpScratchBase = 0x0000600000000000
+
+// fpSeedStub is the FXRSTOR64 stub run in the guest thread to
+// install FP state: fxrstor64 (%rax); int3. The buffer page holds
+// a 512-byte FXSAVE image built from ac's legacy area. Extended
+// XSAVE components (YMM/ZMM/opmask upper state) are not restored
+// by FXRSTOR and are not seeded here; that divergence is accepted
+// until an XRSTOR path is probed on GNU Mach.
+var fpSeedStub = []byte{0x48, 0x0F, 0xAE, 0x08, 0xCC}
+
+// fpScratch ensures the platform FP seed backing file exists and
+// returns its write-object port. GNU Mach rejects vm_write to
+// anonymous objects in another task (EINVAL, probed) and vm_map
+// of anonymous pages by task port, so the scratch lives in a
+// host file io_map'ed shared into each guest task (the same
+// mechanism MapFile uses): the Sentry updates stub/buffer bytes
+// with ordinary file writes, visible coherently in the guest
+// task. Caller holds excMu.
+func (p *platformImpl) fpScratch() (hostunix.MachPort, error) {
+	if p.fpScratchFile != nil {
+		return p.fpScratchObj, nil
+	}
+	if p.fpScratchErr != nil {
+		return 0, p.fpScratchErr
+	}
+	fail := func(err error) (hostunix.MachPort, error) {
+		p.fpScratchErr = err
+		return 0, err
+	}
+	f, err := os.CreateTemp("", "gvisor-fpseed-*")
+	if err != nil {
+		return fail(fmt.Errorf("fp scratch create: %w", err))
+	}
+	if err := f.Truncate(2 * hostarch.PageSize); err != nil {
+		f.Close()
+		return fail(fmt.Errorf("fp scratch truncate: %w", err))
+	}
+	if _, err := f.WriteAt(fpSeedStub, 0); err != nil {
+		f.Close()
+		return fail(fmt.Errorf("fp scratch stub write: %w", err))
+	}
+	// The mapping keeps the object alive; unlink so no litter
+	// remains if the Sentry dies.
+	os.Remove(f.Name())
+	port, err := hostunix.MachIOGetdport(int(f.Fd()))
+	if err != nil {
+		f.Close()
+		return fail(fmt.Errorf("fp scratch dport: %w", err))
+	}
+	_, wt, err := hostunix.MachIOmap(port)
+	_ = hostunix.MachPortDeallocate(hostunix.MachTaskSelf(), port)
+	if err != nil {
+		f.Close()
+		return fail(fmt.Errorf("fp scratch io_map: %w", err))
+	}
+	p.fpScratchFile = f
+	p.fpScratchObj = wt
+	return wt, nil
+}
+
+// seedFPState installs src's legacy FP image into th by running
+// fpSeedStub in the thread. th must be parked (suspend count 1)
+// under excMu; on return the thread is parked again at count 1
+// with its saved GPR state restored, so the caller's resume
+// proceeds normally. The scratch pages are file-backed shared
+// mappings in the guest Mach task, outside the Sentry address
+// space (fpScratch); stub bytes are re-verified before each use
+// because the guest shares the task and could overwrite them.
+func (c *taskContext) seedFPState(th hostunix.MachPort, src []byte) error {
+	p := c.platform
+	as := c.threadAS.Load()
+	if as == nil {
+		return fmt.Errorf("machtrap: seedFPState without address space")
+	}
+	task, err := as.taskPort()
+	if err != nil {
+		return err
+	}
+	obj, err := p.fpScratch()
+	if err != nil {
+		return err
+	}
+	// Ensure scratch pages are mapped at fpScratchBase with the
+	// stub intact. Fast path: previous mapping still verifies.
+	ensureScratch := func() error {
+		if as.fpStubAddr == fpScratchBase {
+			if b, rerr := hostunix.MachVMRead(task, as.fpStubAddr, uint64(len(fpSeedStub))); rerr == nil && bytes.Equal(b, fpSeedStub) {
+				return nil
+			}
+		}
+		// (Re)map: clear any occupant first (vm_map fixed fails
+		// on occupied ranges on GNU Mach).
+		_ = hostunix.MachVMDeallocate(task, fpScratchBase, 2*hostarch.PageSize)
+		base, err := hostunix.MachVMMap(task, fpScratchBase, 2*hostarch.PageSize, 0, false,
+			obj, 0, false, hostunix.VMProtAll, hostunix.VMProtAll, hostunix.VMInheritNone)
+		if err != nil {
+			return fmt.Errorf("seed scratch map: %w", err)
+		}
+		if base != fpScratchBase {
+			return fmt.Errorf("seed scratch map at %#x, want %#x", base, uint64(fpScratchBase))
+		}
+		as.fpStubAddr = base
+		as.fpBufAddr = base + hostarch.PageSize
+		return nil
+	}
+	if err := ensureScratch(); err != nil {
+		return err
+	}
+	// Stage the legacy image in the buffer page.
+	img := make([]byte, machXFPLegacyBytes)
+	copy(img, src)
+	if _, err := p.fpScratchFile.WriteAt(img, int64(hostarch.PageSize)); err != nil {
+		return fmt.Errorf("seed buf write: %w", err)
+	}
+	// Save current GPR state, point rip/rax at the stub, run to
+	// the int3, then restore. Mirrors the Switch suspend model:
+	// resume (1->0), exception parks the thread, explicit suspend
+	// + handled reply leave it parked at count 1.
+	var saved hostunix.MachThreadState64
+	count := uint32(hostunix.MachThreadState64Count)
+	if err := hostunix.MachThreadGetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&saved), &count); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	st := saved
+	st.RIP = as.fpStubAddr
+	st.RAX = as.fpBufAddr
+	st.RCX = as.fpStubAddr + uint64(len(fpSeedStub)) - 1 // int3 rip for sanity checks
+	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&st), hostunix.MachThreadState64Count); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return fmt.Errorf("seed set_state stub: %w", err)
+	}
+	if err := hostunix.MachThreadResume(th); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	msg, eth, excType, _, _, err := p.recvException(1000)
+	if err != nil {
+		return fmt.Errorf("machtrap: FP seed recv: %w", err)
+	}
+	c.suspendThread(th)
+	_ = eth
+	if excType != hostunix.MachExcBreakpoint {
+		_ = p.sendReply(msg, retFail)
+		// Restore state so the failure is not compounded.
+		_ = hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&saved), hostunix.MachThreadState64Count)
+		return fmt.Errorf("machtrap: FP seed unexpected exception %d", excType)
+	}
+	_ = p.sendReply(msg, retHandled)
+	// Restore the guest GPR state (FP effect of FXRSTOR remains).
+	if err := hostunix.MachThreadSetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&saved), hostunix.MachThreadState64Count); err != nil {
+		if isDeadErr(err) {
+			return errDeadTask
+		}
+		return err
+	}
+	{
+		var chk hostunix.MachThreadState64
+		cc := uint32(hostunix.MachThreadState64Count)
+		if herr := hostunix.MachThreadGetState(th, hostunix.I386ThreadStateFlavor, unsafe.Pointer(&chk), &cc); herr == nil {
+		} else {
+		}
+	}
+	c.stateValid = false // GPR cache no longer describes the thread
+	return nil
 }
 
 func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
@@ -1556,22 +1854,18 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 	if !c.platform.fpStateSupported(th, len(dst)) {
 		return
 	}
-	count := c.platform.fpCount.Load()
-	buf := make([]byte, int(count)*4)
-	if err := hostunix.MachThreadGetState(th, machXFloatFlavor, unsafe.Pointer(&buf[0]), &count); err != nil {
+	hw, _, err := c.platform.getMachFP(th)
+	if err != nil {
 		return
 	}
 	clear(dst)
-	hw := buf[machXFloatHdrBytes:]
 	copy(dst, hw)
-	if xsaveCompacted(hw) {
-		// The Mach buffer's xcomp_bv carries the compacted bit
-		// only if it was copied from a compacted XSAVE buffer by
-		// writeFPState. Extended bytes in the Mach non-compacted
-		// layout must not be interpreted at compacted offsets in
-		// dst; zero them (legacy and header already copied).
-		clear(dst[machXFPExtendedOff:])
-	}
+	// Refresh the write-side compare cache: ac now mirrors the
+	// thread, so a kernel-side ac modification (sigreturn,
+	// ptrace) is detected by inequality at the next write.
+	c.fpCache = append(c.fpCache[:0], dst...)
+	c.fpCacheThread = th
+	c.fpCacheValid = true
 }
 
 // ---------------------------------------------------------------------
