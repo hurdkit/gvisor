@@ -2382,6 +2382,12 @@ func (l *Loader) waitPID(tgid kernel.ThreadID, cid string, waitStatus *uint32) e
 // to exit.
 func (l *Loader) wait(tg *kernel.ThreadGroup) uint32 {
 	tg.WaitExited()
+	// Guest encoding passes through unchanged: runsc's wait JSON
+	// converts via hostunix.WaitStatus methods, whose layout matches
+	// Linux for exit codes and low signal bits. Translating the
+	// signal to host numbering here would report e.g. 128+30 for a
+	// guest killed by SIGUSR1(10) instead of the conventional 138
+	// that libpod and users expect (matching runc reporting).
 	return uint32(tg.ExitStatus())
 }
 
@@ -2619,10 +2625,87 @@ func (c *sandboxNetstackCreator) createStack(loopbackUp bool) (inet.Stack, error
 // relative to the root PID namespace, not the container's.
 //
 // +checklocksexclude:l.mu
+// hostToGuestSignal translates a host signal number (as sent by
+// `runsc kill`, whose parseSignal validates against the host table)
+// to the guest Linux number the sentry delivers. On Linux the two
+// namespaces coincide. On Hurd they diverge from SIGCHLD onward
+// (Hurd SIGUSR1=30 vs Linux 10), so an untranslated USR1 killed the
+// guest with Linux signal 30 (SIGPWR-class) instead of trapping
+// USR1. Unknown host numbers pass through unchanged: the kernel
+// will reject invalid guest signals as it would on Linux.
+func hostToGuestSignal(signo int32) int32 {
+	if int32(hostunix.SIGUSR1) == int32(linux.SIGUSR1) && int32(hostunix.SIGCHLD) == int32(linux.SIGCHLD) {
+		return signo
+	}
+	switch hostunix.Signal(signo) {
+	case hostunix.SIGABRT:
+		return int32(linux.SIGABRT)
+	case hostunix.SIGALRM:
+		return int32(linux.SIGALRM)
+	case hostunix.SIGBUS:
+		return int32(linux.SIGBUS)
+	case hostunix.SIGCHLD:
+		return int32(linux.SIGCHLD)
+	case hostunix.SIGCONT:
+		return int32(linux.SIGCONT)
+	case hostunix.SIGFPE:
+		return int32(linux.SIGFPE)
+	case hostunix.SIGHUP:
+		return int32(linux.SIGHUP)
+	case hostunix.SIGILL:
+		return int32(linux.SIGILL)
+	case hostunix.SIGINT:
+		return int32(linux.SIGINT)
+	case hostunix.SIGIO:
+		return int32(linux.SIGIO)
+	case hostunix.SIGKILL:
+		return int32(linux.SIGKILL)
+	case hostunix.SIGPIPE:
+		return int32(linux.SIGPIPE)
+	case hostunix.SIGPROF:
+		return int32(linux.SIGPROF)
+	case hostunix.SIGQUIT:
+		return int32(linux.SIGQUIT)
+	case hostunix.SIGSEGV:
+		return int32(linux.SIGSEGV)
+	case hostunix.SIGSTOP:
+		return int32(linux.SIGSTOP)
+	case hostunix.SIGSYS:
+		return int32(linux.SIGSYS)
+	case hostunix.SIGTERM:
+		return int32(linux.SIGTERM)
+	case hostunix.SIGTRAP:
+		return int32(linux.SIGTRAP)
+	case hostunix.SIGTSTP:
+		return int32(linux.SIGTSTP)
+	case hostunix.SIGTTIN:
+		return int32(linux.SIGTTIN)
+	case hostunix.SIGTTOU:
+		return int32(linux.SIGTTOU)
+	case hostunix.SIGURG:
+		return int32(linux.SIGURG)
+	case hostunix.SIGUSR1:
+		return int32(linux.SIGUSR1)
+	case hostunix.SIGUSR2:
+		return int32(linux.SIGUSR2)
+	case hostunix.SIGVTALRM:
+		return int32(linux.SIGVTALRM)
+	case hostunix.SIGWINCH:
+		return int32(linux.SIGWINCH)
+	case hostunix.SIGXCPU:
+		return int32(linux.SIGXCPU)
+	case hostunix.SIGXFSZ:
+		return int32(linux.SIGXFSZ)
+	default:
+		return signo
+	}
+}
+
 func (l *Loader) signal(cid string, pid, signo int32, mode sentryapi.SignalDeliveryMode) error {
 	if pid < 0 {
 		return fmt.Errorf("PID (%d) must be positive", pid)
 	}
+	signo = hostToGuestSignal(signo)
 
 	switch mode {
 	case sentryapi.DeliverToProcess:
