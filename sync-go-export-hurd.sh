@@ -80,6 +80,7 @@ echo "   pruned $deleted files"
 echo "== reconciling export files touched on hurd to HEAD content"
 reconciled=0
 while IFS= read -r f; do
+    [ -n "$f" ] || continue
     case "$f" in
         *_autogen.go|*_go_proto/*|*_asm_impl_*.s|*.tmpl.s) continue ;;
     esac
