@@ -1179,6 +1179,19 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 		return fmt.Errorf("setting CLOEXEC on all FDs: %w", err)
 	}
 
+	// A previous sandbox with this ID (sandbox IDs are container IDs,
+	// which podman/libpod can reuse after removal) may have left a
+	// persisted exit status behind. The sentry rewrites it on exit,
+	// but a crash before that point would let a non-parent waiter
+	// read the stale code. Clear it now so any status read during
+	// this sandbox's life is its own.
+	if conf.RootDir != "" && s.ID != "" {
+		p := filepath.Join(conf.RootDir, s.ID+".exitstatus")
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			log.Warningf("failed to clear stale exitstatus %q: %v", p, err)
+		}
+	}
+
 	donations := donation.Agency{}
 	defer donations.Close()
 
@@ -2028,6 +2041,17 @@ func (s *Sandbox) destroy() error {
 	}
 
 	s.stopNetgofer()
+
+	// Drop the persisted exit status: the sandbox is gone, and
+	// leaving it behind only accumulates stale files (and risks a
+	// reused sandbox ID reading a dead container's code; create
+	// also clears it defensively).
+	if s.rootDir != "" && s.ID != "" {
+		p := filepath.Join(s.rootDir, s.ID+".exitstatus")
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			log.Warningf("failed to delete exitstatus %q: %v", p, err)
+		}
+	}
 
 	return nil
 }
