@@ -630,6 +630,19 @@ type taskContext struct {
 	fpCacheThread hostunix.MachPort
 	fpCacheValid  bool
 
+	// fpAcAuthoritative is set by bindThread when a fresh Mach
+	// thread is bound for this context: the ac FP image is then
+	// the sentry-constructed one (loader defaults at execve, the
+	// parent's cloned image at fork/clone via TaskImage.Fork) and
+	// must be seeded into the virgin thread rather than refreshed
+	// from it. Cleared when FP state is first established for the
+	// thread (seeded in writeFPState or read into ac by
+	// readFPState). Without it, forked children lose the parent's
+	// FP state: bindThread invalidates fpCache, and the
+	// cache-miss refresh branch in writeFPState treats the
+	// cloned ac as stale. Guarded by platform.excMu.
+	fpAcAuthoritative bool
+
 	// Pending single-step syscall replay. When TF is set, the
 	// syscall-step trap is synthesized at the syscall-entry
 	// classification instead of executing the syscall: the
@@ -657,6 +670,11 @@ func (c *taskContext) bindThread(p hostunix.MachPort) {
 	c.stateValid = false
 	c.fsgsValid = false
 	c.fpCacheValid = false
+	// A virgin Mach thread has kernel-default FP state, so the
+	// ac image the kernel brings to the first Switch (loader
+	// defaults or the cloned parent image) is authoritative and
+	// must be seeded, not refreshed away (see fpAcAuthoritative).
+	c.fpAcAuthoritative = true
 }
 
 // ensureThread returns the Mach thread for (as, ac), creating a
@@ -1671,11 +1689,35 @@ func (c *taskContext) writeFPState(th hostunix.MachPort, ac *arch.Context64) err
 		return nil
 	}
 	// No valid cache: ac FP may be stale (never refreshed from
-	// the Mach thread). The Mach thread is ground truth here;
-	// refresh ac from it instead of seeding ac over it. Seeding
-	// a stale default image over live guest FP state would lose
-	// registers the guest set since the last readback.
+	// the Mach thread) and the Mach thread is ground truth —
+	// seeding a stale default image over live guest FP state
+	// would lose registers the guest set since the last
+	// readback. The exception is a freshly bound thread
+	// (fpAcAuthoritative): its Mach thread carries only
+	// kernel-default FP state, while ac holds the image the
+	// kernel deliberately constructed for this context (the
+	// cloned parent image at fork, loader defaults at execve),
+	// so seed ac instead of refreshing from the virgin thread.
 	if !c.fpCacheValid || c.fpCacheThread != th {
+		if c.fpAcAuthoritative {
+			c.fpAcAuthoritative = false
+			if bytes.Equal(src, defaultFPImage()) {
+				// Virgin thread defaults already match; nothing
+				// to install, but ac is now established as the
+				// thread image for future comparisons.
+				c.fpCache = append(c.fpCache[:0], src...)
+				c.fpCacheThread = th
+				c.fpCacheValid = true
+				return nil
+			}
+			if err := c.seedFPState(th, src); err != nil {
+				return err
+			}
+			c.fpCache = append(c.fpCache[:0], src...)
+			c.fpCacheThread = th
+			c.fpCacheValid = true
+			return nil
+		}
 		c.readFPState(th, ac)
 		return nil
 	}
@@ -1741,9 +1783,9 @@ var fpSeedStub = []byte{0x48, 0x0F, 0xAE, 0x08, 0xCC}
 // AVX-512, so they are masked out by fpExtendedMask below.
 var fpSeedStubX = []byte{
 	0xB8, 0x07, 0x00, 0x00, 0x00, // mov $7, %eax
-	0x31, 0xD2,                     // xor %edx, %edx
-	0x48, 0x0F, 0xAE, 0x2B,         // xrstor64 (%rbx)
-	0xCC,                           // int3
+	0x31, 0xD2, // xor %edx, %edx
+	0x48, 0x0F, 0xAE, 0x2B, // xrstor64 (%rbx)
+	0xCC, // int3
 }
 
 // fpXstateBufPages is the number of scratch pages the XRSTOR
@@ -1956,7 +1998,10 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 	copy(dst, hw)
 	// Refresh the write-side compare cache: ac now mirrors the
 	// thread, so a kernel-side ac modification (sigreturn,
-	// ptrace) is detected by inequality at the next write.
+	// ptrace) is detected by inequality at the next write. The
+	// thread image is established, so a later cache miss may
+	// again treat ac as potentially stale.
+	c.fpAcAuthoritative = false
 	c.fpCache = append(c.fpCache[:0], dst...)
 	c.fpCacheThread = th
 	c.fpCacheValid = true

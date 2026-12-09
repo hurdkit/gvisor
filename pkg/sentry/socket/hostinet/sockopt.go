@@ -177,8 +177,12 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level, name int, optValAddr hostarch
 	}
 	if s.fd < 0 {
 		// Reading SO_ERROR after EPOLLERR must still succeed.
+		// The value is guest-visible, so it must be the Linux
+		// errno number: on hosts whose numbering differs (Hurd
+		// Mach codes), hostunix.ECONNRESET would write a
+		// Mach-coded value the guest cannot interpret.
 		if level == linux.SOL_SOCKET && name == linux.SO_ERROR {
-			v := primitive.Int32(int32(hostunix.ECONNRESET))
+			v := primitive.Int32(int32(syserr.ErrConnectionReset.ToLinux()))
 			return &v, nil
 		}
 		return nil, syserr.ErrConnectionAborted
