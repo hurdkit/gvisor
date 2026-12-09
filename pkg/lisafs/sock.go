@@ -42,15 +42,6 @@ type sockCommunicator struct {
 	fdTracker
 	sock *unet.Socket
 	buf  []byte
-
-	// pushback holds bytes and FDs consumed by the watchdog's
-	// close probe (watchdog_hurd.go) before any reader claimed
-	// them. readFrom drains pushback before socket reads so the
-	// probe is transparent to the protocol. Hurd only; empty on
-	// other platforms. Guarded by Client.sockMu (the probe and
-	// all socket reads hold it via acquireCommunicator).
-	pushback []byte
-	pushFDs  []int
 }
 
 var _ Communicator = (*sockCommunicator)(nil)
@@ -194,22 +185,10 @@ func (s *sockCommunicator) rcvMsg(wantFDs uint8, maxPayloadLen uint32) (MID, uin
 }
 
 // readFrom fills the passed buffer with data from the socket. It also returns
-// any donated FDs. Watchdog pushback (Hurd probe bytes) is drained
-// first; its FDs ride along with the first real socket read's FDs.
+// any donated FDs.
 func (s *sockCommunicator) readFrom(buf []byte, wantFDs uint8) ([]int, error) {
 	sock := s.sock
 	var fds []int
-	if len(s.pushback) > 0 {
-		n := copy(buf, s.pushback)
-		s.pushback = s.pushback[n:]
-		fds = append(fds, s.pushFDs...)
-		s.pushFDs = nil
-		if n == len(buf) {
-			return fds, nil
-		}
-		buf = buf[n:]
-		wantFDs = 0
-	}
 	r := sock.Reader(true)
 	r.EnableFDs(int(wantFDs))
 
