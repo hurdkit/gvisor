@@ -592,6 +592,17 @@ type taskContext struct {
 	fsgsThread hostunix.MachPort
 	fsgsValid  bool
 	lastFSGS   [2]uint64
+
+	// Pending single-step syscall replay. When TF is set, the
+	// syscall-step trap is synthesized at the syscall-entry
+	// classification instead of executing the syscall: the
+	// number is stashed here and drained at the top of the next
+	// Switch, which returns the syscall without resuming the
+	// guest thread. Guarded by platform.excMu.
+	stepTrap    bool
+	stepOrigRax uint64
+	stepRip     uint64
+	stepPatched bool
 }
 
 // threadPort returns the bound Mach thread, or MachPortNull.
@@ -735,6 +746,23 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 	if !ok {
 		return nil, hostarch.NoAccess, fmt.Errorf("machtrap: foreign address space %T", mm.AddressSpace())
 	}
+
+	// Drain a pending single-step syscall: the previous Switch
+	// reported SIGTRAP for the `syscall` insn instead of executing
+	// it (TF emulation). The guest thread never ran the syscall;
+	// replay it now by returning the stashed number with rip past
+	// the insn, exactly like a fresh syscall trap. The kernel may
+	// have modified ac during signal delivery (handler frame);
+	// restore the stashed number/rip so the syscall executes with
+	// the arguments the guest set before the trap.
+	if c.stepTrap {
+		c.stepTrap = false
+		ac.Regs.Orig_rax = c.stepOrigRax
+		ac.Regs.Rax = c.stepOrigRax
+		ac.Regs.Rip = c.stepRip
+		return nil, hostarch.NoAccess, nil
+	}
+
 	th, err := c.ensureThread(as, ac)
 	if err != nil {
 		return nil, hostarch.NoAccess, err
@@ -743,14 +771,22 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 	// Write full state into the Mach thread.
 	if err := c.writeState(th, ac); err != nil {
 		if errors.Is(err, errNonCanonicalRip) {
-			// Never resume the Mach thread at a non-canonical
-			// RIP (kernel panic, probed). Deliver the SIGSEGV
-			// Linux raises on the faulting fetch; the thread
-			// stays parked exactly as on a signal return.
+			// Never resume the Mach thread with a non-canonical
+			// RIP or FS/GS base (kernel panic, probed). Deliver
+			// the SIGSEGV Linux raises on the faulting access;
+			// the thread stays parked exactly as on a signal
+			// return. Report the offending base as the fault
+			// address so si_addr matches the #GP-ish fault.
+			addr := uint64(ac.Regs.Rip)
+			if !isCanonicalUserAddr(ac.Regs.Fs_base) {
+				addr = ac.Regs.Fs_base
+			} else if !isCanonicalUserAddr(ac.Regs.Gs_base) {
+				addr = ac.Regs.Gs_base
+			}
 			si := &linux.SignalInfo{}
 			si.Signo = int32(linux.SIGSEGV)
 			si.Code = 2 // SEGV_ACCERR
-			si.SetAddr(uint64(ac.Regs.Rip))
+			si.SetAddr(addr)
 			return si, hostarch.NoAccess, platform.ErrContextSignal
 		}
 		return nil, hostarch.NoAccess, err
@@ -802,6 +838,24 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 						// exactly as on the interrupt path.
 						if rerr := c.readState(th, ac); rerr != nil {
 							return nil, hostarch.NoAccess, rerr
+						}
+						// Bare-TF step: the guest executed at
+						// least one instruction this quantum
+						// (TF could not be installed, so no #DB
+						// arrived). Report the step trap;
+						// Linux would deliver it after the
+						// first insn, we deliver it after the
+						// quantum, observable only as coarser
+						// stepping granularity. No rip-change
+						// check: a tight `jmp .` spin returns
+						// to the same rip every quantum.
+						if ac.SingleStep() {
+							ac.Regs.Eflags &^= arch.X86TrapFlag
+							si := &linux.SignalInfo{}
+							si.Signo = int32(linux.SIGTRAP)
+							si.Code = 2 // TRAP_TRACE
+							si.SetAddr(uint64(ac.Regs.Rip))
+							return si, hostarch.NoAccess, platform.ErrContextSignal
 						}
 						return nil, hostarch.NoAccess, platform.ErrContextCPUPreempted
 					}
@@ -914,6 +968,42 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 				}
 			}
 			if isSyscall || isPatched || (b == nil && isSyscallTrap(ac, code)) {
+				// Single-step emulation: TF is stripped before
+				// installing state (Mach #DB delivery panics
+				// the kernel, probed), so the step trap for the
+				// `syscall` instruction itself is synthesized
+				// here: Linux reports SIGTRAP after the insn
+				// completes, before the kernel executes the
+				// syscall. Handing back ErrContextSignal with
+				// rip past the insn and rax intact lets the
+				// kernel deliver SIGTRAP; the syscall is then
+				// re-entered on the next Switch because the
+				// kernel restores rip-2/raw insn handling via
+				// the signal frame path. To keep the syscall
+				// from being lost, stash its number and
+				// rewind rip to the insn start while reporting
+				// rip past it in si_addr.
+				if ac.SingleStep() {
+					c.stepTrap = true
+					c.stepOrigRax = ac.Regs.Rax
+					c.stepPatched = isPatched
+					if isPatched {
+						// rip at insn; Linux si_addr is
+						// the address after the insn.
+						c.stepRip = uint64(ac.Regs.Rip) + 2
+					} else {
+						// Real syscall insn: rip already
+						// past it.
+						c.stepRip = uint64(ac.Regs.Rip)
+					}
+					ac.Regs.Orig_rax = ac.Regs.Rax
+					_ = p.sendReply(msg, retHandled)
+					si := &linux.SignalInfo{}
+					si.Signo = int32(linux.SIGTRAP)
+					si.Code = 2 // TRAP_TRACE
+					si.SetAddr(c.stepRip)
+					return si, hostarch.NoAccess, platform.ErrContextSignal
+				}
 				// A syscall trap proves the guest made progress
 				// since any previous fault; forget the previous
 				// fault so faultAccessType's repeat-fault write
@@ -1146,7 +1236,14 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 	if !isCanonicalUserAddr(uint64(ac.Regs.Rip)) {
 		return errNonCanonicalRip
 	}
+	// EFLAGS.TF must never reach the Mach thread: delivering a
+	// single-step exception costs GNU Mach a double-fault panic
+	// (probed on the guest), so the sentry emulates single-step
+	// itself instead of installing TF. Strip TF from what we
+	// install; the guest-visible TF bit lives in ac and is
+	// re-asserted by the emulation path in Switch.
 	st := machStateFromArch(ac)
+	st.Rfl &^= arch.X86TrapFlag
 	st.CS = c.platform.userCS
 	st.SS = c.platform.userSS
 	// Fast path: thread state already equals st (common on
@@ -1165,6 +1262,13 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 		c.stateThread = th
 		c.stateValid = true
 		c.lastState = st
+	}
+	// A non-canonical FS or GS base panics the Mach kernel on the
+	// next segment-base load at resume (probed on the guest), so
+	// reject it here exactly like non-canonical RIP: the guest
+	// address is unusable, there is no safe base to install.
+	if !isCanonicalUserAddr(ac.Regs.Fs_base) || !isCanonicalUserAddr(ac.Regs.Gs_base) {
+		return errNonCanonicalRip
 	}
 	// FS/GS bases (flavor 7). SetTLS zeroes Fs selector in ac; Mach
 	// only cares about bases. Skipped when unchanged since the last
@@ -1204,6 +1308,11 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 
 // readState reads the Mach thread's full state into ac.
 func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error {
+	// TF is stripped before installing state (Mach #DB panics),
+	// so the thread readback never carries it. Preserve the
+	// guest-visible TF bit from ac across the readback; the
+	// emulation in Switch consumes and clears it.
+	keepTF := ac.SingleStep()
 	var st hostunix.MachThreadState64
 	count := uint32(hostunix.MachThreadState64Count)
 	if err := hostunix.MachThreadGetState(th, hostunix.I386ThreadStateFlavor,
@@ -1214,6 +1323,9 @@ func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error 
 		return err
 	}
 	archFromMachState(&st, ac)
+	if keepTF {
+		ac.Regs.Eflags |= arch.X86TrapFlag
+	}
 	c.stateThread = th
 	c.stateValid = true
 	c.lastState = st
