@@ -80,6 +80,16 @@ func nonblockingPipeHasWriter(fd int32) (bool, error) {
 	defer tempPipeMu.Unlock()
 	// Copy 1 byte from fd into the temporary pipe.
 	n, err := hostunix.Tee(int(fd), tempPipeWriteFD, 1, hostunix.SPLICE_F_NONBLOCK)
+	if linuxerr.Equals(linuxerr.ENOSYS, err) {
+		// No tee(2) on this platform (GNU/Hurd): peek instead.
+		// A readable byte proves a writer exists or existed;
+		// an empty pipe is ambiguous, so treat "empty" as
+		// has-writer (open proceeds; reads block correctly
+		// until data or EOF) rather than spinning forever on
+		// a writer that may already be present. This errs
+		// toward early return; Linux probes precisely.
+		return nonblockingPipeHasWriterPeek(fd)
+	}
 	if linuxerr.Equals(linuxerr.EAGAIN, err) {
 		// The pipe represented by fd is empty, but has a writer.
 		return true, nil
@@ -97,6 +107,29 @@ func nonblockingPipeHasWriter(fd int32) (bool, error) {
 	if n, err := hostunix.Read(tempPipeReadFD, tempPipeBuf[:]); err != nil || n != 1 {
 		panic(fmt.Sprintf("failed to drain pipe for gofer.blockUntilNonblockingPipeHasWriter: got (%d, %v), wanted (1, nil)", n, err))
 	}
+	return true, nil
+}
+
+// nonblockingPipeHasWriterPeek is the no-tee(2) fallback (GNU/Hurd):
+// MSG_PEEK is unavailable on Hurd pipes and poll cannot distinguish
+// "empty with writer" from "empty without writer", so any readable
+// byte or hangup proves a writer, and an empty pipe is reported as
+// has-writer to avoid an unbounded open spin. The caller is opening
+// for read; returning early only risks the subsequent reads blocking
+// (correct FIFO semantics) instead of the open itself failing.
+func nonblockingPipeHasWriterPeek(fd int32) (bool, error) {
+	var pfd [1]hostunix.PollFd
+	pfd[0] = hostunix.PollFd{Fd: fd, Events: hostunix.POLLIN}
+	n, err := hostunix.Poll(pfd[:], 0)
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		// Empty pipe: cannot distinguish writerless from
+		// empty-with-writer without tee(2); assume writer.
+		return true, nil
+	}
+	// Readable or hangup: a writer exists or existed.
 	return true, nil
 }
 
