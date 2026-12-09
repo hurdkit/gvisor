@@ -358,12 +358,15 @@ func NewFD(ctx context.Context, mnt *vfs.Mount, hostFD int, opts *NewFDOptions) 
 
 	flags := opts.Flags
 	if !opts.HaveFlags {
-		// Get flags for the imported FD.
+		// Get flags for the imported FD. F_GETFL returns host-namespace
+		// values; translate to guest Linux flags before they reach the
+		// VFS (see hostFlagsToGuest). opts.Flags, when set, is already
+		// in guest namespace (gofer callers pass Linux flags).
 		flagsInt, err := hostunix.FcntlInt(uintptr(hostFD), hostunix.F_GETFL, 0)
 		if err != nil {
 			return nil, err
 		}
-		flags = uint32(flagsInt)
+		flags = hostFlagsToGuest(uint32(flagsInt))
 	}
 
 	fileType := linux.FileMode(stat.Mode).FileType()
@@ -762,6 +765,49 @@ func (i *inode) Open(ctx context.Context, rp *vfs.ResolvingPath, d *kernfs.Dentr
 //
 // TODO(gvisor.dev/issue/2601): Support O_NONBLOCK by adding RWF_NOWAIT to pread/pwrite calls.
 const supportedOpenFlags = hostunix.O_ACCMODE | hostunix.O_NONBLOCK | hostunix.O_DSYNC | hostunix.O_SYNC | hostunix.O_APPEND
+
+// hostFlagsToGuest translates host open flags (from F_GETFL) to guest
+// Linux flags. On Linux the two namespaces share numeric values, so this
+// is the identity. On Hurd they differ in every bit that matters here:
+// Hurd O_RDONLY=1/O_WRONLY=2/O_RDWR=3 vs Linux 0/1/2, Hurd O_NONBLOCK=0x8
+// vs Linux 0x800, O_APPEND 0x100 vs 0x400, O_SYNC/O_DSYNC 0x400 vs
+// 0x400000/0x10000. Passing Hurd values through made a read-only stdin
+// look write-only to the VFS (guest reads failed EBADF) and masked
+// O_NONBLOCK/O_APPEND entirely. kernfs Open passes guest flags and must
+// NOT go through this translation; only NewFD (host-sourced flags) does.
+func hostFlagsToGuest(hostFlags uint32) uint32 {
+	if hostunix.O_RDONLY == linux.O_RDONLY &&
+		hostunix.O_WRONLY == linux.O_WRONLY &&
+		hostunix.O_RDWR == linux.O_RDWR &&
+		hostunix.O_NONBLOCK == linux.O_NONBLOCK &&
+		hostunix.O_APPEND == linux.O_APPEND &&
+		hostunix.O_SYNC == linux.O_SYNC &&
+		hostunix.O_DSYNC == linux.O_DSYNC {
+		return hostFlags
+	}
+	var guest uint32
+	switch hostFlags & hostunix.O_ACCMODE {
+	case hostunix.O_RDONLY:
+		guest |= linux.O_RDONLY
+	case hostunix.O_WRONLY:
+		guest |= linux.O_WRONLY
+	case hostunix.O_RDWR:
+		guest |= linux.O_RDWR
+	}
+	if hostFlags&hostunix.O_NONBLOCK != 0 {
+		guest |= linux.O_NONBLOCK
+	}
+	if hostFlags&hostunix.O_APPEND != 0 {
+		guest |= linux.O_APPEND
+	}
+	if hostFlags&hostunix.O_SYNC != 0 {
+		guest |= linux.O_SYNC
+	}
+	if hostFlags&hostunix.O_DSYNC != 0 {
+		guest |= linux.O_DSYNC
+	}
+	return guest
+}
 
 func (i *inode) open(ctx context.Context, d *kernfs.Dentry, mnt *vfs.Mount, fileType linux.FileMode, flags uint32) (*vfs.FileDescription, error) {
 	flags &= supportedOpenFlags
