@@ -124,10 +124,11 @@ func isEpollable(fd int) bool {
 		// `sh read` never returned). Regular files poll-ready
 		// immediately and also qualify, matching Linux behavior
 		// where regular files are epollable.
-		if hostunix.IsPollable(fd) {
+		pollable := hostunix.IsPollable(fd)
+		diagIsEpollable(fd, err)
+		if pollable {
 			return true
 		}
-		diagIsEpollable(fd, err)
 		// This shouldn't happen. If it does, just say file doesn't support epoll.
 		return false
 	}
@@ -147,7 +148,7 @@ func diagIsEpollable(fd int, epollErr error) {
 	fds := []hostunix.PollFd{{Fd: int32(fd), Events: hostunix.POLLIN}}
 	n, perr := hostunix.Poll(fds, 0)
 	flags, ferr := hostunix.FcntlInt(uintptr(fd), hostunix.F_GETFL, 0)
-	msg := fmt.Sprintf("isEpollable fd=%d epollErr=%v pollN=%d pollErr=%v revents=%v getfl=%v ferr=%v\n", fd, epollErr, n, perr, fds[0].Revents, flags, ferr)
+	msg := fmt.Sprintf("isEpollable fd=%d epollErr=%v pollN=%d pollErr=%v revents=%v getfl=%v ferr=%v pollable=%v pid=%d\n", fd, epollErr, n, perr, fds[0].Revents, flags, ferr, perr == nil, os.Getpid())
 	if f, err := os.OpenFile("/tmp/isepollable-diag.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		_, _ = f.WriteString(msg)
 		_ = f.Close()
