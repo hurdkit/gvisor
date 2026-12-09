@@ -1066,7 +1066,7 @@ func readFromHostFD(ctx context.Context, hostFD int, dst usermem.IOSequence, off
 	reader := hostfd.GetReadWriterAt(int32(hostFD), offset, flags)
 	n, err := dst.CopyOutFrom(ctx, reader)
 	hostfd.PutReadWriterAt(reader)
-	diagHostRead(hostFD, offset, dst.NumBytes(), n, err)
+	diagHostRead(ctx, hostFD, offset, dst, n, err)
 	return int64(n), err
 }
 
@@ -1085,11 +1085,22 @@ func diagHostInode(hostFD int, fileType linux.FileMode, seekErr error, seekable 
 	diagHostLog("newInode fd=%d ftype=%#x seekErr=%v seekable=%v pid=%d", hostFD, uint16(fileType), seekErr, seekable, os.Getpid())
 }
 
-func diagHostRead(hostFD int, offset int64, want int64, n int64, err error) {
+func diagHostRead(ctx context.Context, hostFD int, offset int64, dst usermem.IOSequence, n int64, err error) {
 	if offset != -1 {
 		return
 	}
-	diagHostLog("readFromHostFD fd=%d off=%d want=%d n=%d err=%v", hostFD, offset, want, n, err)
+	// Read back the copied bytes from guest memory to verify copyout.
+	back := make([]byte, n)
+	var backN int
+	if n > 0 {
+		m, e := dst.CopyIn(ctx, back)
+		if e == nil {
+			backN = m
+		} else {
+			diagHostLog("copyin-back err=%v", e)
+		}
+	}
+	diagHostLog("readFromHostFD fd=%d off=%d want=%d n=%d err=%v backN=%d bytes=%q hex=% x", hostFD, offset, dst.NumBytes(), n, err, backN, back[:backN], back[:backN])
 }
 
 // PWrite implements vfs.FileDescriptionImpl.PWrite.
