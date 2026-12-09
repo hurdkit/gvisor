@@ -176,16 +176,18 @@ func (c *Client) watchdog() {
 	}
 
 	// Wait for a shutdown event. Upstream breaks on the first
-	// wakeup: on Hurd the hostunix Poll shim already masks
-	// data-only wakeups under HUP-only interest (pollEOF never
-	// confirms EOF on sockets), so any wakeup here means the
-	// socket is ready for HUP/ERR or the peer closed. A
-	// previous Hurd variant re-checked closes via sockClosed
-	// and re-polled; with a dead peer the fd stays instantly
-	// ready (Hurd never reports ERR on pflocal), so that loop
-	// busy-spun in Poll for the life of the sandbox (observed
-	// via gdb on boot42: watchdog thread cycling
-	// hostunix.Poll/pollEOF at 100% CPU after gofer death).
+	// wakeup, but Hurd poll sets POLLHUP spuriously on live
+	// lisafs sockets under load (verified in-guest: watchdog
+	// fired with revents=0x10 during normal setupFS traffic,
+	// tearing down healthy channels and failing stats with
+	// EIO). So re-check via sockClosed: on Hurd only POLLERR
+	// is trusted (watchdog_hurd.go); other platforms trust
+	// every wakeup (watchdog_other.go). Genuine peer-close
+	// surfaces as EOF in regular readers, which fail their
+	// RPCs and drive teardown. The hostunix Poll backoff
+	// (masked-wakeup pacing) keeps this re-poll loop cheap
+	// (~100/sec worst case) when a dead peer leaves the fd
+	// permanently ready, instead of busy-spinning.
 	for {
 		n, err := hostunix.Ppoll(events, nil, nil)
 		if err == hostunix.EINTR || err == hostunix.EAGAIN {
@@ -193,8 +195,14 @@ func (c *Client) watchdog() {
 		}
 		if err != nil {
 			log.Warningf("lisafs.Client.watch(): %v", err)
-		} else if n != 1 {
+			break
+		}
+		if n != 1 {
 			log.Warningf("lisafs.Client.watch(): got %d events, wanted 1", n)
+			break
+		}
+		if !c.sockClosed(events[0]) {
+			continue
 		}
 		break
 	}
