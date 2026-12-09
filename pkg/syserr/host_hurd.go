@@ -48,7 +48,22 @@ func getHostTranslation(err hostunix.Errno) *Error {
 	}
 	// Linux-numbered fallback via the reverse map.
 	if err < 0x40000000 {
-		return hurdLinuxTranslations[errno.Errno(err)]
+		if t, ok := hurdLinuxTranslations[errno.Errno(err)]; ok {
+			return t
+		}
+		// Errors registered with New (no host equivalent, e.g.
+		// ELIBBAD) never enter hurdLinuxTranslations, which is
+		// only populated by addHostTranslation. They are still
+		// present in linuxBackwardsTranslations under their
+		// Linux number (populated by New), but that table stores
+		// the linuxerr side, not *Error. Reconstruct via the
+		// errno-keyed lookup: every New-registered errno has a
+		// unique *Error reachable from the package vars; the
+		// table below is built from them at init in
+		// hurdNewTranslations. Convert the stored linuxerr back
+		// through FromError's *errors.Error path would recurse,
+		// so consult the dedicated map instead.
+		return hurdNewTranslations[errno.Errno(err)]
 	}
 	return nil
 }
@@ -114,3 +129,57 @@ var (
 	ErrRFKill                    = New("operation not possible due to RF-kill", errno.ERFKILL)           // Hurd has no ERFKILL; no host translation
 	ErrHwPoison                  = New("memory page has hardware error", errno.EHWPOISON)                // Hurd has no EHWPOISON; no host translation
 )
+
+// hurdNewTranslations indexes the New-registered (hostless) errors
+// above by Linux errno number, for getHostTranslation's
+// Linux-numbered fallback. Without it, FromError on a linuxerr
+// value with no host equivalent (e.g. ELIBBAD from the loader)
+// panics "unknown host errno" instead of resolving, wedging the
+// calling task goroutine.
+var hurdNewTranslations = map[errno.Errno]*Error{
+	ErrDeadlock.ToLinux():                  ErrDeadlock,
+	ErrChannelOutOfRange.ToLinux():         ErrChannelOutOfRange,
+	ErrLevelTwoNotSynced.ToLinux():         ErrLevelTwoNotSynced,
+	ErrLevelThreeHalted.ToLinux():          ErrLevelThreeHalted,
+	ErrLevelThreeReset.ToLinux():           ErrLevelThreeReset,
+	ErrLinkNumberOutOfRange.ToLinux():      ErrLinkNumberOutOfRange,
+	ErrProtocolDriverNotAttached.ToLinux(): ErrProtocolDriverNotAttached,
+	ErrNoCSIAvailable.ToLinux():            ErrNoCSIAvailable,
+	ErrLevelTwoHalted.ToLinux():            ErrLevelTwoHalted,
+	ErrInvalidExchange.ToLinux():           ErrInvalidExchange,
+	ErrInvalidRequestDescriptor.ToLinux():  ErrInvalidRequestDescriptor,
+	ErrExchangeFull.ToLinux():              ErrExchangeFull,
+	ErrNoAnode.ToLinux():                   ErrNoAnode,
+	ErrInvalidRequestCode.ToLinux():        ErrInvalidRequestCode,
+	ErrInvalidSlot.ToLinux():               ErrInvalidSlot,
+	ErrBadFontFile.ToLinux():               ErrBadFontFile,
+	ErrMachineNotOnNetwork.ToLinux():       ErrMachineNotOnNetwork,
+	ErrPackageNotInstalled.ToLinux():       ErrPackageNotInstalled,
+	ErrAdvertise.ToLinux():                 ErrAdvertise,
+	ErrSRMount.ToLinux():                   ErrSRMount,
+	ErrSendCommunication.ToLinux():         ErrSendCommunication,
+	ErrRFS.ToLinux():                       ErrRFS,
+	ErrNetworkNameNotUnique.ToLinux():      ErrNetworkNameNotUnique,
+	ErrFDInBadState.ToLinux():              ErrFDInBadState,
+	ErrRemoteAddressChanged.ToLinux():      ErrRemoteAddressChanged,
+	ErrSharedLibraryInaccessible.ToLinux(): ErrSharedLibraryInaccessible,
+	ErrCorruptedSharedLibrary.ToLinux():    ErrCorruptedSharedLibrary,
+	ErrLibSectionCorrupted.ToLinux():       ErrLibSectionCorrupted,
+	ErrTooManySharedLibraries.ToLinux():    ErrTooManySharedLibraries,
+	ErrSharedLibraryExeced.ToLinux():       ErrSharedLibraryExeced,
+	ErrShouldRestart.ToLinux():             ErrShouldRestart,
+	ErrStreamPipe.ToLinux():                ErrStreamPipe,
+	ErrStructureNeedsCleaning.ToLinux():    ErrStructureNeedsCleaning,
+	ErrIsNotNamedFile.ToLinux():            ErrIsNotNamedFile,
+	ErrNotAvailable.ToLinux():              ErrNotAvailable,
+	ErrIsNamedFile.ToLinux():               ErrIsNamedFile,
+	ErrRemoteIO.ToLinux():                  ErrRemoteIO,
+	ErrNoMedium.ToLinux():                  ErrNoMedium,
+	ErrWrongMediumType.ToLinux():           ErrWrongMediumType,
+	ErrNoKey.ToLinux():                     ErrNoKey,
+	ErrKeyExpired.ToLinux():                ErrKeyExpired,
+	ErrKeyRevoked.ToLinux():                ErrKeyRevoked,
+	ErrKeyRejected.ToLinux():               ErrKeyRejected,
+	ErrRFKill.ToLinux():                    ErrRFKill,
+	ErrHwPoison.ToLinux():                  ErrHwPoison,
+}
