@@ -103,12 +103,13 @@ static int hu_peek_eof(int fd) {
 	// in-guest: peek-with-control also steals the rights, and the
 	// real recv then gets controllen=0). Lisafs transports FDs
 	// over stream sockets, so a peek corrupts donation and wedges
-	// the peer. FIONREAD already failed (socket), so no
-	// non-consuming test distinguishes data from peer-close;
-	// report EOF so Poll surfaces the wakeup promptly instead of
-	// busy-looping on a readable fd (see pollEOF).
+	// the peer. Report "not EOF": Poll masks unrequested data
+	// wakeups and keeps blocking, so HUP-only waiters sleep
+	// until a hard error instead of busy-looping on readable
+	// traffic. Genuine peer-close then surfaces as EOF in the
+	// regular readers, which is sufficient (see pollEOF).
 	(void)fd;
-	return 1;
+	return 0;
 }
 static int hu_fionread(int fd, int *avail) {
 	// TIOCINQ/FIONREAD: bytes available to read.
@@ -190,12 +191,11 @@ func pollReadable(fd int) bool {
 // uninformative, verified in-guest), FIONREAD fails with
 // ENOTTY on sockets, and any MSG_PEEK destroys pending
 // SCM_RIGHTS. FIONREAD success (regular files) still proves
-// data presence. Otherwise report EOF: Poll must wake HUP-only
-// waiters promptly (masking the wakeup busy-loops on a readable
-// lisafs socket and starves the guest). Callers that treat HUP
-// as proof of close must loop and re-check, as the lisafs
-// watchdog does via sockClosed; real readers handle live
-// traffic themselves.
+// data presence. Otherwise report "not EOF" so Poll masks
+// unrequested wakeups and keeps blocking: waking HUP-only
+// waiters on every readable message busy-loops (each wakeup
+// re-polls a still-readable fd), while sleeping is harmless
+// because real readers detect peer-close as EOF themselves.
 func pollEOF(fd int) bool {
 	var avail C.int
 	if C.hu_fionread(C.int(fd), &avail) == 0 {
