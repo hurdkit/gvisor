@@ -19,7 +19,6 @@ package host
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -117,20 +116,15 @@ func isEpollable(fd int) bool {
 		// level-triggered via poll(2). Probe with a zero-
 		// timeout poll: success (0 or 1 ready) means the fd
 		// supports readiness notification and must be
-		// registered with fdnotifier + set nonblocking, else
-		// guest reads block inside the sentry on the host fd
-		// and EOF/data/EOF transitions never wake the guest
-		// (verified: attached `cat` never saw stdin EOF;
-		// `sh read` never returned). Regular files poll-ready
-		// immediately and also qualify, matching Linux behavior
-		// where regular files are epollable.
-		pollable := hostunix.IsPollable(fd)
-		diagIsEpollable(fd, err)
-		if pollable {
-			return true
-		}
-		// This shouldn't happen. If it does, just say file doesn't support epoll.
-		return false
+		// registered with fdnotifier (without setting
+		// nonblocking on FIFOs, see SetNonblock handling in
+		// newInode), else guest reads block inside the sentry
+		// on the host fd and data/EOF transitions never wake
+		// the guest (verified: attached `cat` never saw stdin
+		// EOF; `sh read` never returned). Regular files
+		// poll-ready immediately and also qualify, matching
+		// Linux behavior where regular files are epollable.
+		return hostunix.IsPollable(fd)
 	}
 	defer hostunix.Close(epollfd)
 
@@ -140,19 +134,6 @@ func isEpollable(fd int) bool {
 	}
 	err = hostunix.EpollCtl(epollfd, hostunix.EPOLL_CTL_ADD, fd, &event)
 	return err == nil
-}
-
-// diagIsEpollable is TEMPORARY diagnostic instrumentation: records
-// why the poll fallback rejected an fd. Remove before landing.
-func diagIsEpollable(fd int, epollErr error) {
-	fds := []hostunix.PollFd{{Fd: int32(fd), Events: hostunix.POLLIN}}
-	n, perr := hostunix.Poll(fds, 0)
-	flags, ferr := hostunix.FcntlInt(uintptr(fd), hostunix.F_GETFL, 0)
-	msg := fmt.Sprintf("isEpollable fd=%d epollErr=%v pollN=%d pollErr=%v revents=%v getfl=%v ferr=%v pollable=%v pid=%d\n", fd, epollErr, n, perr, fds[0].Revents, flags, ferr, perr == nil, os.Getpid())
-	if f, err := os.OpenFile("/tmp/isepollable-diag.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-		_, _ = f.WriteString(msg)
-		_ = f.Close()
-	}
 }
 
 // inode implements kernfs.Inode.
@@ -311,10 +292,25 @@ func newInode(ctx context.Context, fs *filesystem, hostFD int, savable bool, res
 	i.mmapFile.SetFD(hostFD)
 
 	// If the hostFD can return EWOULDBLOCK when set to non-blocking, do so and
-	// handle blocking behavior in the sentry.
+	// handle blocking behavior in the sentry. Hurd FIFOs are the
+	// exception: glibc-hurd still blocks in read(2) on an empty
+	// O_NONBLOCK FIFO read end (verified with nbprobe3: read
+	// blocks until data arrives, then returns it), so the
+	// blocking-read plus poll(2)-notifier wakeup is already the
+	// correct wakeup model there, and flipping O_NONBLOCK on a
+	// shared open file description (the FIFO read end is also
+	// the guest shell's stdin) corrupts the guest-visible flag
+	// state. Register such fds with the notifier for
+	// readiness/EOF notification but leave the blocking flag
+	// untouched; the sentry read then blocks in the host until
+	// data/EOF moves it, exactly as it did before pollable
+	// registration existed. Non-FIFO pollable fds keep the
+	// Linux contract (nonblocking + notifier).
 	if i.epollable {
-		if err := hostunix.SetNonblock(i.hostFD, true); err != nil {
-			return nil, err
+		if i.ftype != hostunix.S_IFIFO {
+			if err := hostunix.SetNonblock(i.hostFD, true); err != nil {
+				return nil, err
+			}
 		}
 		if err := fdnotifier.AddFD(int32(i.hostFD), &i.queue); err != nil {
 			return nil, err
