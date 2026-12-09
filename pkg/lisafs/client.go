@@ -19,6 +19,7 @@ import (
 	"math"
 	"slices"
 
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/flipcall"
 	"gvisor.dev/gvisor/pkg/hostunix"
@@ -58,6 +59,11 @@ type Client struct {
 
 	// watchdogWg only holds the watchdog goroutine.
 	watchdogWg sync.WaitGroup
+
+	// closing is set by Close before shutting down the socket;
+	// the Hurd watchdog treats any wakeup after that as final
+	// (see watchdog_hurd.go sockClosed).
+	closing atomicbitops.Bool
 
 	// supported caches information about which messages are supported. It is
 	// indexed by MID. An MID is supported if supported[MID] is true.
@@ -250,6 +256,7 @@ func (c *Client) shutdownActiveChans() {
 func (c *Client) Close() {
 	// This shutdown has no effect if the watchdog has already fired and closed
 	// the main socket.
+	c.closing.Store(true)
 	c.sockComm.shutdown()
 	c.watchdogWg.Wait()
 }

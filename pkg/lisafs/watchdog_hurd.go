@@ -21,7 +21,13 @@ import (
 )
 
 // sockClosed reports whether the main socket is truly closed
-// after a watchdog wakeup. Hurd poll cannot distinguish the
+// after a watchdog wakeup. Once Close() has begun (closing
+// flag set) any wakeup ends the watchdog: the socket was shut
+// down by us, and Hurd poll may report nothing distinguishable
+// (no POLLERR), so waiting for an error bit would hang Close
+// forever (observed in-guest: task goroutine parked in
+// Client.Close's watchdogWg.Wait during sandbox teardown).
+// Hurd poll cannot distinguish the
 // cases: it reports POLLIN for both data and peer-close, and
 // POLLHUP spuriously on live sockets under load (verified
 // in-guest: revents=0x10 during healthy setupFS traffic);
@@ -36,5 +42,8 @@ import (
 // only fires on ERR or on poll failure, exactly as on Linux
 // for HUP.
 func (c *Client) sockClosed(ev hostunix.PollFd) bool {
+	if c.closing.Load() {
+		return true
+	}
 	return ev.Revents&hostunix.POLLERR != 0
 }
