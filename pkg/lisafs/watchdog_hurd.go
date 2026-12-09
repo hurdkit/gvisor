@@ -22,56 +22,16 @@ import (
 
 // sockClosed reports whether the main socket is truly closed
 // after a watchdog wakeup. Hurd poll reports POLLIN for both
-// data and peer-close and never reports HUP, and MSG_PEEK
-// destroys pending SCM_RIGHTS, so poll alone cannot tell live
-// traffic from close. Confirm with a real nonblocking recv
-// under sockMu (which serializes all socket reads): EOF or a
-// hard error means closed; EAGAIN means live with nothing
-// queued. If data arrives, stash the byte and any FDs in the
-// sockComm pushback so the next readFrom replays them first;
-// the probe is then transparent to the protocol.
+// data and peer-close and never reports HUP; MSG_PEEK destroys
+// pending SCM_RIGHTS; and a consuming recv probe would steal a
+// protocol byte (and its FDs) from whichever reader the
+// scheduler runs next, corrupting the stream. There is no safe
+// out-of-band close test, so trust only hard errors: POLLERR
+// means broken. Routine wakeups are live traffic; genuine
+// peer-close surfaces as EOF/ECONNRESET in the regular readers,
+// which fail their RPCs and drive client teardown without the
+// watchdog's help. The watchdog then only fires on ERR or on
+// poll failure, exactly as on Linux for HUP.
 func (c *Client) sockClosed(ev hostunix.PollFd) bool {
-	if ev.Revents&hostunix.POLLERR != 0 {
-		return true
-	}
-	c.sockMu.Lock()
-	defer c.sockMu.Unlock()
-	s := c.sockComm
-	fd := s.FD()
-	if fd < 0 {
-		return true
-	}
-	// Already-buffered probe data proves liveness without
-	// touching the socket.
-	if len(s.pushback) > 0 {
-		return false
-	}
-	ctrl := make([]byte, hostunix.CmsgSpace(64*4))
-	r := s.sock.Reader(false)
-	r.ControlMessage = ctrl
-	r.EnableFDs(64)
-	var buf [1]byte
-	n, err := r.ReadVec([][]byte{buf[:]})
-	if err != nil {
-		if en, ok := err.(hostunix.Errno); ok && (en == hostunix.EAGAIN || en == hostunix.EWOULDBLOCK) {
-			return false
-		}
-		// EOF and hard errors both mean the transport is gone.
-		return true
-	}
-	if n == 0 {
-		return true
-	}
-	fds, ferr := r.ExtractFDs()
-	if ferr != nil {
-		// Keep the byte; FDs (if any) were consumed by the
-		// failed parse, but a parse failure here means the
-		// stream is unusable anyway. Treat as live so normal
-		// error paths report it.
-		s.pushback = append(s.pushback, buf[:n]...)
-		return false
-	}
-	s.pushback = append(s.pushback, buf[:n]...)
-	s.pushFDs = append(s.pushFDs, fds...)
-	return false
+	return ev.Revents&hostunix.POLLERR != 0
 }
