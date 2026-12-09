@@ -61,6 +61,21 @@ var ErrNotImplemented = errors.New("machtrap platform: not yet implemented (see 
 // guest task/thread was terminated (KERN_INVALID_DESTINATION_PORT).
 var errDeadTask = errors.New("machtrap: guest task/thread is dead")
 
+// errNonCanonicalRip is returned by writeState when the guest RIP
+// is not a canonical x86-64 user address. GNU Mach accepts such
+// state in thread_set_state but panics the kernel (#GP on iret at
+// CPL0) when the thread is resumed (probed on the guest), so the
+// Sentry must never install it; Switch synthesizes the SIGSEGV
+// Linux would deliver on the faulting fetch instead.
+var errNonCanonicalRip = errors.New("machtrap: non-canonical guest RIP")
+
+// isCanonicalUserAddr reports whether addr is a canonical 47-bit
+// sign-extended user address (guest uses 4-level paging; 32-bit
+// compat is not supported by this platform).
+func isCanonicalUserAddr(addr uint64) bool {
+	return addr<<17>>17 == addr || addr>>47 == 0x1ffff
+}
+
 const (
 	// i386_FSGS_BASE_STATE flavor and count. The kernel reports 4
 	// words but only the first two are fs_base/gs_base (verified
@@ -727,6 +742,17 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 
 	// Write full state into the Mach thread.
 	if err := c.writeState(th, ac); err != nil {
+		if errors.Is(err, errNonCanonicalRip) {
+			// Never resume the Mach thread at a non-canonical
+			// RIP (kernel panic, probed). Deliver the SIGSEGV
+			// Linux raises on the faulting fetch; the thread
+			// stays parked exactly as on a signal return.
+			si := &linux.SignalInfo{}
+			si.Signo = int32(linux.SIGSEGV)
+			si.Code = 2 // SEGV_ACCERR
+			si.SetAddr(uint64(ac.Regs.Rip))
+			return si, hostarch.NoAccess, platform.ErrContextSignal
+		}
 		return nil, hostarch.NoAccess, err
 	}
 	// Resume (pairs with create/exit suspensions; see comment above).
@@ -1117,6 +1143,9 @@ func (c *taskContext) LastCPUNumber() int32 { return 0 }
 
 // writeState writes ac (GPRs + FS/GS bases + FP) into the Mach thread.
 func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error {
+	if !isCanonicalUserAddr(uint64(ac.Regs.Rip)) {
+		return errNonCanonicalRip
+	}
 	st := machStateFromArch(ac)
 	st.CS = c.platform.userCS
 	st.SS = c.platform.userSS
