@@ -20,7 +20,7 @@ import (
 	"io"
 
 	"cloud.google.com/go/storage"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -97,7 +97,7 @@ func (r *Reader) AddRead(id int, off int64, _ stateio.DestinationFile, _ memmap.
 }
 
 // AddReadv implements stateio.AsyncReader.AddReadv.
-func (r *Reader) AddReadv(id int, off int64, total uint64, _ stateio.DestinationFile, _ []memmap.FileRange, dstMaps []unix.Iovec) {
+func (r *Reader) AddReadv(id int, off int64, total uint64, _ stateio.DestinationFile, _ []memmap.FileRange, dstMaps []hostunix.Iovec) {
 	r.subs <- readSubmission{
 		id:    id,
 		off:   off,

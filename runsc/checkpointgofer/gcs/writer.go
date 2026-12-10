@@ -19,7 +19,7 @@ import (
 	"fmt"
 
 	"cloud.google.com/go/storage"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -108,7 +108,7 @@ func (w *Writer) AddWrite(id int, _ stateio.SourceFile, _ memmap.FileRange, srcM
 }
 
 // AddWritev implements stateio.AsyncWriter.AddWritev.
-func (w *Writer) AddWritev(id int, total uint64, _ stateio.SourceFile, _ []memmap.FileRange, srcMaps []unix.Iovec) {
+func (w *Writer) AddWritev(id int, total uint64, _ stateio.SourceFile, _ []memmap.FileRange, srcMaps []hostunix.Iovec) {
 	w.subs <- writeSubmission{
 		id:  id,
 		src: stateio.LocalClientMappings(srcMaps),

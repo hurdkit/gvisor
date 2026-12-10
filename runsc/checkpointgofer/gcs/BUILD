@@ -21,6 +21,7 @@ go_library(
     ],
     deps = [
         "//pkg/atomicbitops",
+        "//pkg/hostunix",
         "//pkg/log",
         "//pkg/sentry/memmap",
         "//pkg/sentry/state/checkpointfiles",
@@ -33,7 +34,6 @@ go_library(
         "@org_golang_google_api//googleapi:go_default_library",
         "@org_golang_google_api//option:go_default_library",
         "@org_golang_x_oauth2//:go_default_library",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -46,10 +46,10 @@ go_test(
     ],
     embed = [":gcs"],
     deps = [
+        "//pkg/hostunix",
         "//pkg/sentry/state/stateio",
         "@com_google_cloud_go_storage//:go_default_library",
         "@org_golang_google_api//googleapi:go_default_library",
         "@org_golang_google_api//option:go_default_library",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

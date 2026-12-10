@@ -501,6 +501,7 @@ func (c *Client) SndRcvMessage(m MID, payloadLen uint32, reqMarshal marshalFunc,
 
 	// Success. The payload must be unmarshalled *before* comm is released.
 	if _, ok := respUnmarshal(comm.PayloadBuf(respPayloadLen)); !ok {
+		closeFDs(respFDs)
 		log.Warningf("server response unmarshalling for %d message failed", respM)
 		return hostunix.EIO
 	}

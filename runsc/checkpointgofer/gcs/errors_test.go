@@ -18,7 +18,7 @@ import (
 	"errors"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"google.golang.org/api/googleapi"
 )
 
@@ -121,27 +121,27 @@ func TestMapGCSError(t *testing.T) {
 		{
 			name:      "404 not found returns ENOENT",
 			err:       &googleapi.Error{Code: 404, Message: "Not Found"},
-			wantIsErr: unix.ENOENT,
+			wantIsErr: hostunix.ENOENT,
 		},
 		{
 			name:      "403 forbidden returns EACCES",
 			err:       &googleapi.Error{Code: 403, Message: "Forbidden"},
-			wantIsErr: unix.EACCES,
+			wantIsErr: hostunix.EACCES,
 		},
 		{
 			name:      "401 unauthorized returns EACCES",
 			err:       &googleapi.Error{Code: 401, Message: "Unauthorized"},
-			wantIsErr: unix.EACCES,
+			wantIsErr: hostunix.EACCES,
 		},
 		{
 			name:      "custom 404 returns ENOENT",
 			err:       &customHTTPError{code: 404},
-			wantIsErr: unix.ENOENT,
+			wantIsErr: hostunix.ENOENT,
 		},
 		{
 			name:      "custom 403 returns EACCES",
 			err:       &customHTTPError{code: 403},
-			wantIsErr: unix.EACCES,
+			wantIsErr: hostunix.EACCES,
 		},
 	}
 

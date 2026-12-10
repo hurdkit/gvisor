@@ -23,7 +23,7 @@ import (
 
 	"cloud.google.com/go/storage"
 	"github.com/cenkalti/backoff"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -376,7 +376,7 @@ func (w *ParallelWriter) AddWrite(id int, _ stateio.SourceFile, _ memmap.FileRan
 }
 
 // AddWritev implements stateio.AsyncWriter.AddWritev.
-func (w *ParallelWriter) AddWritev(id int, total uint64, _ stateio.SourceFile, _ []memmap.FileRange, srcMaps []unix.Iovec) {
+func (w *ParallelWriter) AddWritev(id int, total uint64, _ stateio.SourceFile, _ []memmap.FileRange, srcMaps []hostunix.Iovec) {
 	leaf := w.makeLeaf(id, stateio.LocalClientMappings(srcMaps))
 	w.insertIntoWriteCompositionGraph(leaf)
 	w.subs <- leaf
@@ -491,7 +491,7 @@ func (w *ParallelWriter) Finalize() error {
 		if err := sw.Close(); err != nil {
 			if code, ok := httpCodeFromError(err); ok && isPermissionDeniedCode(code) {
 				log.Infof("gcs.ParallelWriter.Finalize returning EACCES for empty write error: %v", err)
-				return unix.EACCES
+				return hostunix.EACCES
 			}
 			return fmt.Errorf("failed to write empty %s: %w", w.obj.ObjectName(), err)
 		}
@@ -507,7 +507,7 @@ func (w *ParallelWriter) Finalize() error {
 		if w.composeErr != nil {
 			if code, ok := httpCodeFromError(w.composeErr); ok && isPermissionDeniedCode(code) {
 				log.Infof("gcs.ParallelWriter.Finalize returning EACCES for composition error: %v", w.composeErr)
-				return unix.EACCES
+				return hostunix.EACCES
 			}
 			return fmt.Errorf("object composition failed: %w", w.composeErr)
 		}
@@ -563,7 +563,7 @@ func (w *ParallelWriter) Finalize() error {
 		w.goDeleteRecursive(root.node())
 		if code, ok := httpCodeFromError(w.composeErr); ok && isPermissionDeniedCode(code) {
 			log.Infof("gcs.ParallelWriter.Finalize returning EACCES for composition error: %v", w.composeErr)
-			return unix.EACCES
+			return hostunix.EACCES
 		}
 		return fmt.Errorf("object composition failed: %w", w.composeErr)
 	}
@@ -859,7 +859,7 @@ func (w *ParallelWriter) writerMain(ctx context.Context) {
 				}
 				if code, ok := httpCodeFromError(doneErr); ok && isPermissionDeniedCode(code) {
 					log.Infof("gcs.ParallelWriter returning EACCES for error: %v", doneErr)
-					doneErr = unix.EACCES
+					doneErr = hostunix.EACCES
 				}
 			} else {
 				// Set sub.obj's generation so that it can be deleted even if

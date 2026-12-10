@@ -21,7 +21,7 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"google.golang.org/api/googleapi"
 	"gvisor.dev/gvisor/pkg/log"
 )
@@ -86,10 +86,10 @@ func mapGCSError(err error, op, bucket, object string) error {
 		switch {
 		case isPermissionDeniedCode(code):
 			log.Debugf("gcs.%s on gs://%s/%s failed with permission denied (HTTP %d): %v", op, bucket, object, code, err)
-			return unix.EACCES
+			return hostunix.EACCES
 		case isNotFoundCode(code):
 			log.Debugf("gcs.%s on gs://%s/%s failed: bucket or object not found (HTTP 404): %v", op, bucket, object, err)
-			return unix.ENOENT
+			return hostunix.ENOENT
 		default:
 			log.Debugf("gcs.%s on gs://%s/%s failed with HTTP %d: %v", op, bucket, object, code, err)
 		}
