@@ -15,6 +15,7 @@
 package memdev
 
 import (
+	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/rand"
@@ -22,6 +23,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/usermem"
+	"gvisor.dev/gvisor/pkg/waiter"
 )
 
 const (
@@ -43,6 +45,9 @@ func (randomDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dentry, 
 	}); err != nil {
 		return nil, err
 	}
+	if st, err := fd.vfsfd.Stat(ctx, vfs.StatOptions{Mask: linux.STATX_BASIC_STATS}); err == nil {
+		fd.epollable = st.RdevMinor == randomDevMinor
+	}
 	return &fd.vfsfd, nil
 }
 
@@ -51,6 +56,9 @@ func (randomDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dentry, 
 // +stateify savable
 type randomFD struct {
 	vfsfd vfs.FileDescription
+	// epollable is true only for /dev/random (minor 8); Linux
+	// returns EPERM for epoll_ctl on /dev/urandom.
+	epollable bool
 	vfs.FileDescriptionDefaultImpl
 	vfs.DentryMetadataFileDescriptionImpl
 	vfs.NoLockFD
@@ -95,4 +103,20 @@ func (fd *randomFD) Seek(ctx context.Context, offset int64, whence int32) (int64
 	// Linux: drivers/char/random.c:random_fops.llseek == urandom_fops.llseek
 	// == noop_llseek
 	return fd.off.Load(), nil
+}
+
+// Readiness implements vfs.FileDescriptionImpl.Readiness. Linux
+// /dev/random poll always reports readable (the default poll
+// mask); writable is never reported because random_poll only
+// sets EPOLLIN.
+func (fd *randomFD) Readiness(mask waiter.EventMask) waiter.EventMask {
+	return waiter.ReadableEvents & mask
+}
+
+// Epollable implements vfs.FileDescriptionImpl.Epollable. Linux
+// allows epoll_ctl on /dev/random only (urandom has no poll hook
+// and returns EPERM). randomDevice.Open passes the opened
+// dentry, whose inode stat rdev identifies the minor.
+func (fd *randomFD) Epollable() bool {
+	return fd.epollable
 }
