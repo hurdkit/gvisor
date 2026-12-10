@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -672,7 +673,8 @@ func (fd *regularFileFD) Sync(ctx context.Context, opts vfs.SyncOptions) error {
 func (fd *regularFileFD) ConfigureMMap(ctx context.Context, opts *memmap.MMapOpts) error {
 	d := fd.dentry()
 	// Force sentry page caching at your own risk.
-	if !d.inode.fs.opts.forcePageCache {
+	pageCache := d.inode.fs.opts.forcePageCache
+	if !pageCache {
 		switch d.inode.fs.opts.interop {
 		case InteropModeExclusive:
 			// Any mapping is fine.
@@ -688,17 +690,51 @@ func (fd *regularFileFD) ConfigureMMap(ctx context.Context, opts *memmap.MMapOpt
 			// All mappings require a host FD to be coherent with other
 			// filesystem users.
 			if d.inode.mmapFD.Load() < 0 {
-				return linuxerr.ENODEV
+				// No donated host FD exists (Hurd disables FD donation
+				// because SCM_RIGHTS-corrupted FDs lack write capability;
+				// see lisafs_donate_hurd.go). Host-FD mapping is then
+				// impossible on any code path, so fall back to private
+				// sentry page-cache mappings instead of failing every
+				// exec of bind-mounted binaries with ENODEV. Shared
+				// mounts already accept stale-read coherence for the
+				// rootfs (overlayfs_stale_read); private mappings of
+				// read-only exec images likewise cannot diverge from
+				// host writes in any way the guest can observe beyond
+				// that existing stale window. Writable shared mappings
+				// keep the ENODEV: they need host coherence the page
+				// cache cannot provide without donated FDs.
+				// Gate on requested Perms, not MaxPerms: the ELF loader
+				// passes MaxPerms=AnyAccess for private exec mappings
+				// (Perms carries the segment's actual access), so
+				// MaxPerms.Write would reject every exec image.
+				// Private mappings are safe via page cache even when
+				// writable: writes land in sentry COW pages and are
+				// flushed back through RPC (regularFileFD write path
+				// already handles non-donated files this way once
+				// COW breaks), never through a host mapping. This
+				// covers pure-BSS PT_LOAD segments (Filesz=0, RW)
+				// that the loader maps from the file like any other.
+				if !opts.Private {
+					return linuxerr.ENODEV
+				}
+				pageCache = true
 			}
 		default:
 			panic(fmt.Sprintf("unknown InteropMode %v", d.inode.fs.opts.interop))
 		}
 	}
-	opts.SentryOwnedContent = d.inode.fs.opts.forcePageCache
+	opts.SentryOwnedContent = pageCache
 	return vfs.GenericConfigureMMap(&fd.vfsfd, d, opts)
 }
 
 func (fs *filesystem) mayCachePagesInMemoryFile() bool {
+	// On Hurd, FD donation is disabled so no inode ever has a host mmap FD;
+	// private mappings fall back to the sentry page cache in ConfigureMMap
+	// (see the ENODEV comment there), so pages must be treated as cacheable
+	// exactly as under forcePageCache or eviction would drop mapped pages.
+	if runtime.GOOS == "hurd" && fs.opts.interop == InteropModeShared {
+		return true
+	}
 	return fs.opts.forcePageCache || fs.opts.interop != InteropModeShared
 }
 
