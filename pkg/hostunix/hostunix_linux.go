@@ -1420,6 +1420,23 @@ const (
 
 func IoctlGetTermios(fd int, req uint) (*Termios, error) { return unix.IoctlGetTermios(fd, req) }
 
+func IoctlSetTermios(fd int, req uint, t *Termios) error {
+	_, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(req), uintptr(unsafe.Pointer(t)))
+	if e != 0 {
+		return e
+	}
+	return nil
+}
+
+func IoctlFionread(fd int) (uint32, error) {
+	var v uint32
+	_, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.TIOCINQ, uintptr(unsafe.Pointer(&v)))
+	if e != 0 {
+		return 0, e
+	}
+	return v, nil
+}
+
 func Unlinkat(dirfd int, path string, flags int) error { return unix.Unlinkat(dirfd, path, flags) }
 
 func Poll(fds []PollFd, timeout int) (int, error) { return unix.Poll(fds, timeout) }

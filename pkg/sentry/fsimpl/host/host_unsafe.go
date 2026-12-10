@@ -15,16 +15,9 @@
 package host
 
 import (
-	"unsafe"
-
-	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func ioctlFionread(fd int) (uint32, error) {
-	var v uint32
-	if _, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), linux.FIONREAD, uintptr(unsafe.Pointer(&v))); errno != 0 {
-		return 0, errno
-	}
-	return v, nil
+	return hostunix.IoctlFionread(fd)
 }

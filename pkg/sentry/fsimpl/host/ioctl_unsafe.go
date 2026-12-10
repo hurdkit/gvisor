@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package host
 
 import (
@@ -22,12 +24,11 @@ import (
 )
 
 func ioctlGetTermios(fd int) (*linux.Termios, error) {
-	var t linux.Termios
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), linux.TCGETS, uintptr(unsafe.Pointer(&t)))
-	if errno != 0 {
-		return nil, errno
+	ht, err := hostunix.IoctlGetTermios(fd, linux.TCGETS)
+	if err != nil {
+		return nil, err
 	}
-	return &t, nil
+	return hostTermiosToLinux(ht), nil
 }
 
 // IsTTY returns whether the given file descriptor is a terminal.
@@ -37,43 +38,51 @@ func IsTTY(fd int) bool {
 }
 
 func ioctlSetTermios(fd int, req uint64, t *linux.Termios) error {
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), uintptr(req), uintptr(unsafe.Pointer(t)))
-	if errno != 0 {
-		return errno
-	}
-	return nil
-}
-
-func ioctlGetTermios2(fd int) (*linux.KernelTermios, error) {
-	var t linux.KernelTermios
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), linux.TCGETS2, uintptr(unsafe.Pointer(&t)))
-	if errno != 0 {
-		return nil, errno
-	}
-	return &t, nil
-}
-
-func ioctlSetTermios2(fd int, req uint64, t *linux.KernelTermios) error {
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), uintptr(req), uintptr(unsafe.Pointer(t)))
-	if errno != 0 {
-		return errno
-	}
-	return nil
+	return hostunix.IoctlSetTermios(fd, uint(req), linuxTermiosToHost(t))
 }
 
 func ioctlGetWinsize(fd int) (*linux.Winsize, error) {
-	var w linux.Winsize
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), linux.TIOCGWINSZ, uintptr(unsafe.Pointer(&w)))
-	if errno != 0 {
-		return nil, errno
+	ws, err := hostunix.IoctlGetWinsize(fd)
+	if err != nil {
+		return nil, err
 	}
-	return &w, nil
+	return (*linux.Winsize)(unsafe.Pointer(ws)), nil
 }
 
 func ioctlSetWinsize(fd int, w *linux.Winsize) error {
-	_, _, errno := hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(fd), linux.TIOCSWINSZ, uintptr(unsafe.Pointer(w)))
-	if errno != 0 {
-		return errno
+	return hostunix.IoctlSetWinsize(fd, (*hostunix.Winsize)(unsafe.Pointer(w)))
+}
+
+func hostTermiosToLinux(ht *hostunix.Termios) *linux.Termios {
+	return (*linux.Termios)(unsafe.Pointer(ht))
+}
+
+func linuxTermiosToHost(t *linux.Termios) *hostunix.Termios {
+	return (*hostunix.Termios)(unsafe.Pointer(t))
+}
+
+func ioctlGetTermios2(fd int) (*linux.KernelTermios, error) {
+	ht, err := hostunix.IoctlGetTermios(fd, linux.TCGETS2)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	lt := hostTermiosToLinux(ht)
+	return &linux.KernelTermios{
+		InputFlags:        lt.InputFlags,
+		OutputFlags:       lt.OutputFlags,
+		ControlFlags:      lt.ControlFlags,
+		LocalFlags:        lt.LocalFlags,
+		LineDiscipline:    lt.LineDiscipline,
+		ControlCharacters: lt.ControlCharacters,
+		InputSpeed:        ht.Ispeed,
+		OutputSpeed:       ht.Ospeed,
+	}, nil
+}
+
+func ioctlSetTermios2(fd int, req uint64, t *linux.KernelTermios) error {
+	lt := t.ToTermios()
+	ht := linuxTermiosToHost(&lt)
+	ht.Ispeed = t.InputSpeed
+	ht.Ospeed = t.OutputSpeed
+	return hostunix.IoctlSetTermios(fd, uint(req), ht)
 }

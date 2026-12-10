@@ -22,6 +22,7 @@ go_library(
         "host.go",
         "host_unsafe.go",
         "inode_refs.go",
+        "ioctl_hurd.go",
         "ioctl_unsafe.go",
         "save_restore.go",
         "tty.go",

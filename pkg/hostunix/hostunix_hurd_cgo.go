@@ -115,7 +115,8 @@ static int hu_peek_eof(int fd) {
 }
 static int hu_fionread(int fd, int *avail) {
 	// TIOCINQ/FIONREAD: bytes available to read.
-		return ioctl(fd, HU_FIONREAD, avail);
+	if (ioctl(fd, HU_FIONREAD, avail) != 0) return errno;
+	return 0;
 }
 static int hu_is_socket(int fd) {
 	// SO_TYPE probe: succeeds (and reports a type) only on
@@ -152,6 +153,10 @@ static int hu_sched_yield(void) {
 }
 static int hu_tcgetattr(int fd, struct termios *t) {
 	if (tcgetattr(fd, t) != 0) return errno;
+	return 0;
+}
+static int hu_tcsetattr(int fd, int action, const struct termios *t) {
+	if (tcsetattr(fd, action, t) != 0) return errno;
 	return 0;
 }
 static int hu_nanosleep(const struct timespec *req, struct timespec *rem) {
@@ -229,10 +234,16 @@ func SchedYield() error {
 }
 
 // IoctlGetTermios fetches terminal attributes via libc
-// tcgetattr, whose ioctl (TIOCGETA on Hurd) fills the same
-// struct termios layout as the Go Termios type. req is accepted
-// for signature compatibility and must be TCGETS; Hurd has no
-// distinct TCGETS ioctl number.
+// tcgetattr, whose ioctl (TIOCGETA on Hurd) fills the Hurd
+// struct termios layout. Hurd Cc has 20 entries vs Linux 19
+// packed after a line-discipline byte the Hurd struct lacks;
+// the two layouts coincide for the shared flags and first 19
+// control characters but Hurd appends ispeed/ospeed where Linux
+// pads, so callers must convert field-wise (see Termios
+// conversion in pkg/sentry/fsimpl/host) rather than treating
+// the buffers as identical. req is accepted for signature
+// compatibility and must be TCGETS; Hurd has no distinct TCGETS
+// ioctl number.
 func IoctlGetTermios(fd int, req uint) (*Termios, error) {
 	_ = req
 	t := new(Termios)
@@ -240,6 +251,36 @@ func IoctlGetTermios(fd int, req uint) (*Termios, error) {
 		return nil, libcErrno(e)
 	}
 	return t, nil
+}
+
+// IoctlSetTermios stores terminal attributes via libc
+// tcsetattr. req selects NOW/DRAIN ordering mirroring the
+// Linux TCSETS/TCSETSW/TCSETSF family.
+func IoctlSetTermios(fd int, req uint, t *Termios) error {
+	// Linux req values (abi/linux): TCSETS=0x5402, TCSETSW=0x5403,
+	// TCSETSF=0x5404. Hurd tcsetattr actions: TCSANOW=0,
+	// TCSADRAIN=1, TCSAFLUSH=2.
+	action := C.int(0)
+	switch req {
+	case 0x5403:
+		action = 1
+	case 0x5404:
+		action = 2
+	}
+	if e := C.hu_tcsetattr(C.int(fd), action, (*C.struct_termios)(unsafe.Pointer(t))); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
+// IoctlFionread returns bytes available to read via
+// TIOCINQ/FIONREAD ioctl.
+func IoctlFionread(fd int) (uint32, error) {
+	var avail C.int
+	if r := C.hu_fionread(C.int(fd), &avail); r != 0 {
+		return 0, libcErrno(C.int(r))
+	}
+	return uint32(avail), nil
 }
 
 // Nanosleep wraps libc nanosleep().
