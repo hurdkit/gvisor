@@ -403,6 +403,14 @@ int SendCredsFor(int fd, pid_t pid) {
 TEST(UnixSocketPeerCredRaceTest, SendCredsRacesWithPeerReap) {
   DisableSave ds;  // Forks a lot across many threads.
 
+  // This test forks 5000 children while 4 threads race sendmsg() on a
+  // serialized platform. Machtrap (GNU/Hurd) serializes exception handling
+  // and has a 10ms quantum, so the race cannot make progress within the
+  // test timeout. See DeliversSIGPROFToThreadsRoughlyFairlyActive in
+  // itimer.cc for the same slow-switch property.
+  const auto gvisor_platform = GvisorPlatform();
+  SKIP_IF(gvisor_platform == Platform::kMachtrap);
+
   // Naming a PID other than our own in SCM_CREDENTIALS requires CAP_SYS_ADMIN.
   SKIP_IF(!ASSERT_NO_ERRNO_AND_VALUE(HaveCapability(CAP_SYS_ADMIN)));
 

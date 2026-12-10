@@ -15,21 +15,12 @@
 package host
 
 import (
-	"unsafe"
-
 	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
+// setTimestamps sets file timestamps via the named hostunix wrapper
+// rather than a raw trap, so it works on Hurd where futimens is
+// available through libc but raw traps only cover a few syscalls.
 func setTimestamps(fd int, ts *[2]hostunix.Timespec) error {
-	_, _, errno := hostunix.Syscall6(
-		hostunix.SYS_UTIMENSAT,
-		uintptr(fd),
-		0, /* path */
-		uintptr(unsafe.Pointer(ts)),
-		0, /* flags */
-		0, 0)
-	if errno != 0 {
-		return errno
-	}
-	return nil
+	return hostunix.Futimens(fd, ts[:])
 }
