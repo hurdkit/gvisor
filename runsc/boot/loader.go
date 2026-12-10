@@ -2083,24 +2083,62 @@ func (l *Loader) startGoferMonitor(info *containerInfo) {
 	go l.monitorGofer(info.cid, goferFD)
 }
 
+// goferMonitorEvents is the poll interest monitorGofer uses.
+// Hurd needs POLLIN|POLLOUT in the kernel interest so the
+// revents discriminate peer death (HUP without OUT) from live
+// traffic (OUT present, with or without IN); the hostunix shim
+// additionally forces POLLIN, drops unrequested IN on sockets,
+// and always passes HUP through, so an OUT-only watch returns
+// instantly on every alive socket. Linux keeps the upstream
+// HUP|RDHUP watch, where any wakeup means disconnect.
+func goferMonitorEvents(goferFD int) []hostunix.PollFd {
+	events := int16(hostunix.POLLHUP | hostunix.POLLRDHUP)
+	if runtime.GOOS == "hurd" {
+		events |= hostunix.POLLIN | hostunix.POLLOUT
+	}
+	return []hostunix.PollFd{{Fd: int32(goferFD), Events: events}}
+}
+
+// goferDisconnected reports whether a monitorGofer wakeup means
+// the gofer is gone. On Linux the HUP|RDHUP watch only wakes on
+// disconnect. On Hurd the shim wakes for live lisafs traffic
+// too, but only a dead peer drops POLLOUT while reporting
+// POLLHUP (verified in-guest: godead8 probe across alive-data,
+// alive-drained, closed-empty, and closed-with-data states).
+// A wakeup still carrying POLLOUT is therefore live traffic and
+// the watch must resume; POLLERR always means broken.
+func goferDisconnected(ev hostunix.PollFd) bool {
+	if runtime.GOOS == "hurd" {
+		if ev.Revents&hostunix.POLLERR != 0 {
+			return true
+		}
+		return ev.Revents&hostunix.POLLOUT == 0
+	}
+	return true
+}
+
 // monitorGofer waits for goferFD to disconnect and kills cid's processes if
 // any task in cid has not yet begun exiting. It returns true if SIGKILL was
 // sent (for testing).
 func (l *Loader) monitorGofer(cid string, goferFD int) bool {
 	log.Debugf("Monitoring gofer health for container %q", cid)
-	events := []hostunix.PollFd{
-		{
-			Fd:     int32(goferFD),
-			Events: hostunix.POLLHUP | hostunix.POLLRDHUP,
-		},
-	}
-	_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
-		// Use ppoll instead of poll because it's already allowed in seccomp.
-		n, err := hostunix.Ppoll(events, nil, nil)
-		return uintptr(n), 0, err
-	})
-	if err != nil {
-		panic(fmt.Sprintf("Error monitoring gofer FDs: %s", err))
+	events := goferMonitorEvents(goferFD)
+	for {
+		_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
+			// Use ppoll instead of poll because it's already allowed in seccomp.
+			n, err := hostunix.Ppoll(events, nil, nil)
+			return uintptr(n), 0, err
+		})
+		if err != nil {
+			panic(fmt.Sprintf("Error monitoring gofer FDs: %s", err))
+		}
+		// Hurd wakes for live traffic as well (see
+		// goferDisconnected); resume watching until the peer
+		// is actually gone. Linux never re-loops.
+		if goferDisconnected(events[0]) {
+			break
+		}
+		events[0].Revents = 0
 	}
 
 	tg, err := l.threadGroupFromID(execID{cid: cid})
