@@ -36,7 +36,12 @@ go_test(
     srcs = [
         "flipcall_example_test.go",
         "flipcall_test.go",
+        "flipcall_wake_hurd_test.go",
     ],
     embed = [":flipcall"],
-    deps = ["//pkg/sync"],
+    deps = [
+        "//pkg/fdchannel",
+        "//pkg/hostunix:hostunix",
+        "//pkg/sync",
+    ],
 )
