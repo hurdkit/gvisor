@@ -86,3 +86,12 @@ func yieldThread() {
 	// runtime.Gosched() will hand off ours if necessary.
 	runtime.Gosched()
 }
+
+// wakePairInit is a no-op on Linux: real futexes need no wake pair.
+func (ep *Endpoint) wakePairInit() {}
+
+// closeWakePair is a no-op on Linux: no wake pair is ever installed.
+func (ep *Endpoint) closeWakePair() {
+	ep.wakeR = -1
+	ep.wakeW = -1
+}

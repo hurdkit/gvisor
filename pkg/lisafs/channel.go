@@ -98,41 +98,59 @@ func (ch *channel) destroy() {
 
 // createChannel creates a server side channel. It returns a packet window
 // descriptor (for the data channel) and an open socket for the FD channel.
+// On Hurd it also creates the flipcall wake socketpair (see wake_pair_hurd.go):
+// the server end is installed on ch here and the client end is returned as
+// wakeClientFD for donation to the client; on Linux wakeClientFD is -1 and
+// no extra FD is donated.
 //
 // +checklocksexclude:c.channelsMu
-func (c *Connection) createChannel(maxMessageSize uint32) (*channel, flipcall.PacketWindowDescriptor, int, error) {
+func (c *Connection) createChannel(maxMessageSize uint32) (*channel, flipcall.PacketWindowDescriptor, int, int, error) {
 	c.channelsMu.Lock()
 	defer c.channelsMu.Unlock()
 	// If c.channels is nil, the connection has closed.
 	if c.channels == nil {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, hostunix.ENOSYS
+		return nil, flipcall.PacketWindowDescriptor{}, -1, -1, hostunix.ENOSYS
 	}
 	// Return ENOMEM to indicate that the server has hit its max channels limit.
 	if len(c.channels) >= maxChannels() {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, hostunix.ENOMEM
+		return nil, flipcall.PacketWindowDescriptor{}, -1, -1, hostunix.ENOMEM
 	}
 	ch := &channel{}
 
 	// Set up data channel.
 	desc, err := c.channelAlloc.Allocate(flipcall.PacketHeaderBytes + int(chanHeaderLen+maxMessageSize))
 	if err != nil {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, err
+		return nil, flipcall.PacketWindowDescriptor{}, -1, -1, err
 	}
 	if err := ch.data.Init(flipcall.ServerSide, desc); err != nil {
-		return nil, flipcall.PacketWindowDescriptor{}, -1, err
+		return nil, flipcall.PacketWindowDescriptor{}, -1, -1, err
 	}
 
 	// Set up FD channel.
 	fdSocks, err := fdchannel.NewConnectedSockets()
 	if err != nil {
 		ch.data.Destroy()
-		return nil, flipcall.PacketWindowDescriptor{}, -1, err
+		return nil, flipcall.PacketWindowDescriptor{}, -1, -1, err
 	}
 	ch.fdChan.Init(fdSocks[0])
 	clientFDSock := fdSocks[1]
 
+	// Set up the Hurd wake pair. Off Hurd newWakePair is unused and
+	// wakeClientFD stays -1.
+	wakeClientFD := -1
+	if wakePairFDCount > 0 {
+		serverWakeFD, clientWakeFD, werr := newWakePair()
+		if werr != nil {
+			hostunix.Close(clientFDSock)
+			ch.destroy()
+			return nil, flipcall.PacketWindowDescriptor{}, -1, -1, werr
+		}
+		installServerWakePair(ch, serverWakeFD)
+		wakeClientFD = clientWakeFD
+	}
+
 	c.channels = append(c.channels, ch)
-	return ch, desc, clientFDSock, nil
+	return ch, desc, clientFDSock, wakeClientFD, nil
 }
 
 // sendFDs sends as many FDs as it can. The failure to send an FD does not

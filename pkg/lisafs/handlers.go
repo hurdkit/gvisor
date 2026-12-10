@@ -179,7 +179,7 @@ func MountHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, 
 //
 // +checklocksexclude:c.channelsMu
 func ChannelHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32, error) {
-	ch, desc, fdSock, err := c.createChannel(c.maxMessageSize)
+	ch, desc, fdSock, wakeFD, err := c.createChannel(c.maxMessageSize)
 	if err != nil {
 		return 0, err
 	}
@@ -199,13 +199,21 @@ func ChannelHandler(c *Connection, comm Communicator, payloadLen uint32) (uint32
 	clientDataFD, err := hostunix.Dup(desc.FD)
 	if err != nil {
 		hostunix.Close(fdSock)
+		if wakeFD >= 0 {
+			hostunix.Close(wakeFD)
+		}
 		ch.shutdown()
 		return 0, err
 	}
 
 	// Respond to client with successful channel creation message.
+	// FD order is the client contract: data FD, FD-channel socket,
+	// then (Hurd only) the wake socket end; see Client.createChannel.
 	comm.DonateFD(clientDataFD)
 	comm.DonateFD(fdSock)
+	if wakeFD >= 0 {
+		comm.DonateFD(wakeFD)
+	}
 	resp := ChannelResp{
 		dataOffset: desc.Offset,
 		dataLength: uint64(desc.Length),

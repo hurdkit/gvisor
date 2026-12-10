@@ -291,11 +291,15 @@ func (c *Client) createChannel() (*channel, error) {
 		chanReq  ChannelReq
 		chanResp ChannelResp
 	)
-	var fds [2]int
+	// FD order matches ChannelHandler donations: data FD, FD-channel
+	// socket, then (Hurd only) the wake socket end.
+	var fds [2 + wakePairFDCount]int
 	if err := c.SndRcvMessage(Channel, uint32(chanReq.SizeBytes()), chanReq.MarshalBytes, chanResp.CheckedUnmarshal, fds[:], chanReq.String, chanResp.String); err != nil {
 		return nil, err
 	}
-	if fds[0] < 0 || fds[1] < 0 {
+	// The wakePairFDCount>0 shape is checked separately: indexing
+	// fds[2] unconditionally would not compile where the count is 0.
+	if fds[0] < 0 || fds[1] < 0 || (wakePairFDCount > 0 && wakeFDMissing(fds[:])) {
 		closeFDs(fds[:])
 		return nil, fmt.Errorf("insufficient FDs provided in Channel response: %v", fds)
 	}
@@ -313,10 +317,25 @@ func (c *Client) createChannel() (*channel, error) {
 		closeFDs(fds[1:])
 		return nil, err
 	}
+	if wakePairFDCount > 0 {
+		// Endpoint owns the wake FD only on successful install;
+		// on failure close it here and abort before fdChan.Init
+		// so the disjoint-close discipline below stays simple.
+		wakeFD := wakeFDOf(fds[:])
+		if !installClientWakePair(ch, wakeFD, fds[0], fds[1]) {
+			closeFDs(fds[1:])
+			ch.data.Destroy()
+			return nil, fmt.Errorf("invalid wake FD %d in Channel response", wakeFD)
+		}
+	}
 	ch.fdChan.Init(fds[1]) // fdChan now owns this FD.
 
-	// Only a connected channel is usable.
+	// Only a connected channel is usable. Shutdown before destroy
+	// so the server goroutine parked in RecvFirst observes
+	// csShutdown instead of a silently closed wake end (destroy
+	// without shutdown is exactly the HUP-spin case on Hurd).
 	if err := ch.data.Connect(); err != nil {
+		ch.shutdown()
 		ch.destroy()
 		return nil, err
 	}

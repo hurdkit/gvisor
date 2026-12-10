@@ -17,6 +17,7 @@ package transport
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/uniqueid"
@@ -521,9 +522,14 @@ func (e *connectionedEndpoint) getAcceptedEndpointLocked(ctx context.Context) (*
 		return nil, syserr.ErrWouldBlock
 	}
 
-	// Check for external connections.
+	// Check for external connections. The gofer reply carries a
+	// Linux-numbered errno on Hurd (see lisafs TryExtractErrno), so
+	// compare by meaning via linuxerr.Equals rather than identity
+	// against the host EWOULDBLOCK value (Mach-encoded on Hurd);
+	// identity comparison misclassifies the drained case as a hard
+	// error and blocking accept returns EAGAIN instead of parking.
 	nfd, err := e.boundSocketFD.Accept(ctx)
-	if err == hostunix.EWOULDBLOCK {
+	if linuxerr.Equals(linuxerr.EAGAIN, err) {
 		return nil, syserr.ErrWouldBlock
 	}
 	if err != nil {

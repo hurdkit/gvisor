@@ -57,6 +57,18 @@ type Endpoint struct {
 	// Endpoint has acknowledged shutdown initiated by the peer.
 	shutdown atomicbitops.Uint32
 
+	// wakeR and wakeW are an optional cross-process wake pair used by
+	// the Hurd futex emulation to block instead of spinning (see
+	// futex_hurd.go); both are -1 (unset) on Linux where real futexes
+	// exist. When set, they are the two ends of one duplex socketpair
+	// shared with the peer: wakeR is polled for readability and wakeW
+	// is written to wake the peer.
+	// Owned by the Endpoint and closed by Destroy. nosave: host FDs
+	// are re-established on restore by channel re-creation, never
+	// serialized.
+	wakeR int `state:"nosave"`
+	wakeW int `state:"nosave"`
+
 	ctrl endpointControlImpl
 }
 
@@ -102,6 +114,8 @@ func (ep *Endpoint) Init(side EndpointSide, pwd PacketWindowDescriptor, opts ...
 		return fmt.Errorf("failed to mmap packet window: %v", err)
 	}
 	ep.packet = m
+	ep.wakeR = -1
+	ep.wakeW = -1
 	ep.dataCap = uint32(pwd.Length) - uint32(PacketHeaderBytes)
 	if err := ep.ctrlInit(opts...); err != nil {
 		ep.unmapPacket()
@@ -125,9 +139,23 @@ type EndpointOption interface {
 	isEndpointOption()
 }
 
+// SetWakePair installs a cross-process wake pair (see futex_hurd.go).
+// On Linux this is a no-op that closes nothing: real futexes need no
+// wake FDs, and callers must not pass valid FDs there. On Hurd the
+// Endpoint takes ownership of r and w (closing them in Destroy);
+// r and w are typically the same duplex socket FD, or two FDs of the
+// same socketpair. Must be called before Connect/RecvFirst and
+// before any SendRecv.
+func (ep *Endpoint) SetWakePair(r, w int) {
+	ep.wakeR = r
+	ep.wakeW = w
+	ep.wakePairInit()
+}
+
 // Destroy releases resources owned by ep. No other Endpoint methods may be
 // called after Destroy.
 func (ep *Endpoint) Destroy() {
+	ep.closeWakePair()
 	ep.unmapPacket()
 }
 

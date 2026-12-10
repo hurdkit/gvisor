@@ -98,6 +98,10 @@ go_library(
         "server.go",
         "sock.go",
         "statx.go",
+        "wake_pair_hurd.go",
+        "wake_pair_other.go",
+        "watchdog_hurd.go",
+        "watchdog_other.go",
     ],
     marshal = True,
     deps = [
