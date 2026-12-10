@@ -1877,7 +1877,8 @@ func Unlinkat(dirfd int, path string, flags int) error {
 	return syscall.Unlinkat(dirfd, path, flags)
 }
 
-func Waitid(idtype int, id int, infop *Siginfo, options int, rusage *Rusage) error { return ENOSYS }
+// Waitid is implemented in hostunix_hurd_cgo.go via libc
+// waitid.
 
 func Major(dev uint64) uint64 { return (dev >> 8) & 0xfff }
 

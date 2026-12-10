@@ -44,6 +44,7 @@ package hostunix
 #include <sys/socket.h>
 #include <termios.h>
 #include <string.h>
+#include <sys/wait.h>
 
 // Hurd glibc provides these; stdlib syscall does not export them.
 static int hu_clock_gettime(int clk, struct timespec *ts) {
@@ -161,6 +162,11 @@ static int hu_mknod(const char *path, mode_t mode, dev_t dev) {
 	if (mknod(path, mode, dev) != 0) return errno;
 	return 0;
 }
+static int hu_waitid(int idtype, id_t id, siginfo_t *infop, int options) {
+	// Hurd libc waitid has no rusage parameter.
+	if (waitid(idtype, id, infop, options) != 0) return errno;
+	return 0;
+}
 // Returns the calling thread's Mach port name (unique among
 // live threads), deallocating the send right mach_thread_self
 // grants. Go threads are not HTL pthreads, so pthread_self is
@@ -252,6 +258,61 @@ func Mknod(path string, mode uint32, dev uint64) error {
 		return libcErrno(e)
 	}
 	return nil
+}
+
+// Hurd waitid option bits, distinct from the Linux values
+// hostunix exposes (WEXITED 0x10 vs 0x4, WNOWAIT 0x8 vs
+// 0x1000000; WNOHANG is 0x1 on both kernels).
+const (
+	hurdWEXITED = 0x10
+	hurdWNOWAIT = 0x8
+)
+
+// waitidPeekInterval paces the WNOWAIT emulation poll; the total
+// peek budget bounds the loop so a genuine non-child surfaces
+// ECHILD instead of spinning forever.
+const (
+	waitidPeekInterval = 10 * time.Millisecond
+	waitidPeekBudget   = 30 * time.Second
+)
+
+// Waitid wraps libc waitid. Hurd's waitid ignores WNOWAIT and
+// reaps the child regardless (verified in-guest: a WNOWAIT call
+// still consumed the zombie), so WNOWAIT is emulated with a
+// WNOHANG poll loop that leaves the child unreaped, preserving
+// the non-reaping peek the netgofer reaper relies on to rule
+// out PID reuse. The libc waitid here takes no rusage; a
+// non-nil rusage fails loudly rather than silently dropping
+// the results.
+func Waitid(idtype int, id int, infop *Siginfo, options int, rusage *Rusage) error {
+	if rusage != nil {
+		return ENOSYS
+	}
+	hurdOpts := 0
+	if options&WNOHANG != 0 {
+		hurdOpts |= WNOHANG // 0x1, identical on both kernels.
+	}
+	if options&WEXITED != 0 {
+		hurdOpts |= hurdWEXITED
+	}
+	peek := options&WNOWAIT != 0
+	if peek {
+		// Hurd ignores WNOWAIT; poll without consuming.
+		hurdOpts = (hurdOpts | WNOHANG) &^ hurdWNOWAIT
+	}
+	deadline := time.Now().Add(waitidPeekBudget)
+	for {
+		e := C.hu_waitid(C.int(idtype), C.id_t(id), (*C.siginfo_t)(unsafe.Pointer(infop)), C.int(hurdOpts))
+		if e == 0 {
+			return nil
+		}
+		err := libcErrno(e)
+		if peek && err == ECHILD && time.Now().Before(deadline) {
+			time.Sleep(waitidPeekInterval)
+			continue
+		}
+		return err
+	}
 }
 
 // pollReadable reports whether fd is currently readable
