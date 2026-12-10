@@ -630,6 +630,13 @@ type taskContext struct {
 	fpCacheThread hostunix.MachPort
 	fpCacheValid  bool
 
+	// fpDirty is set when the guest thread ran since the last
+	// readFPState fill: its live FP registers may diverge from
+	// ac/fpCache. Cleared when FP is refreshed into ac. The
+	// syscall fast path skips the refresh only when !fpDirty.
+	// Guarded by platform.excMu.
+	fpDirty bool
+
 	// fpAcAuthoritative is set by bindThread when a fresh Mach
 	// thread is bound for this context: the ac FP image is then
 	// the sentry-constructed one (loader defaults at execve, the
@@ -670,6 +677,7 @@ func (c *taskContext) bindThread(p hostunix.MachPort) {
 	c.stateValid = false
 	c.fsgsValid = false
 	c.fpCacheValid = false
+	c.fpDirty = false
 	// A virgin Mach thread has kernel-default FP state, so the
 	// ac image the kernel brings to the first Switch (loader
 	// defaults or the cloned parent image) is authoritative and
@@ -866,6 +874,9 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 		}
 		return nil, hostarch.NoAccess, err
 	}
+	// The resumed guest may execute FP instructions before its
+	// next trap; ac/fpCache no longer mirror live thread FP.
+	c.fpDirty = true
 
 	// Block for the next exception on this thread, polling for interrupts.
 	for {
@@ -903,7 +914,7 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 						// with the guest state read back. The
 						// thread stays parked (suspend count 1)
 						// exactly as on the interrupt path.
-						if rerr := c.readState(th, ac); rerr != nil {
+						if rerr := c.readState(th, ac, true); rerr != nil {
 							return nil, hostarch.NoAccess, rerr
 						}
 						// Bare-TF step: the guest executed at
@@ -962,8 +973,21 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 			c.suspendThread(th)
 		}
 
-		// Read full register state into ac (eager; PullFullState no-ops).
-		if err := c.readState(thread, ac); err != nil {
+		// Read full register state into ac. The flavor-8 FP
+		// refresh (one Mach RPC, tens of microseconds) is deferred
+		// until classification proves a non-syscall outcome: the
+		// syscall dispatch below never reads FP from ac, writeFPState
+		// compares against fpCache, and signal delivery re-enters
+		// Switch which refreshes FP before any frame build that
+		// reads it. Only BAD_INSTRUCTION can be a syscall trap;
+		// every other exception kind takes the full FP read. The
+		// skip also requires that the guest did not run since
+		// the last FP fill (!fpDirty): resumed FP execution
+		// diverges ac bytes from live thread state and the
+		// kernel's lazy consumers (clone inheritance, signal
+		// frames via PullFullState) read FP from ac.
+		readFP := excType != hostunix.MachExcBadInstruction || c.fpDirty
+		if err := c.readState(thread, ac, readFP); err != nil {
 			_ = p.sendReply(msg, retFail)
 			return nil, hostarch.NoAccess, err
 		}
@@ -1089,6 +1113,10 @@ func (c *taskContext) Switch(ctx context.Context, mm platform.MemoryManager, ac 
 				_ = p.sendReply(msg, retHandled)
 				return nil, hostarch.NoAccess, nil
 			}
+			// Non-syscall BAD_INSTRUCTION: refresh FP into ac
+			// before signaling; the kernel's signal path reads
+			// FP from ac for the frame/sigreturn round trip.
+			c.readFPState(thread, ac)
 			_ = p.sendReply(msg, retHandled)
 			si := &linux.SignalInfo{}
 			si.SetAddr(uint64(ac.Regs.Rip))
@@ -1376,8 +1404,14 @@ func (c *taskContext) writeState(th hostunix.MachPort, ac *arch.Context64) error
 	return nil
 }
 
-// readState reads the Mach thread's full state into ac.
-func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error {
+// readState reads the Mach thread's full state into ac. When
+// readFP is false the flavor-8 FP refresh is skipped: ac keeps
+// its existing FP bytes (exact after a valid cache fill or a
+// thread-parked interval) and fpCache stays valid. Callers pass
+// readFP=false only for syscall traps, whose expedited dispatch
+// never reads FP from ac; signal and ptrace paths pass the full
+// read so ac mirrors live guest FP state before frame build.
+func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64, readFP bool) error {
 	// TF is stripped before installing state (Mach #DB panics),
 	// so the thread readback never carries it. Preserve the
 	// guest-visible TF bit from ac across the readback; the
@@ -1412,8 +1446,11 @@ func (c *taskContext) readState(th hostunix.MachPort, ac *arch.Context64) error 
 	} else if isDeadErr(err) {
 		return errDeadTask
 	}
-	// FP: best-effort (see writeFPState).
-	c.readFPState(th, ac)
+	// FP: best-effort (see writeFPState), skipped on the
+	// expedited syscall path (readFP=false).
+	if readFP {
+		c.readFPState(th, ac)
+	}
 	return nil
 }
 
@@ -2005,6 +2042,7 @@ func (c *taskContext) readFPState(th hostunix.MachPort, ac *arch.Context64) {
 	c.fpCache = append(c.fpCache[:0], dst...)
 	c.fpCacheThread = th
 	c.fpCacheValid = true
+	c.fpDirty = false
 }
 
 // ---------------------------------------------------------------------
