@@ -19,7 +19,6 @@ package host
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -262,7 +261,6 @@ func newInode(ctx context.Context, fs *filesystem, hostFD int, savable bool, res
 	// Determine if hostFD is seekable.
 	_, err := hostunix.Seek(hostFD, 0, linux.SEEK_CUR)
 	seekable := !linuxerr.Equals(linuxerr.ESPIPE, err)
-	diagHostInode(hostFD, fileType, err, seekable)
 	// We expect regular files to be seekable, as this is required for them to
 	// be memory-mappable.
 	if !seekable && fileType == hostunix.S_IFREG {
@@ -1066,41 +1064,7 @@ func readFromHostFD(ctx context.Context, hostFD int, dst usermem.IOSequence, off
 	reader := hostfd.GetReadWriterAt(int32(hostFD), offset, flags)
 	n, err := dst.CopyOutFrom(ctx, reader)
 	hostfd.PutReadWriterAt(reader)
-	diagHostRead(ctx, hostFD, offset, dst, n, err)
 	return int64(n), err
-}
-
-// diagHostInode/diagHostRead are TEMPORARY diagnostic instrumentation
-// for the empty shell-read investigation: record seekable
-// classification and per-read sizes for FIFO stdio fds to
-// /tmp/hostdiag.log. Remove before landing.
-func diagHostLog(format string, args ...any) {
-	if f, err := os.OpenFile("/tmp/hostdiag.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-		fmt.Fprintf(f, format+"\n", args...)
-		_ = f.Close()
-	}
-}
-
-func diagHostInode(hostFD int, fileType linux.FileMode, seekErr error, seekable bool) {
-	diagHostLog("newInode fd=%d ftype=%#x seekErr=%v seekable=%v pid=%d", hostFD, uint16(fileType), seekErr, seekable, os.Getpid())
-}
-
-func diagHostRead(ctx context.Context, hostFD int, offset int64, dst usermem.IOSequence, n int64, err error) {
-	if offset != -1 {
-		return
-	}
-	// Read back the copied bytes from guest memory to verify copyout.
-	back := make([]byte, n)
-	var backN int
-	if n > 0 {
-		m, e := dst.CopyIn(ctx, back)
-		if e == nil {
-			backN = m
-		} else {
-			diagHostLog("copyin-back err=%v", e)
-		}
-	}
-	diagHostLog("readFromHostFD fd=%d off=%d want=%d n=%d err=%v backN=%d bytes=%q hex=% x", hostFD, offset, dst.NumBytes(), n, err, backN, back[:backN], back[:backN])
 }
 
 // PWrite implements vfs.FileDescriptionImpl.PWrite.
