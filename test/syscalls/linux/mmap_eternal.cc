@@ -39,9 +39,12 @@ TEST(MmapEternalTest, PageTableLeak) {
   // ordinary processes by the host kernel, both because there's relatively
   // little value in exercising this behavior (separately from
   // Platform::kNative) and because MM can be slow enough on such platforms to
-  // cause the test to time out.
+  // cause the test to time out. Machtrap (GNU/Hurd) manages page tables in
+  // the sentry like kvm, but its serialized exception handling makes the
+  // 12GiB reservation loop exceed any practical timeout.
   SKIP_IF(GvisorPlatform() == Platform::kPtrace ||
-          GvisorPlatform() == Platform::kSystrap);
+          GvisorPlatform() == Platform::kSystrap ||
+          GvisorPlatform() == Platform::kMachtrap);
 
   // Guess how much virtual address space we need.
   constexpr size_t kMemoryLimitBytes = 12L << 30;
