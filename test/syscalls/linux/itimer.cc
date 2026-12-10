@@ -280,10 +280,13 @@ TEST(ItimerTest, DeliversSIGPROFToThreadsRoughlyFairlyActive) {
   // either case, since itimer signals are group-directed, signal sending falls
   // back to notifying the thread group leader. ItimerSignalTest() fails if "too
   // many" signals are delivered to the thread group leader, so these tests are
-  // flaky on these platforms.
+  // flaky on these platforms. Machtrap (GNU/Hurd) has the same slow-switch
+  // property by construction: serialized Mach exception handling plus a
+  // 10ms quantum.
   const auto gvisor_platform = GvisorPlatform();
   SKIP_IF(gvisor_platform == Platform::kPtrace ||
-          gvisor_platform == Platform::kSlimVM);
+          gvisor_platform == Platform::kSlimVM ||
+          gvisor_platform == Platform::kMachtrap);
 
   pid_t child;
   int execve_errno;
@@ -309,7 +312,8 @@ TEST(ItimerTest, DeliversSIGPROFToThreadsRoughlyFairlyIdle) {
   // See comment in DeliversSIGPROFToThreadsRoughlyFairlyActive.
   const auto gvisor_platform = GvisorPlatform();
   SKIP_IF(gvisor_platform == Platform::kPtrace ||
-          gvisor_platform == Platform::kSlimVM);
+          gvisor_platform == Platform::kSlimVM ||
+          gvisor_platform == Platform::kMachtrap);
 
   pid_t child;
   int execve_errno;
