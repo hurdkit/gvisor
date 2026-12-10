@@ -153,6 +153,14 @@ static int hu_tcgetattr(int fd, struct termios *t) {
 	if (tcgetattr(fd, t) != 0) return errno;
 	return 0;
 }
+static int hu_nanosleep(const struct timespec *req, struct timespec *rem) {
+	if (nanosleep(req, rem) != 0) return errno;
+	return 0;
+}
+static int hu_mknod(const char *path, mode_t mode, dev_t dev) {
+	if (mknod(path, mode, dev) != 0) return errno;
+	return 0;
+}
 // Returns the calling thread's Mach port name (unique among
 // live threads), deallocating the send right mach_thread_self
 // grants. Go threads are not HTL pthreads, so pthread_self is
@@ -226,6 +234,24 @@ func IoctlGetTermios(fd int, req uint) (*Termios, error) {
 		return nil, libcErrno(e)
 	}
 	return t, nil
+}
+
+// Nanosleep wraps libc nanosleep().
+func Nanosleep(ns *Timespec, rem *Timespec) error {
+	if e := C.hu_nanosleep((*C.struct_timespec)(unsafe.Pointer(ns)), (*C.struct_timespec)(unsafe.Pointer(rem))); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
+// Mknod wraps libc mknod().
+func Mknod(path string, mode uint32, dev uint64) error {
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	if e := C.hu_mknod(cpath, C.mode_t(mode), C.dev_t(dev)); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
 }
 
 // pollReadable reports whether fd is currently readable

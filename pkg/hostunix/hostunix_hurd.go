@@ -1293,7 +1293,7 @@ func MemfdCreate(name string, flags int) (int, error) {
 	return fd, nil
 }
 
-func Mknod(path string, mode uint32, dev uint64) error { return ENOSYS }
+// Mknod is implemented in hostunix_hurd_cgo.go via libc mknod().
 
 func Mkfifo(path string, perm uint32) error { return syscall.Mkfifo(path, perm) }
 
@@ -1310,7 +1310,8 @@ func Gettimeofday(tv *Timeval) error { return syscall.Gettimeofday(tv) }
 
 func Settimeofday(tv *Timeval) error { return ENOSYS }
 
-func Nanosleep(ns *Timespec, rem *Timespec) error { return ENOSYS }
+// Nanosleep is implemented in hostunix_hurd_cgo.go via libc
+// nanosleep().
 
 func Getrandom(buf []byte, flags int) (int, error) { return syscall.GetRandom(buf, flags) }
 
@@ -1546,7 +1547,7 @@ const (
 	LOCK_UN                     = 8
 )
 
-func Flock(fd int, how int) error { return ENOSYS }
+func Flock(fd int, how int) error { return syscall.Flock(fd, how) }
 
 func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, ENODATA }
 
