@@ -973,12 +973,17 @@ func (fs *filesystem) MknodAt(ctx context.Context, rp *vfs.ResolvingPath, opts v
 		creds := rp.Credentials()
 		if child, err := parent.mknod(ctx, name, creds, &opts); err == nil { // +checklocksforce: fs.renameMu is locked by doCreateAt.
 			return child, nil
-		} else if !linuxerr.Equals(linuxerr.EPERM, err) {
+		} else if !linuxerr.Equals(linuxerr.EPERM, err) && !linuxerr.Equals(linuxerr.EROFS, err) {
 			return nil, err
 		}
 
-		// EPERM means that gofer does not allow creating a socket or pipe. Fallback
-		// to creating a synthetic one, i.e. one that is kept entirely in memory.
+		// EPERM means that gofer does not allow creating a socket or pipe. EROFS
+		// means the parent mount is read-only (e.g. --read-only rootfs with no
+		// overlay, the Hurd default): setupFS still needs file mountpoints such
+		// as /etc/resolv.conf, and MkdirAt already falls back to synthetic dirs
+		// for any error. Fall back to creating a synthetic one, i.e. one that
+		// is kept entirely in memory. The mount covers it immediately, so the
+		// placeholder never becomes durable guest state.
 
 		// Check that we're not overriding an existing file with a synthetic one.
 		_, _, err := fs.stepLocked(ctx, resolvingPathFull(rp), parent, false /* mayFollowSymlinks */, ds) // +checklocksforce: parent.opMu taken by doCreateAt.
@@ -992,6 +997,17 @@ func (fs *filesystem) MknodAt(ctx context.Context, rp *vfs.ResolvingPath, opts v
 		}
 
 		switch opts.Mode.FileType() {
+		case linux.S_IFREG:
+			// Read-only-mountpoint placeholder for setupFS (see above). Only
+			// reachable after the EROFS fallback; a writable parent never
+			// gets here because parent.mknod succeeded.
+			return fs.newSyntheticDentry(&createSyntheticOpts{
+				name:     name,
+				mode:     opts.Mode,
+				kuid:     creds.FilesystemKUID,
+				kgid:     creds.FilesystemKGID,
+				endpoint: opts.Endpoint,
+			}), nil
 		case linux.S_IFSOCK:
 			return fs.newSyntheticDentry(&createSyntheticOpts{
 				name:     name,

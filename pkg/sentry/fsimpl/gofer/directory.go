@@ -149,6 +149,11 @@ func (fs *filesystem) newSyntheticDentry(opts *createSyntheticOpts) *dentry {
 	switch opts.mode.FileType() {
 	case linux.S_IFDIR:
 		// Nothing else needs to be done.
+	case linux.S_IFREG:
+		// Read-only-mountpoint placeholder (see MknodAt): covered by a mount
+		// immediately, never opened for real I/O. Link count is corrected
+		// below via the same override as directories.
+		child.inode.nlink.Store(1)
 	case linux.S_IFSOCK:
 		child.inode.endpoint = opts.endpoint
 	case linux.S_IFIFO:
