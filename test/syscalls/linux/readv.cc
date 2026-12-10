@@ -283,6 +283,12 @@ TEST_F(ReadvTest, ReadvWithOpath) {
 // This test depends on the maximum extent of a single readv() syscall, so
 // we can't tolerate interruption from saving.
 TEST(ReadvTestNoFixture, TruncatedAtMax) {
+  // The test streams MAX_RW_COUNT (about 2GiB) of zeroes from /dev/zero into
+  // a guest buffer. On machtrap the sentry must write every page through
+  // serialized Mach exception handling, and the 2GiB guest plus sentry
+  // working set exceeds the small Hurd guest's memory and timeout limits
+  // before the copy completes.
+  SKIP_IF(GvisorPlatform() == Platform::kMachtrap);
   // Ensure that we won't be interrupted by ITIMER_PROF. This is particularly
   // important in environments where automated profiling tools may start
   // ITIMER_PROF automatically.
