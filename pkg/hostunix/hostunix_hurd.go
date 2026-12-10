@@ -1196,7 +1196,8 @@ func dtFromMode(mode uint32) byte {
 
 func Ioctl(fd int, req uint, arg uintptr) error { return syscall.Ioctl(fd, req, arg) }
 
-func IoctlGetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
+// IoctlGetInt is implemented in hostunix_hurd_cgo.go via stdlib
+// syscall.Ioctl with an integer argument pointer.
 
 func IoctGetTermios(fd int, req uint) (*Termios, error) { return nil, ENOSYS }
 
@@ -1743,7 +1744,8 @@ func Exec(argv0 string, argv []string, envv []string) error { return Execve(argv
 
 func Getgroups() ([]int, error) { return syscall.Getgroups() }
 
-func IoctlRetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
+// IoctlRetInt is implemented in hostunix_hurd_cgo.go via libc
+// ioctl, whose return value carries the result.
 
 func Linkat(olddirfd int, oldname string, newdirfd int, newname string, flags int) error {
 	return syscall.Linkat(olddirfd, oldname, newdirfd, newname, flags)

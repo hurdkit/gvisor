@@ -172,6 +172,17 @@ static int hu_waitid(int idtype, id_t id, siginfo_t *infop, int options) {
 	if (waitid(idtype, id, infop, options) != 0) return errno;
 	return 0;
 }
+// hu_ioctl_ret_int performs ioctl with no argument pointer and
+// returns the ioctl return value through out on success, or the
+// glibc errno positively on failure (the hu_fionread convention).
+// The stdlib syscall.Ioctl discards the return value, which
+// requests such as NS_GET_NSTYPE need.
+static int hu_ioctl_ret_int(int fd, unsigned long req, int *out) {
+	int r = ioctl(fd, req, 0);
+	if (r < 0) return errno;
+	*out = r;
+	return 0;
+}
 // Returns the calling thread's Mach port name (unique among
 // live threads), deallocating the send right mach_thread_self
 // grants. Go threads are not HTL pthreads, so pthread_self is
@@ -281,6 +292,27 @@ func IoctlFionread(fd int) (uint32, error) {
 		return 0, libcErrno(C.int(r))
 	}
 	return uint32(avail), nil
+}
+
+// IoctlGetInt fetches an integer through the ioctl argument
+// pointer, mirroring x/sys unix.IoctlGetInt.
+func IoctlGetInt(fd int, req uint) (int, error) {
+	var value int
+	if err := syscall.Ioctl(fd, req, uintptr(unsafe.Pointer(&value))); err != nil {
+		return 0, err
+	}
+	return value, nil
+}
+
+// IoctlRetInt returns the integer ioctl itself returns, mirroring
+// x/sys unix.IoctlRetInt. Hurd stdlib syscall.Ioctl discards the
+// return value, so this goes through libc.
+func IoctlRetInt(fd int, req uint) (int, error) {
+	var out C.int
+	if e := C.hu_ioctl_ret_int(C.int(fd), C.ulong(req), &out); e != 0 {
+		return 0, libcErrno(e)
+	}
+	return int(out), nil
 }
 
 // Nanosleep wraps libc nanosleep().
