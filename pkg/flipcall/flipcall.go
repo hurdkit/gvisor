@@ -17,6 +17,7 @@
 package flipcall
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"unsafe"
@@ -147,9 +148,25 @@ type EndpointOption interface {
 // same socketpair. Must be called before Connect/RecvFirst and
 // before any SendRecv.
 func (ep *Endpoint) SetWakePair(r, w int) {
+	// Close any previously installed pair so a second call does
+	// not leak its FDs. On Linux closeWakePair is a no-op and
+	// r/w are -1 by contract.
+	ep.closeWakePair()
 	ep.wakeR = r
 	ep.wakeW = w
 	ep.wakePairInit()
+}
+
+// StateAfterLoad implements state.AfterLoader. wakeR/wakeW are
+// nosave, so a restored Endpoint otherwise sees Go zero values
+// (fd 0) instead of the -1 unset sentinel; normalize them so a
+// restored Endpoint that is reused without Init/SetWakePair
+// spins (correct fallback) instead of polling/writing stdin.
+// Callers that re-establish channels call SetWakePair again,
+// which overwrites these values.
+func (ep *Endpoint) StateAfterLoad(ctx context.Context) {
+	ep.wakeR = -1
+	ep.wakeW = -1
 }
 
 // Destroy releases resources owned by ep. No other Endpoint methods may be
