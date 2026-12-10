@@ -166,6 +166,26 @@ func (s *AsyncFileServer) Open(req *OpenRequest, resp *OpenResponse) error {
 		return fmt.Errorf("failed to initialize server flipcall endpoint: %w", err)
 	}
 	cu.Add(f.ioep.Destroy)
+	// Hurd wake pair: the client end rides along as Files[1] and
+	// the server end is owned by the Endpoint (closed by Destroy).
+	// Installed before startServing below, so no wait can occur
+	// without it. Off Hurd wakePairFDCount is 0 and this is skipped.
+	if wakePairFDCount > 0 {
+		serverWakeFD, clientWakeFD, werr := newWakePair()
+		if werr != nil {
+			return fmt.Errorf("failed to create flipcall wake pair: %w", werr)
+		}
+		wakeFile := os.NewFile(uintptr(clientWakeFD), "flipcall_wake_stateipc_openfile")
+		resp.FilePayload.Files = append(resp.FilePayload.Files, wakeFile)
+		cu.Add(func() { wakeFile.Close() })
+		if !installWakePair(&f.ioep.Endpoint, serverWakeFD) {
+			// Unreachable for a locally created socketpair;
+			// close the server end here since the Endpoint
+			// did not take ownership.
+			_ = hostunix.Close(serverWakeFD)
+			return fmt.Errorf("failed to install server flipcall wake pair")
+		}
+	}
 
 	// Register a server file handle.
 	s.filesMu.Lock()

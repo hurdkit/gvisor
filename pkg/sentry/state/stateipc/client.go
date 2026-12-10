@@ -17,6 +17,7 @@ package stateipc
 import (
 	"fmt"
 	"os"
+	"runtime"
 
 	"gvisor.dev/gvisor/pkg/eventfd"
 	"gvisor.dev/gvisor/pkg/flipcall"
@@ -144,11 +145,11 @@ func (c *AsyncFileClient) open(path string, mode int) (*asyncReadWriter, error) 
 	if err := c.uc.Call("AsyncFileServer.Open", &req, &resp); err != nil {
 		return nil, err
 	}
-	if got := len(resp.FilePayload.Files); got != 1 {
+	if got, want := len(resp.FilePayload.Files), 1+wakePairFDCount; got != want {
 		for _, file := range resp.FilePayload.Files {
 			file.Close()
 		}
-		return nil, fmt.Errorf("got %d file descriptors, expected 1", got)
+		return nil, fmt.Errorf("got %d file descriptors, expected %d", got, want)
 	}
 	// The packet window FD isn't needed after it's been mapped.
 	pwFD := resp.FilePayload.Files[0].Fd()
@@ -166,8 +167,28 @@ func (c *AsyncFileClient) open(path string, mode int) (*asyncReadWriter, error) 
 		Offset: resp.PacketWindowOffset,
 		Length: resp.PacketWindowLength,
 	}); err != nil {
+		if wakePairFDCount > 0 {
+			resp.FilePayload.Files[1].Close()
+		}
 		rw.closeWithoutEndpoint()
 		return nil, fmt.Errorf("failed to initialize client flipcall endpoint: %w", err)
+	}
+	// Hurd wake pair: Files[1] is the client end. The Endpoint
+	// owns it only on successful install; on failure close it
+	// here, destroy the just-initialized Endpoint, and tell the
+	// server to tear the file down. On success the raw number
+	// transfers to the Endpoint, so detach the os.File finalizer
+	// first: otherwise GC could close the live wake FD (or its
+	// reused number) when resp becomes unreachable.
+	if wakePairFDCount > 0 {
+		wakeFD := int(resp.FilePayload.Files[1].Fd())
+		if !installWakePair(&rw.ioep.Endpoint, wakeFD, int(pwFD)) {
+			resp.FilePayload.Files[1].Close()
+			rw.ioep.Destroy()
+			rw.closeWithoutEndpoint()
+			return nil, fmt.Errorf("invalid wake FD %d in Open response", wakeFD)
+		}
+		runtime.SetFinalizer(resp.FilePayload.Files[1], nil)
 	}
 	rw.connectorWG.Add(1)
 	go func() {

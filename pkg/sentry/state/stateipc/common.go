@@ -65,7 +65,8 @@ type OpenResponse struct {
 	MaxParallel uint32 `json:"max_parallel"`
 
 	// FilePayload.Files[0] backs the Flipcall packet window for this file's
-	// read/write requests.
+	// read/write requests. On Hurd, Files[1] is the client end of
+	// the flipcall wake socketpair (see wake_pair_hurd.go).
 	urpc.FilePayload
 
 	// PacketWindowOffset is the offset into FilePayload.Files[0] at which the

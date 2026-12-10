@@ -54,6 +54,8 @@ go_library(
         "server.go",
         "sourcefile_atomicptrmap_unsafe.go",
         "stateipc.go",
+        "wake_pair_hurd.go",
+        "wake_pair_other.go",
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
@@ -61,6 +63,7 @@ go_library(
         "//pkg/atomicbitops",
         "//pkg/cleanup",
         "//pkg/eventfd",
+        "//pkg/fdchannel",
         "//pkg/flipcall",
         "//pkg/gohacks",
         "//pkg/hostarch",
