@@ -735,6 +735,27 @@ func GetsockoptInt(fd int, level int, optname int) (int, error) {
 	return unix.GetsockoptInt(fd, level, optname)
 }
 
+// Setreuid switches real/effective user IDs via raw trap. The
+// Hurd twin lives in hostunix_hurd_cgo.go via libc; gofer
+// credential handling uses these named wrappers instead of
+// raw traps so both platforms share one call site.
+func Setreuid(ruid int, euid int) error {
+	_, _, e := unix.Syscall(unix.SYS_SETREUID, uintptr(ruid), uintptr(euid), 0)
+	if e != 0 {
+		return e
+	}
+	return nil
+}
+
+// Setregid switches real/effective group IDs via raw trap.
+func Setregid(rgid int, egid int) error {
+	_, _, e := unix.Syscall(unix.SYS_SETREGID, uintptr(rgid), uintptr(egid), 0)
+	if e != 0 {
+		return e
+	}
+	return nil
+}
+
 func Getpeername(fd int) (Sockaddr, error) { return unix.Getpeername(fd) }
 
 func Getsockname(fd int) (Sockaddr, error) { return unix.Getsockname(fd) }

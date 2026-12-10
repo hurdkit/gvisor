@@ -183,6 +183,28 @@ static int hu_ioctl_ret_int(int fd, unsigned long req, int *out) {
 	*out = r;
 	return 0;
 }
+// hu_setsockopt / hu_getsockopt provide the byte-slice forms.
+// Hurd level numbering differs from Linux (SOL_SOCKET is
+// 0xffff in the Hurd stdlib, verified in-guest), so callers
+// must pass Hurd hostunix constants, never raw Linux levels.
+static int hu_setsockopt(int fd, int level, int optname, const void *val, unsigned int len) {
+	if (setsockopt(fd, level, optname, val, len) != 0) return errno;
+	return 0;
+}
+static int hu_getsockopt(int fd, int level, int optname, void *val, unsigned int *len) {
+	if (getsockopt(fd, level, optname, val, len) != 0) return errno;
+	return 0;
+}
+// Credential switches for the gofer Connect path. Hurd has no
+// setreuid/setregid traps in stdlib; libc provides them.
+static int hu_setreuid(int ruid, int euid) {
+	if (setreuid(ruid, euid) != 0) return errno;
+	return 0;
+}
+static int hu_setregid(int rgid, int egid) {
+	if (setregid(rgid, egid) != 0) return errno;
+	return 0;
+}
 // Returns the calling thread's Mach port name (unique among
 // live threads), deallocating the send right mach_thread_self
 // grants. Go threads are not HTL pthreads, so pthread_self is
@@ -313,6 +335,46 @@ func IoctlRetInt(fd int, req uint) (int, error) {
 		return 0, libcErrno(e)
 	}
 	return int(out), nil
+}
+
+// Setsockopt sets a socket option from raw bytes via libc.
+// Level and optname must be Hurd hostunix constants.
+func Setsockopt(fd int, level int, optname int, optval []byte) error {
+	var p unsafe.Pointer
+	if len(optval) > 0 {
+		p = unsafe.Pointer(&optval[0])
+	}
+	if e := C.hu_setsockopt(C.int(fd), C.int(level), C.int(optname), p, C.uint(len(optval))); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
+// Getsockopt fetches a socket option as raw bytes via libc,
+// mirroring the Linux 4096-byte buffer form.
+func Getsockopt(fd int, level int, optname int) ([]byte, error) {
+	buf := make([]byte, 4096)
+	n := C.uint(len(buf))
+	if e := C.hu_getsockopt(C.int(fd), C.int(level), C.int(optname), unsafe.Pointer(&buf[0]), &n); e != 0 {
+		return nil, libcErrno(e)
+	}
+	return buf[:n], nil
+}
+
+// Setreuid wraps libc setreuid for gofer credential switches.
+func Setreuid(ruid int, euid int) error {
+	if e := C.hu_setreuid(C.int(ruid), C.int(euid)); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
+// Setregid wraps libc setregid for gofer credential switches.
+func Setregid(rgid int, egid int) error {
+	if e := C.hu_setregid(C.int(rgid), C.int(egid)); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
 }
 
 // Nanosleep wraps libc nanosleep().

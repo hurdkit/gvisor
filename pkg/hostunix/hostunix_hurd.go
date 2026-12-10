@@ -931,15 +931,8 @@ func Accept(fd int, sockaddr Sockaddr) (int, error) {
 
 func Connect(fd int, sockaddr Sockaddr) error { return syscall.Connect(fd, sockaddr) }
 
-func Setsockopt(fd int, level int, optname int, optval []byte) error {
-	// Std hurd syscall exports no byte-slice Setsockopt (libc helper
-	// is unexported). Fail loudly; audit callers in Phase 1.
-	return ENOSYS
-}
-
-func Getsockopt(fd int, level int, optname int) ([]byte, error) {
-	return nil, ENOSYS
-}
+// Setsockopt and Getsockopt are implemented in
+// hostunix_hurd_cgo.go via libc setsockopt/getsockopt.
 
 func SetsockoptInt(fd int, level int, optname int, value int) error {
 	return syscall.SetsockoptInt(fd, level, optname, value)

@@ -1090,8 +1090,7 @@ func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid l
 	// once the UID is changed, capabilities needed to change GID are dropped.
 	uidChanged, gidChanged := false, false
 	if int(gid) != impl.config.EGID {
-		_, _, err := hostunix.Syscall(hostunix.SYS_SETREGID, uintptr(impl.config.RGID), uintptr(gid), 0)
-		if err != 0 {
+		if err := hostunix.Setregid(impl.config.RGID, int(gid)); err != nil {
 			log.Warningf("Failed to set egid; err: %v", err)
 		} else {
 			log.Debugf("Successfully set egid to %d", gid)
@@ -1100,8 +1099,7 @@ func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid l
 	}
 
 	if int(uid) != impl.config.EUID {
-		_, _, err := hostunix.Syscall(hostunix.SYS_SETREUID, uintptr(impl.config.RUID), uintptr(uid), 0)
-		if err != 0 {
+		if err := hostunix.Setreuid(impl.config.RUID, int(uid)); err != nil {
 			log.Warningf("Failed to set euid; err: %v", err)
 		} else {
 			log.Debugf("Successfully set euid to %d", uid)
@@ -1111,16 +1109,14 @@ func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid l
 
 	defer func() {
 		if uidChanged {
-			_, _, err := hostunix.Syscall(hostunix.SYS_SETREUID, uintptr(impl.config.RUID), uintptr(impl.config.EUID), 0)
-			if err != 0 {
+			if err := hostunix.Setreuid(impl.config.RUID, impl.config.EUID); err != nil {
 				panic(fmt.Sprintf("Failed to restore euid; err: %v", err))
 			}
 			log.Debugf("Successfully restored euid to %d", impl.config.EUID)
 		}
 
 		if gidChanged {
-			_, _, err := hostunix.Syscall(hostunix.SYS_SETREGID, uintptr(impl.config.RGID), uintptr(impl.config.EGID), 0)
-			if err != 0 {
+			if err := hostunix.Setregid(impl.config.RGID, impl.config.EGID); err != nil {
 				panic(fmt.Sprintf("Failed to restore egid; err: %v", err))
 			}
 			log.Debugf("Successfully restored egid to %d", impl.config.EGID)
