@@ -1093,7 +1093,7 @@ func Truncate(path string, length int64) error { return syscall.Truncate(path, l
 
 func Ftruncate(fd int, length int64) error { return syscall.Ftruncate(fd, length) }
 
-func Sync() error { return ENOSYS }
+// Sync is implemented in hostunix_hurd_cgo.go via libc sync().
 
 func Fsync(fd int) error { return syscall.Fsync(fd) }
 
@@ -1200,9 +1200,8 @@ func IoctlGetInt(fd int, req uint) (int, error) { return 0, ENOSYS }
 
 func IoctGetTermios(fd int, req uint) (*Termios, error) { return nil, ENOSYS }
 
-func IoctlGetTermios(fd int, req uint) (*Termios, error) {
-	return IoctGetTermios(fd, req)
-}
+// IoctlGetTermios is implemented in hostunix_hurd_cgo.go via libc
+// tcgetattr.
 
 func IoctlGetWinsize(fd int) (*Winsize, error) {
 	ws := new(Winsize)
@@ -1315,7 +1314,8 @@ func Nanosleep(ns *Timespec, rem *Timespec) error { return ENOSYS }
 
 func Getrandom(buf []byte, flags int) (int, error) { return syscall.GetRandom(buf, flags) }
 
-func SchedYield() error { return ENOSYS }
+// SchedYield is implemented in hostunix_hurd_cgo.go via libc
+// sched_yield().
 
 func Getcpu(cpu *uint, node *uint, cache *uintptr) error { return ENOSYS }
 

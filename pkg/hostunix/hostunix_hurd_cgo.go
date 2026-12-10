@@ -38,6 +38,7 @@ package hostunix
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <termios.h>
+#include <sched.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -140,6 +141,18 @@ static int hu_utimensat(int dirfd, const char *path, const struct timespec *time
 	if (utimensat(dirfd, path, times, flags) != 0) return errno;
 	return 0;
 }
+static int hu_sync(void) {
+	sync();
+	return 0;
+}
+static int hu_sched_yield(void) {
+	if (sched_yield() != 0) return errno;
+	return 0;
+}
+static int hu_tcgetattr(int fd, struct termios *t) {
+	if (tcgetattr(fd, t) != 0) return errno;
+	return 0;
+}
 // Returns the calling thread's Mach port name (unique among
 // live threads), deallocating the send right mach_thread_self
 // grants. Go threads are not HTL pthreads, so pthread_self is
@@ -183,6 +196,36 @@ func ClockGetres(clk int, ts *Timespec) error {
 		return libcErrno(e)
 	}
 	return nil
+}
+
+// Sync wraps libc sync() (stdlib exports none on Hurd). sync()
+// has no failure return in POSIX; hu_sync therefore always
+// succeeds.
+func Sync() error {
+	_ = C.hu_sync()
+	return nil
+}
+
+// SchedYield wraps libc sched_yield().
+func SchedYield() error {
+	if e := C.hu_sched_yield(); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
+// IoctlGetTermios fetches terminal attributes via libc
+// tcgetattr, whose ioctl (TIOCGETA on Hurd) fills the same
+// struct termios layout as the Go Termios type. req is accepted
+// for signature compatibility and must be TCGETS; Hurd has no
+// distinct TCGETS ioctl number.
+func IoctlGetTermios(fd int, req uint) (*Termios, error) {
+	_ = req
+	t := new(Termios)
+	if e := C.hu_tcgetattr(C.int(fd), (*C.struct_termios)(unsafe.Pointer(t))); e != 0 {
+		return nil, libcErrno(e)
+	}
+	return t, nil
 }
 
 // pollReadable reports whether fd is currently readable
