@@ -115,6 +115,16 @@ static int hu_fionread(int fd, int *avail) {
 	// TIOCINQ/FIONREAD: bytes available to read.
 		return ioctl(fd, HU_FIONREAD, avail);
 }
+static int hu_is_socket(int fd) {
+	// SO_TYPE probe: succeeds (and reports a type) only on
+	// sockets; regular files fail with a Mach error on Hurd.
+	// Pipes are socketpairs and also succeed, which is desired:
+	// pollEOF must never infer EOF from a momentarily drained
+	// socket/pipe queue (see pollEOF).
+	int type = 0;
+	socklen_t len = sizeof(type);
+	return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0;
+}
 static int hu_posix_fallocate(int fd, off_t off, off_t len) {
 	return posix_fallocate(fd, off, len);
 }
@@ -196,15 +206,22 @@ const pollMaskedBackoff = 10 * time.Millisecond
 // pollEOF reports whether fd is at EOF. Hurd offers no
 // non-consuming distinguisher: poll reports POLLIN for both
 // data and peer-close (SO_ERROR and revents HUP/ERR are equally
-// uninformative, verified in-guest), FIONREAD fails with
-// ENOTTY on sockets, and any MSG_PEEK destroys pending
-// SCM_RIGHTS. FIONREAD success (regular files) still proves
-// data presence. Otherwise report "not EOF" so Poll masks
-// unrequested wakeups and keeps blocking: waking HUP-only
-// waiters on every readable message busy-loops (each wakeup
-// re-polls a still-readable fd), while sleeping is harmless
-// because real readers detect peer-close as EOF themselves.
+// uninformative, verified in-guest), and any MSG_PEEK destroys
+// pending SCM_RIGHTS. FIONREAD success (regular files) still
+// proves data presence. For sockets an empty queue proves
+// nothing: a concurrent reader in this process may have drained
+// the last message between the poll wakeup and the FIONREAD
+// check, so avail==0 is reported as "not EOF" and Poll masks
+// unrequested wakeups and keeps blocking. Reporting EOF there
+// synthesized a spurious POLLHUP that made monitorGofer kill
+// healthy sandboxes mid-startup whenever lisafs traffic raced
+// its poll (boot56: deterministic seq5-boundary deaths under
+// load, gofer alive throughout). Genuine peer-close surfaces as
+// EOF in the regular readers, which is sufficient.
 func pollEOF(fd int) bool {
+	if C.hu_is_socket(C.int(fd)) != 0 {
+		return false
+	}
 	var avail C.int
 	if C.hu_fionread(C.int(fd), &avail) == 0 {
 		return avail == 0
