@@ -66,7 +66,12 @@ func iovecsWritev(fd int32, iovs []hostunix.Iovec, offset int64, flags uint32) (
 }
 
 // iovecsLoop on Hurd: singular pread/pwrite per iovec (no preadv2
-// trap). Flags (RWF_*) unsupported -> ENOSYS if set.
+// trap). Flags (RWF_*) unsupported -> ENOSYS if set. With
+// offset == -1 (sequential I/O, e.g. host FIFOs reached through
+// the host filesystem) use plain read/write: Hurd pread with
+// offset -1 fails EINVAL where Linux treats it as current
+// position, which broke every multi-block guest read/write on
+// host FIFOs.
 func iovecsLoop(isRead bool, fd int32, iovs []hostunix.Iovec, offset int64, flags uint32) (uintptr, hostunix.Errno) {
 	if flags != 0 {
 		return 0, hostunix.ENOSYS
@@ -87,12 +92,20 @@ func iovecsLoop(isRead bool, fd int32, iovs []hostunix.Iovec, offset int64, flag
 			b := unsafe.Slice(v.Base, int(v.Len))
 			var n int
 			if isRead {
-				n, lastErr = hostunix.Pread(int(fd), b, curOff)
+				if curOff == -1 {
+					n, lastErr = hostunix.Read(int(fd), b)
+				} else {
+					n, lastErr = hostunix.Pread(int(fd), b, curOff)
+				}
 				if curOff >= 0 {
 					curOff += int64(n)
 				}
 			} else {
-				n, lastErr = hostunix.Pwrite(int(fd), b, curOff)
+				if curOff == -1 {
+					n, lastErr = hostunix.Write(int(fd), b)
+				} else {
+					n, lastErr = hostunix.Pwrite(int(fd), b, curOff)
+				}
 				if curOff >= 0 {
 					curOff += int64(n)
 				}

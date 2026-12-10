@@ -1462,6 +1462,17 @@ func (fd *openFDLisa) Sync() error {
 
 // Write implements lisafs.OpenFDImpl.Write.
 func (fd *openFDLisa) Write(buf []byte, off uint64) (uint64, error) {
+	// Sequential I/O (offset -1, e.g. host FIFOs via specialFileFD)
+	// must use plain write(2): Hurd pwrite with offset -1 fails
+	// EINVAL where Linux treats it as current position (verified
+	// natively; same for pread below).
+	if int64(off) == -1 {
+		n, err := hostunix.Write(fd.hostFD, buf)
+		if n < 0 {
+			n = 0
+		}
+		return uint64(n), err
+	}
 	rw := rwfd.NewReadWriter(fd.hostFD)
 	n, err := rw.WriteAt(buf, int64(off))
 	return uint64(n), err
@@ -1469,6 +1480,16 @@ func (fd *openFDLisa) Write(buf []byte, off uint64) (uint64, error) {
 
 // Read implements lisafs.OpenFDImpl.Read.
 func (fd *openFDLisa) Read(buf []byte, off uint64) (uint64, error) {
+	if int64(off) == -1 {
+		n, err := hostunix.Read(fd.hostFD, buf)
+		if n < 0 {
+			n = 0
+		}
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		return uint64(n), nil
+	}
 	rw := rwfd.NewReadWriter(fd.hostFD)
 	n, err := rw.ReadAt(buf, int64(off))
 	if err != nil && err != io.EOF {
