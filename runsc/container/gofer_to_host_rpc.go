@@ -97,7 +97,11 @@ func (rpc *goferToHostRPC) handleRequest(req *openMountRequest) {
 	if specutils.IsIDMappedMount(*req.args.Mount) {
 		fd, err = openIDMappedMount(req.args)
 	} else {
-		fd, err = os.OpenFile(req.args.Mount.Source, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
+		var rawFD int
+		rawFD, err = hostunix.Open(req.args.Mount.Source, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
+		if err == nil {
+			fd = os.NewFile(uintptr(rawFD), req.args.Mount.Source)
+		}
 	}
 	if err != nil {
 		req.done <- err

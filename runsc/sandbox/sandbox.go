@@ -1271,7 +1271,11 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 	log.Infof("Sidecar %q found: booting sandbox with %s", sentryBin.Name, bootBinPath)
 	// Open with `O_PATH`, which is sufficient for exec and makes the FD
 	// effectively execute-only (no read/write).
-	bootBin, err := os.OpenFile(bootBinPath, hostunix.O_PATH, 0)
+	bootBinFD, err := hostunix.Open(bootBinPath, hostunix.O_PATH, 0)
+	var bootBin *os.File
+	if err == nil {
+		bootBin = os.NewFile(uintptr(bootBinFD), bootBinPath)
+	}
 	if err != nil {
 		return fmt.Errorf("cannot open boot binary %q: %w", bootBinPath, err)
 	}
@@ -1744,7 +1748,11 @@ func donateProcUmounter(conf *config.Config, donations *donation.Agency) error {
 	if err != nil {
 		return fmt.Errorf("sidecar %q not usable: %w", b.Name, err)
 	}
-	f, err := os.OpenFile(p, hostunix.O_PATH, 0)
+	rawFD, err := hostunix.Open(p, hostunix.O_PATH, 0)
+	var f *os.File
+	if err == nil {
+		f = os.NewFile(uintptr(rawFD), p)
+	}
 	if err != nil {
 		return fmt.Errorf("cannot open %q: %w", p, err)
 	}

@@ -465,7 +465,11 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 				return fmt.Errorf("cannot set up id-mapped mount source %q: no mount opener provided", src)
 			default:
 				// Open the source directly.
-				srcFile, err = os.OpenFile(src, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
+				var rawFD int
+				rawFD, err = hostunix.Open(src, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
+				if err == nil {
+					srcFile = os.NewFile(uintptr(rawFD), src)
+				}
 			}
 			if err != nil {
 				return fmt.Errorf("opening %s: %w", m.Source, err)

@@ -718,7 +718,11 @@ func openProcUmounter() *os.File {
 	if err != nil {
 		util.Fatalf("sidecar %q not usable: %v", b.Name, err)
 	}
-	f, err := os.OpenFile(p, hostunix.O_PATH, 0)
+	rawFD, err := hostunix.Open(p, hostunix.O_PATH, 0)
+	var f *os.File
+	if err == nil {
+		f = os.NewFile(uintptr(rawFD), p)
+	}
 	if err != nil {
 		util.Fatalf("cannot open %q: %v", p, err)
 	}
