@@ -720,7 +720,10 @@ func Readv(fd int, iovs []Iovec) (int, error) {
 	for i := range iovs {
 		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
 		n, err := syscall.Read(fd, b)
-		total += n
+		// n is -1 on error; only positive progress counts.
+		if n > 0 {
+			total += n
+		}
 		if err != nil || n < len(b) {
 			if total > 0 {
 				return total, nil
@@ -740,7 +743,10 @@ func Writev(fd int, iovs []Iovec) (int, error) {
 	for i := range iovs {
 		b := unsafe.Slice(iovs[i].Base, iovs[i].Len)
 		n, err := syscall.Write(fd, b)
-		total += n
+		// n is -1 on error; only positive progress counts.
+		if n > 0 {
+			total += n
+		}
 		if err != nil || n < len(b) {
 			if total > 0 {
 				return total, nil

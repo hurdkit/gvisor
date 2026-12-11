@@ -97,18 +97,18 @@ func iovecsLoop(isRead bool, fd int32, iovs []hostunix.Iovec, offset int64, flag
 				} else {
 					n, lastErr = hostunix.Pread(int(fd), b, curOff)
 				}
-				if curOff >= 0 {
-					curOff += int64(n)
-				}
 			} else {
 				if curOff == -1 {
 					n, lastErr = hostunix.Write(int(fd), b)
 				} else {
 					n, lastErr = hostunix.Pwrite(int(fd), b, curOff)
 				}
-				if curOff >= 0 {
-					curOff += int64(n)
-				}
+			}
+			// n is -1 on error; advancing the offset by it
+			// would rewind the file position below bytes
+			// already transferred.
+			if curOff >= 0 && n > 0 {
+				curOff += int64(n)
 			}
 			if n > 0 {
 				cur += uintptr(n)

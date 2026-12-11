@@ -146,11 +146,9 @@ func NonBlockingWrite(fd int, buf []byte) hostunix.Errno {
 // NonBlockingWriteIovec writes iovec to a file descriptor. It fails if
 // partial data is written.
 func NonBlockingWriteIovec(fd int, iovec []hostunix.Iovec) hostunix.Errno {
-	total := 0
 	for i := range iovec {
 		b := bytesFromIovec(iovec[i])
 		n, err := syscall.Write(fd, b)
-		total += n
 		if err != nil {
 			return errnoOf(err)
 		}
@@ -253,7 +251,10 @@ func BlockingReadvUntilStopped(efd int, fd int, iovecs []hostunix.Iovec) (int, h
 		for i := range iovecs {
 			b := bytesFromIovec(iovecs[i])
 			n, err := syscall.Read(fd, b)
-			total += n
+			// n is -1 on error; only positive progress counts.
+			if n > 0 {
+				total += n
+			}
 			lastErr = err
 			if err != nil || n < len(b) {
 				break
