@@ -16,11 +16,10 @@ package fdchannel
 
 import (
 	"os"
-	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -41,7 +40,7 @@ func TestSendRecvFD(t *testing.T) {
 	defer recvEP.Destroy()
 
 	recvFD, err := recvEP.RecvFDNonblock()
-	if err != unix.EAGAIN && err != unix.EWOULDBLOCK {
+	if err != hostunix.EAGAIN && err != hostunix.EWOULDBLOCK {
 		t.Errorf("RecvFDNonblock before SendFD: got (%d, %v), wanted (<unspecified>, EAGAIN or EWOULDBLOCK", recvFD, err)
 	}
 
@@ -55,28 +54,16 @@ func TestSendRecvFD(t *testing.T) {
 	recvFile := os.NewFile(uintptr(recvFD), "received file")
 	defer recvFile.Close()
 
-	sendInfo, err := sendFile.Stat()
-	if err != nil {
+	var sendStat, recvStat hostunix.Stat_t
+	if err := hostunix.Fstat(int(sendFile.Fd()), &sendStat); err != nil {
 		t.Fatalf("failed to stat sent file: %v", err)
 	}
-	sendInfoSys := sendInfo.Sys()
-	sendStat, ok := sendInfoSys.(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("sent file's FileInfo is backed by unknown type %T", sendInfoSys)
-	}
-
-	recvInfo, err := recvFile.Stat()
-	if err != nil {
+	if err := hostunix.Fstat(int(recvFile.Fd()), &recvStat); err != nil {
 		t.Fatalf("failed to stat received file: %v", err)
 	}
-	recvInfoSys := recvInfo.Sys()
-	recvStat, ok := recvInfoSys.(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("received file's FileInfo is backed by unknown type %T", recvInfoSys)
-	}
 
-	if sendStat.Dev != recvStat.Dev || sendStat.Ino != recvStat.Ino {
-		t.Errorf("sent file (dev=%d, ino=%d) does not match received file (dev=%d, ino=%d)", sendStat.Dev, sendStat.Ino, recvStat.Dev, recvStat.Ino)
+	if hostunix.StatDev(&sendStat) != hostunix.StatDev(&recvStat) || sendStat.Ino != recvStat.Ino {
+		t.Errorf("sent file (dev=%d, ino=%d) does not match received file (dev=%d, ino=%d)", hostunix.StatDev(&sendStat), sendStat.Ino, hostunix.StatDev(&recvStat), recvStat.Ino)
 	}
 }
 

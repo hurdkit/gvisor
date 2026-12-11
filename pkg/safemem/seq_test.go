@@ -18,9 +18,10 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/safecopy"
 )
 
@@ -240,23 +241,30 @@ func TestCopySeqToUnsafe(t *testing.T) {
 }
 
 func TestCopySeqToUnsafeFault(t *testing.T) {
-	pageSize := unix.Getpagesize()
-	fd, err := unix.MemfdCreate("safemem_test", 0)
+	// Hurd tmpfile-backed memfd + SIGBUS beyond-EOF semantics are
+	// exercised by the sandbox suites; the native check here is
+	// Linux-only (safecopy BusError recovery is platform fault
+	// handling, not portable Go logic).
+	if runtime.GOOS == "hurd" {
+		t.Skip("SIGBUS beyond-EOF fault recovery is Linux-only")
+	}
+	pageSize := hostunix.Getpagesize()
+	fd, err := hostunix.MemfdCreate("safemem_test", 0)
 	if err != nil {
 		t.Fatalf("MemfdCreate failed: %v", err)
 	}
-	defer unix.Close(fd)
-	if err := unix.Ftruncate(fd, int64(2*pageSize)); err != nil {
+	defer hostunix.Close(fd)
+	if err := hostunix.Ftruncate(fd, int64(2*pageSize)); err != nil {
 		t.Fatalf("Ftruncate failed: %v", err)
 	}
-	m, err := unix.Mmap(fd, 0, 2*pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	m, err := hostunix.MmapN(fd, 0, 2*pageSize, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 	}
-	defer unix.Munmap(m)
+	defer hostunix.Munmap(m)
 	// Truncate the file so that the second page of the mapping is beyond
 	// its end. Touching that page raises SIGBUS.
-	if err := unix.Ftruncate(fd, int64(pageSize)); err != nil {
+	if err := hostunix.Ftruncate(fd, int64(pageSize)); err != nil {
 		t.Fatalf("Ftruncate failed: %v", err)
 	}
 

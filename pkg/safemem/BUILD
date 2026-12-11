@@ -32,7 +32,7 @@ go_test(
     ],
     embed = [":safemem"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/safecopy",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

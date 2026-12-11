@@ -66,31 +66,80 @@ func (ep *Endpoint) RecvFD() (int, error) { return ep.recvFD(false) }
 
 func (ep *Endpoint) RecvFDNonblock() (int, error) { return ep.recvFD(true) }
 
+// recvPollTimeout bounds each blocking RecvFD poll round.
+// Hurd pflocal does not wake a recvmsg blocked on a socket
+// whose own endpoint was shut down (verified in-guest:
+// self-shutdown leaves the reader blocked, only close wakes
+// it; Linux wakes on shutdown), so Shutdown() cannot interrupt
+// a blocked RecvFD directly. Polling with a short timeout and
+// probing for EOF makes shutdown visible within one round,
+// mirroring the stateipc watchdog pattern.
+const recvPollTimeout = 10 // milliseconds
+
 func (ep *Endpoint) recvFD(nonblock bool) (int, error) {
-	flags := syscall.MSG_TRUNC
-	if nonblock {
-		flags |= syscall.MSG_DONTWAIT
-	}
-	oob := make([]byte, syscall.CmsgSpace(4))
-	_, oobn, _, _, err := syscall.Recvmsg(int(ep.sockfd), []byte{}, oob, flags)
-	if err != nil {
-		return -1, hostunix.Errno(errnoOf(err))
-	}
-	if oobn == 0 {
-		return -1, fmt.Errorf("received no control message")
-	}
-	cmsgs, err := syscall.ParseSocketControlMessage(oob[:oobn])
-	if err != nil {
-		return -1, err
-	}
-	for i := range cmsgs {
-		fds, err := syscall.ParseUnixRights(&cmsgs[i])
-		if err != nil || len(fds) == 0 {
+	fd := int(ep.sockfd)
+	for {
+		oob := make([]byte, syscall.CmsgSpace(4))
+		_, oobn, _, _, err := syscall.Recvmsg(fd, []byte{}, oob, syscall.MSG_TRUNC|syscall.MSG_DONTWAIT)
+		if err != nil {
+			e := errnoOf(err)
+			if e != syscall.EAGAIN && e != syscall.EWOULDBLOCK {
+				return -1, hostunix.Errno(e)
+			}
+			if nonblock {
+				return -1, hostunix.Errno(e)
+			}
+			// No datagram pending: wait briefly, then probe
+			// for shutdown/close (FIONREAD proves live data
+			// without disturbing a pending SCM_RIGHTS
+			// datagram; an empty zero-length peek reports
+			// EOF only when both directions are closed).
+			events := []hostunix.PollFd{{Fd: int32(fd), Events: hostunix.POLLIN}}
+			if _, perr := hostunix.Poll(events, recvPollTimeout); perr != nil {
+				return -1, perr
+			}
+			if ep.socketClosed(fd) {
+				return -1, fmt.Errorf("received no control message")
+			}
 			continue
 		}
-		return fds[0], nil
+		if oobn == 0 {
+			return -1, fmt.Errorf("received no control message")
+		}
+		cmsgs, err := syscall.ParseSocketControlMessage(oob[:oobn])
+		if err != nil {
+			return -1, err
+		}
+		for i := range cmsgs {
+			fds, err := syscall.ParseUnixRights(&cmsgs[i])
+			if err != nil || len(fds) == 0 {
+				continue
+			}
+			return fds[0], nil
+		}
+		return -1, fmt.Errorf("received control message without rights")
 	}
-	return -1, fmt.Errorf("received control message without rights")
+}
+
+// socketClosed reports whether fd is shut down or closed by
+// the peer. A zero-length MSG_PEEK returns EOF (n==0, no error)
+// only when the peer is gone; live idle sockets fail EAGAIN
+// and live data peeks without consuming. Unlike raw peek on
+// lisafs streams, this is safe here: fdchannel datagrams are
+// zero-length and the only reader is this RecvFD loop, so no
+// SCM_RIGHTS payload can be destroyed by peeking (peek races
+// are excluded because recvmsg above already returned EAGAIN,
+// i.e. no datagram is pending at probe time in this goroutine;
+// a concurrent sender datagram arriving between probe and
+// next recvmsg is simply received next round). FIONREAD
+// short-circuits the common live-data case.
+func (ep *Endpoint) socketClosed(fd int) bool {
+	if avail, err := hostunix.IoctlFionread(fd); err == nil && avail > 0 {
+		return false
+	}
+	var buf [1]byte
+	n, _, err := hostunix.Recvfrom(fd, buf[:0], hostunix.MSG_PEEK|hostunix.MSG_DONTWAIT)
+	return err == nil && n == 0
 }
 
 func errnoOf(err error) syscall.Errno {

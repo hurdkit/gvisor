@@ -23,7 +23,7 @@ go_test(
     srcs = ["fdchannel_test.go"],
     embed = [":fdchannel"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
