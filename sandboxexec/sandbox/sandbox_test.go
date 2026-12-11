@@ -18,6 +18,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,6 +31,17 @@ func TestMain(m *testing.M) {
 		os.Setenv("RUNSC_PATH", path)
 	}
 	os.Exit(m.Run())
+}
+
+// skipIfPauseBinaryNative skips tests that create a sandbox: the
+// pause process and exec targets come from host /bin mounts, which
+// are Hurd-native binaries on Hurd and cannot load under machtrap
+// ("failed to load /bin/sleep"). Non-exec tests run normally.
+func skipIfPauseBinaryNative(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "hurd" {
+		t.Skip("sandbox pause/exec binaries are Hurd-native on Hurd")
+	}
 }
 
 // execOutput runs argv in the sandbox and returns its standard output. It
@@ -47,6 +59,7 @@ func execOutput(ctx context.Context, t *testing.T, sb *sandbox.Sandbox, argv ...
 }
 
 func TestExecDmesg(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	// Default network mode is NetworkModeNone which works in both root and rootless.
@@ -70,6 +83,7 @@ func TestExecDmesg(t *testing.T) {
 }
 
 func TestSandboxOptions(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 	runtimeDir := t.TempDir()
 	id := "iwillbeasandbox"
@@ -126,6 +140,7 @@ func TestInvalidNetworkMode(t *testing.T) {
 }
 
 func TestCustomBindMount(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 	tempHostDir := t.TempDir()
 
@@ -162,6 +177,7 @@ func TestCustomBindMount(t *testing.T) {
 }
 
 func TestCustomTmpfsMount(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx,
@@ -191,6 +207,7 @@ func TestCustomTmpfsMount(t *testing.T) {
 }
 
 func TestCustomBindMountWrite(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 	tempHostDir := t.TempDir()
 
@@ -227,6 +244,7 @@ func TestCustomBindMountWrite(t *testing.T) {
 }
 
 func TestSandboxEnv(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx,
@@ -278,6 +296,7 @@ func TestSandboxEnv(t *testing.T) {
 }
 
 func TestSandboxExecUser(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx, sandbox.WithNetwork(sandbox.NetworkModeNone))
@@ -323,6 +342,7 @@ func TestSandboxInvalidEnvFormat(t *testing.T) {
 }
 
 func TestRootfsTarSnapshot(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 	tempDir := t.TempDir()
 
@@ -389,6 +409,7 @@ func TestNoSnapshotStorageError(t *testing.T) {
 }
 
 func TestSandboxWorkingDir(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx,
@@ -428,6 +449,7 @@ func TestSandboxBadWorkingDir(t *testing.T) {
 }
 
 func TestSandboxHostname(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx,
@@ -447,6 +469,7 @@ func TestSandboxHostname(t *testing.T) {
 }
 
 func TestSandboxCustomProcMount(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx,
@@ -472,6 +495,7 @@ func TestSandboxCustomProcMount(t *testing.T) {
 // TestExecNewPIDNamespace checks that WithExecNewPIDNamespace runs the command
 // as PID 1, and that the sandbox outlives the command.
 func TestExecNewPIDNamespace(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	sb, err := sandbox.New(ctx, sandbox.WithNetwork(sandbox.NetworkModeNone))
