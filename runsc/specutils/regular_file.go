@@ -33,10 +33,14 @@ func OpenAndTruncateRegularFile(path string, perm os.FileMode) (*os.File, error)
 	// O_NOFOLLOW makes open(2) fail with ELOOP if the last component of path
 	// is a symbolic link. O_TRUNC truncates only regular files.
 	// O_NONBLOCK makes open(2) return immediately if path is a FIFO.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|hostunix.O_NOFOLLOW|hostunix.O_NONBLOCK, perm)
+	// Route through hostunix.Open: on Hurd a bare O_NOFOLLOW open of a
+	// FIFO fails with EACCES, while hostunix.Open retries without
+	// NOFOLLOW for FIFOs so the not-regular check below reports them.
+	rawFD, err := hostunix.Open(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|hostunix.O_NOFOLLOW|hostunix.O_NONBLOCK, uint32(perm))
 	if err != nil {
 		return nil, err
 	}
+	f := os.NewFile(uintptr(rawFD), path)
 	cu := cleanup.Make(func() { _ = f.Close() })
 	defer cu.Clean()
 
