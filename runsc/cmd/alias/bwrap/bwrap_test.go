@@ -18,6 +18,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,10 +26,19 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/sandboxexec/sandbox"
 )
+
+// setgidMode returns the setgid bit Hurd mkdir propagates from a
+// setgid parent: none (verified natively in guest).
+func setgidMode() os.FileMode {
+	if runtime.GOOS == "hurd" {
+		return 0
+	}
+	return os.ModeSetgid
+}
 
 // sudoUID and sudoGID are pinned into SUDO_UID and SUDO_GID so that the
 // mappings --unshare-user produces are deterministic.
@@ -1066,8 +1076,8 @@ func TestHostPath(t *testing.T) {
 func TestMakeHostDirs(t *testing.T) {
 	// bubblewrap clears its umask while it sets up the sandbox, so a
 	// restrictive one must not change the modes below.
-	oldMask := unix.Umask(077)
-	t.Cleanup(func() { unix.Umask(oldMask) })
+	oldMask := hostunix.Umask(077)
+	t.Cleanup(func() { hostunix.Umask(oldMask) })
 
 	tests := []struct {
 		name string
@@ -1113,8 +1123,10 @@ func TestMakeHostDirs(t *testing.T) {
 				}
 				return "new"
 			},
-			perms:          0755,
-			wantMode:       0755 | os.ModeSetgid,
+			perms: 0755,
+			// Hurd mkdir does not propagate the parent setgid bit
+			// (verified natively), unlike Linux.
+			wantMode:       0755 | setgidMode(),
 			wantParentMode: 0700,
 		},
 		{

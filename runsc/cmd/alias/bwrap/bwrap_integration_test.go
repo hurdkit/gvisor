@@ -28,7 +28,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
@@ -877,9 +877,9 @@ func TestDir(t *testing.T) {
 			// restrictive one inherited by runsc must not change the host modes
 			// below. Only runsc gets it: under sudo, a 0700 dir from t.TempDir()
 			// would shut out the sandbox user that SUDO_UID maps to.
-			oldMask := unix.Umask(077)
+			oldMask := hostunix.Umask(077)
 			err := testutil.RunCmd(cmd)
-			unix.Umask(oldMask)
+			hostunix.Umask(oldMask)
 			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("runsc bwrap succeeded, want failure with %q\nStdout: %s", tc.wantErr, stdout.String())

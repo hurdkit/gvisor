@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"math/rand"
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -58,6 +59,12 @@ func TestAllFeaturesBitmask(t *testing.T) {
 }
 
 func TestReadHwCap(t *testing.T) {
+	// readHWCap refuses non-Linux auxv files by design (Hurd
+	// /proc/self/auxv has no HWCAP semantics); parser logic is
+	// covered on Linux.
+	if runtime.GOOS != "linux" {
+		t.Skipf("readHWCap unsupported on %s", runtime.GOOS)
+	}
 	// Make an auxv with fake entries
 	const (
 		auxvEntries = 16
@@ -105,6 +112,9 @@ func TestReadHwCap(t *testing.T) {
 }
 
 func TestReadingSelfProcAuxv(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skipf("readHWCap unsupported on %s", runtime.GOOS)
+	}
 	_, err := readHWCap("/proc/self/auxv")
 	if err != nil {
 		t.Errorf("got %v, expected nil", err)

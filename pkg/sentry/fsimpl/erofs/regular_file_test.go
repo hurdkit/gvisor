@@ -22,11 +22,11 @@ import (
 	"os"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/erofs"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/contexttest"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -68,7 +68,7 @@ func openTestFile(t *testing.T, image []byte) *regularFileFD {
 		f.Close()
 		t.Fatal(err)
 	}
-	imageFD, err := unix.Dup(int(f.Fd()))
+	imageFD, err := hostunix.Dup(int(f.Fd()))
 	f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestMountFailureClosesImageFD(t *testing.T) {
 		rootFile.Close()
 		t.Fatal(err)
 	}
-	rootImageFD, err := unix.Dup(int(rootFile.Fd()))
+	rootImageFD, err := hostunix.Dup(int(rootFile.Fd()))
 	rootFile.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestMountFailureClosesImageFD(t *testing.T) {
 			f.Close()
 			t.Fatal(err)
 		}
-		imageFD, err := unix.Dup(int(f.Fd()))
+		imageFD, err := hostunix.Dup(int(f.Fd()))
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -368,8 +368,8 @@ func TestMountFailureClosesImageFD(t *testing.T) {
 		if _, err := vfsObj.MountAt(ctx, auth.CredentialsFromContext(ctx), "", &pop, Name, &opts); err == nil {
 			t.Fatal("MountAt succeeded on nonexistent target, want error")
 		}
-		if _, err := unix.FcntlInt(uintptr(imageFD), unix.F_GETFD, 0); err != unix.EBADF {
-			t.Errorf("FcntlInt(imageFD, F_GETFD) got err = %v, want %v (closed FD)", err, unix.EBADF)
+		if _, err := hostunix.FcntlInt(uintptr(imageFD), hostunix.F_GETFD, 0); err != hostunix.EBADF {
+			t.Errorf("FcntlInt(imageFD, F_GETFD) got err = %v, want %v (closed FD)", err, hostunix.EBADF)
 		}
 	})
 
@@ -388,7 +388,7 @@ func TestMountFailureClosesImageFD(t *testing.T) {
 			f.Close()
 			t.Fatal(err)
 		}
-		imageFD, err := unix.Dup(int(f.Fd()))
+		imageFD, err := hostunix.Dup(int(f.Fd()))
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -397,8 +397,8 @@ func TestMountFailureClosesImageFD(t *testing.T) {
 		if _, err := vfsObj.NewMountNamespace(ctx, auth.CredentialsFromContext(ctx), "", Name, &vfs.MountOptions{GetFilesystemOptions: vfs.GetFilesystemOptions{Data: fmt.Sprintf("ifd=%d", imageFD)}}, nil); err == nil {
 			t.Fatal("NewMountNamespace succeeded with invalid root inode format, want error")
 		}
-		if _, err := unix.FcntlInt(uintptr(imageFD), unix.F_GETFD, 0); err != unix.EBADF {
-			t.Errorf("FcntlInt(imageFD, F_GETFD) got err = %v, want %v (closed FD)", err, unix.EBADF)
+		if _, err := hostunix.FcntlInt(uintptr(imageFD), hostunix.F_GETFD, 0); err != hostunix.EBADF {
+			t.Errorf("FcntlInt(imageFD, F_GETFD) got err = %v, want %v (closed FD)", err, hostunix.EBADF)
 		}
 	})
 }
