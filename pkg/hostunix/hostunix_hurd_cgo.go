@@ -557,6 +557,13 @@ func pollEOF(fd int) bool {
 // with POLLIN added it blocks until peer close (POLLHUP).
 func Poll(fds []PollFd, timeout int) (int, error) {
 	if len(fds) == 0 {
+		// poll with no fds is a sleep (Linux poll(NULL,0,N));
+		// honour the timeout instead of returning instantly.
+		if timeout > 0 {
+			if e := C.hu_nanosleep((*C.struct_timespec)(unsafe.Pointer(&C.struct_timespec{tv_sec: C.long(timeout / 1000), tv_nsec: C.long(int64(timeout%1000) * 1e6)})), nil); e != 0 {
+				return 0, libcErrno(e)
+			}
+		}
 		return 0, nil
 	}
 	cfds := make([]C.struct_pollfd, len(fds))
