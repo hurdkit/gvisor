@@ -20,10 +20,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/google/subcommands"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/container"
 	"gvisor.dev/gvisor/runsc/flag"
@@ -74,10 +75,10 @@ func TestOpenOutputTarFile_SymlinkRejected(t *testing.T) {
 	f, err := openOutputTarFile(symlinkPath)
 	if err == nil {
 		f.Close()
-		t.Fatalf("openOutputTarFile(%q) error = nil, want %v", symlinkPath, unix.ELOOP)
+		t.Fatalf("openOutputTarFile(%q) error = nil, want %v", symlinkPath, hostunix.ELOOP)
 	}
-	if !errors.Is(err, unix.ELOOP) {
-		t.Errorf("openOutputTarFile(%q) error = %v, want %v", symlinkPath, err, unix.ELOOP)
+	if !errors.Is(err, hostunix.ELOOP) {
+		t.Errorf("openOutputTarFile(%q) error = %v, want %v", symlinkPath, err, hostunix.ELOOP)
 	}
 
 	gotCanary, err := os.ReadFile(canaryPath)
@@ -90,6 +91,9 @@ func TestOpenOutputTarFile_SymlinkRejected(t *testing.T) {
 }
 
 func TestOpenOutputTarFile_ProcSelfFD(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd has no /proc/self/fd to reopen the pre-opened file through")
+	}
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "proc_fd_target.tar")
 	preOpened, err := os.OpenFile(targetPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0644)

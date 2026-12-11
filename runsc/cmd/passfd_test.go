@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -28,6 +29,12 @@ import (
 // Exercise the CLI rather than container.Args: flags must reach the new
 // sandbox, including when restore creates it or a separate create precedes it.
 func TestPassFDCLI(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		// The exec payload writes through /proc/1/fd in-sandbox
+		// (no Hurd procfs) with a host-native /bin/sh; fixture
+		// class shared with boot exec tests.
+		t.Skip("pass-fd CLI payload needs /proc/1/fd, unavailable on GNU/Hurd")
+	}
 	for _, mode := range []string{"run", "create", "restore-new", "restore-created"} {
 		t.Run(mode, func(t *testing.T) {
 			conf := testutil.TestConfig(t)

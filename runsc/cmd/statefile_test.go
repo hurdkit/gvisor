@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/state/checkpointfiles"
 	pkgstate "gvisor.dev/gvisor/pkg/state"
 	"gvisor.dev/gvisor/pkg/state/statefile"
@@ -986,8 +986,8 @@ func TestStatefileOutputRespectsUmask(t *testing.T) {
 		t.Fatalf("Chmod: %v", err)
 	}
 
-	oldMask := unix.Umask(0077)
-	t.Cleanup(func() { unix.Umask(oldMask) })
+	oldMask := hostunix.Umask(0077)
+	t.Cleanup(func() { hostunix.Umask(oldMask) })
 
 	out := filepath.Join(dir, "out.txt")
 	if b, err := exec.Command(specutils.ExePath, "statefile", "-list", "-output="+out, img).CombinedOutput(); err != nil {

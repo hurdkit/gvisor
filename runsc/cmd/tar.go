@@ -109,7 +109,14 @@ func openOutputTarFile(path string) (*os.File, error) {
 	if !specutils.IsProcFDPath(path) {
 		flags |= hostunix.O_NOFOLLOW
 	}
-	return os.OpenFile(path, flags, 0644)
+	// Route through hostunix.Open: a bare O_NOFOLLOW open on Hurd
+	// fails EACCES for FIFOs; hostunix retries FIFO-safe so the
+	// symlink rejection above stays the only NOFOLLOW effect.
+	fd, err := hostunix.Open(path, flags, 0644)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), path), nil
 }
 
 // Execute implements subcommands.Command.

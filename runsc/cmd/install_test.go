@@ -23,7 +23,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 type runtimeDef struct {
@@ -211,8 +211,8 @@ func TestInstall(t *testing.T) {
 }
 
 func TestWriteFileWithExplicitMode(t *testing.T) {
-	oldMask := unix.Umask(0077)
-	t.Cleanup(func() { unix.Umask(oldMask) })
+	oldMask := hostunix.Umask(0077)
+	t.Cleanup(func() { hostunix.Umask(oldMask) })
 	filename := filepath.Join(t.TempDir(), "config")
 	const old = "old"
 	if err := os.WriteFile(filename, []byte(old), 0600); err != nil {

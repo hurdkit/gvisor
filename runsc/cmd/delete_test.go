@@ -23,11 +23,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"testing"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/control/server"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
@@ -119,15 +120,19 @@ const sandboxProcessEnv = "RUNSC_CMD_TEST_SANDBOX_PROCESS"
 func TestMain(m *testing.M) {
 	if os.Getenv(sandboxProcessEnv) == "1" {
 		for {
-			if err := unix.Pause(); err != unix.EINTR {
-				fmt.Fprintf(os.Stderr, "unix.Pause() = %v, want EINTR\n", err)
+			if err := hostunix.Pause(); err != hostunix.EINTR {
+				fmt.Fprintf(os.Stderr, "hostunix.Pause() = %v, want EINTR\n", err)
 				os.Exit(1)
 			}
 		}
 	}
-	if err := specutils.MaybeRunAsRoot(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
-		os.Exit(123)
+	// Hurd has no user namespaces; MaybeRunAsRoot fails ENOSYS by
+	// design there. The guest runs as root, so portable tests run.
+	if runtime.GOOS != "hurd" {
+		if err := specutils.MaybeRunAsRoot(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
+			os.Exit(123)
+		}
 	}
 	ownNetNS = runInOwnNetNS()
 	os.Exit(m.Run())
@@ -163,8 +168,8 @@ func startUnresponsiveSandbox(t *testing.T, rootDir string, status container.Sta
 	if err != nil {
 		t.Fatalf("error creating control socket: %v", err)
 	}
-	t.Cleanup(func() { unix.Close(sockFD) })
-	if err := unix.Listen(sockFD, 16); err != nil {
+	t.Cleanup(func() { hostunix.Close(sockFD) })
+	if err := hostunix.Listen(sockFD, 16); err != nil {
 		t.Fatalf("error listening on control socket: %v", err)
 	}
 	pid, exited := startSandboxProcess(t)
@@ -209,7 +214,7 @@ func TestKillBootingSandbox(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return c.SignalContainer(unix.SIGKILL, false)
+		return c.SignalContainer(hostunix.SIGKILL, false)
 	})
 }
 
@@ -231,7 +236,7 @@ func TestStateBootingSandbox(t *testing.T) {
 	if c.Status != container.Created {
 		t.Errorf("got status %v, expected %v", c.Status, container.Created)
 	}
-	if err := unix.Kill(c.Sandbox.Pid.Load(), unix.SIGKILL); err != nil {
+	if err := hostunix.Kill(c.Sandbox.Pid.Load(), hostunix.SIGKILL); err != nil {
 		t.Fatalf("error killing sandbox process: %v", err)
 	}
 	<-exited
@@ -250,7 +255,7 @@ func TestListUnresponsiveSandbox(t *testing.T) {
 		t.Fatalf("error opening lock file: %v", err)
 	}
 	defer lockFile.Close()
-	if err := unix.Flock(int(lockFile.Fd()), unix.LOCK_EX); err != nil {
+	if err := hostunix.Flock(int(lockFile.Fd()), hostunix.LOCK_EX); err != nil {
 		t.Fatalf("error locking state file: %v", err)
 	}
 	var out bytes.Buffer

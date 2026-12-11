@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/config"
@@ -119,7 +119,7 @@ func TestPSNoSentry(t *testing.T) {
 	}
 
 	// Die!
-	if err := unix.Kill(c.Sandbox.Getpid(), unix.SIGKILL); err != nil {
+	if err := hostunix.Kill(c.Sandbox.Getpid(), hostunix.SIGKILL); err != nil {
 		t.Fatalf("error killing sandbox process: %v", err)
 	}
 	<-exited

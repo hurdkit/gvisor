@@ -19,12 +19,12 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"google.golang.org/protobuf/proto"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func makedev(maj, min uint32) uint64 {
@@ -62,7 +62,7 @@ func TestFindAllTPUs(t *testing.T) {
 	for _, dev := range devices {
 		devPath := path.Join(testDeviceDir, dev.path)
 		rdev := makedev(uint32(dev.major), uint32(dev.minor))
-		if err := syscall.Mknod(devPath, syscall.S_IFCHR|0666, int(rdev)); err != nil {
+		if err := hostunix.Mknod(devPath, hostunix.S_IFCHR|0666, rdev); err != nil {
 			t.Skipf("failed to mknod %q: %v. This test may require root privileges to run.", devPath, err)
 		}
 	}

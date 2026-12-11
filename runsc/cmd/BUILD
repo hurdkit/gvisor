@@ -112,6 +112,8 @@ go_test(
         "install_test.go",
         "list_test.go",
         "mitigate_test.go",
+        "netns_hurd_test.go",
+        "netns_linux_test.go",
         "passfd_test.go",
         "pidfile_test.go",
         "ps_test.go",
@@ -130,6 +132,7 @@ go_test(
     deps = [
         "//pkg/abi/linux",
         "//pkg/control/server",
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/sentry/control/controlapi",
         "//pkg/sentry/kernel/auth",
