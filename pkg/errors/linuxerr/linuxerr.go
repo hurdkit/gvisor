@@ -336,6 +336,16 @@ func ErrorFromUnix(err hostunix.Errno) error {
 	if linux, ok := hostunix.ErrnoToLinuxNumber(err); ok {
 		err = linux
 	}
+	// Bounds-check before indexing: a Mach-encoded host errno
+	// (0x40000000|n) that reaches here without a registered
+	// translation (e.g. a binary that links linuxerr without
+	// syserr, which owns registration) would otherwise panic with
+	// an opaque index error. Fall back to EINVAL, matching the
+	// FUSE caller's invalid-response handling, rather than
+	// crashing the calling goroutine.
+	if uint32(err) >= maxErrno {
+		return EINVAL
+	}
 	e := errorSlice[errno.Errno(err)]
 	// Done this way because a single comparison in benchmarks is 2-3 faster
 	// than something like ( if err == nil && err > 0 ).

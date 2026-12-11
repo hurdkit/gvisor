@@ -17,7 +17,6 @@ go_library(
         "//pkg/hostunix:hostunix",
         "//pkg/abi/linux/errno",
         "//pkg/errors",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -28,6 +27,7 @@ go_test(
         ":linuxerr",
         "//pkg/abi/linux/errno",
         "//pkg/errors",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/syserr:syserr",
+        "//pkg/hostunix:hostunix",
     ],
 )

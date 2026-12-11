@@ -25,5 +25,5 @@ go_test(
         "string_test.go",
     ],
     embed = [":gohacks"],
-    deps = ["@org_golang_x_sys//unix:go_default_library"],
+    deps = ["//pkg/hostunix:hostunix"],
 )

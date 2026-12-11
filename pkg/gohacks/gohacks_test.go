@@ -23,7 +23,7 @@ import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func randBuf(size int) []byte {
@@ -53,12 +53,12 @@ func TestSegVOnMemmove(t *testing.T) {
 	// Test that SIGSEGVs received by runtime.memmove when *not* doing
 	// CopyIn or CopyOut work gets propagated to the runtime.
 	const bufLen = pageSize
-	a, err := unix.Mmap(-1, 0, bufLen, unix.PROT_NONE, unix.MAP_ANON|unix.MAP_PRIVATE)
+	a, err := hostunix.MmapN(-1, 0, bufLen, hostunix.PROT_NONE, hostunix.MAP_ANONYMOUS|hostunix.MAP_PRIVATE)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 
 	}
-	defer unix.Munmap(a)
+	defer hostunix.Munmap(a)
 	b := randBuf(bufLen)
 
 	if !testCopy(b, a) {
@@ -81,12 +81,12 @@ func TestSigbusOnMemmove(t *testing.T) {
 	os.Remove(f.Name())
 	defer f.Close()
 
-	a, err := unix.Mmap(int(f.Fd()), 0, bufLen, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	a, err := hostunix.MmapN(int(f.Fd()), 0, bufLen, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 
 	}
-	defer unix.Munmap(a)
+	defer hostunix.Munmap(a)
 	b := randBuf(bufLen)
 
 	if !testCopy(b, a) {

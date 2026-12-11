@@ -19,20 +19,20 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"syscall"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
 	gErrors "gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
+	_ "gvisor.dev/gvisor/pkg/syserr"
 )
 
 var globalError error
 
 func BenchmarkAssignUnix(b *testing.B) {
 	for i := b.N; i > 0; i-- {
-		globalError = unix.EINVAL
+		globalError = hostunix.EINVAL
 	}
 }
 
@@ -43,10 +43,10 @@ func BenchmarkAssignLinuxerr(b *testing.B) {
 }
 
 func BenchmarkCompareUnix(b *testing.B) {
-	globalError = unix.EAGAIN
+	globalError = hostunix.EAGAIN
 	j := 0
 	for i := b.N; i > 0; i-- {
-		if globalError == unix.EINVAL {
+		if globalError == hostunix.EINVAL {
 			j++
 		}
 	}
@@ -63,15 +63,15 @@ func BenchmarkCompareLinuxerr(b *testing.B) {
 }
 
 func BenchmarkSwitchUnix(b *testing.B) {
-	globalError = unix.EPERM
+	globalError = hostunix.EPERM
 	j := 0
 	for i := b.N; i > 0; i-- {
 		switch globalError {
-		case unix.EINVAL:
+		case hostunix.EINVAL:
 			j++
-		case unix.EINTR:
+		case hostunix.EINTR:
 			j += 2
-		case unix.EAGAIN:
+		case hostunix.EAGAIN:
 			j += 3
 		}
 	}
@@ -95,7 +95,7 @@ func BenchmarkSwitchLinuxerr(b *testing.B) {
 func BenchmarkReturnUnix(b *testing.B) {
 	var localError error
 	f := func() error {
-		return unix.EINVAL
+		return hostunix.EINVAL
 	}
 	for i := b.N; i > 0; i-- {
 		localError = f()
@@ -121,7 +121,7 @@ func BenchmarkReturnLinuxerr(b *testing.B) {
 func BenchmarkConvertUnixLinuxerr(b *testing.B) {
 	var localError error
 	for i := b.N; i > 0; i-- {
-		localError = linuxerr.ErrorFromUnix(unix.EINVAL)
+		localError = linuxerr.ErrorFromUnix(hostunix.EINVAL)
 	}
 	if localError != nil {
 		return
@@ -131,7 +131,7 @@ func BenchmarkConvertUnixLinuxerr(b *testing.B) {
 func BenchmarkConvertUnixLinuxerrZero(b *testing.B) {
 	var localError error
 	for i := b.N; i > 0; i-- {
-		localError = linuxerr.ErrorFromUnix(unix.Errno(0))
+		localError = linuxerr.ErrorFromUnix(hostunix.Errno(0))
 	}
 	if localError != nil {
 		return
@@ -150,7 +150,7 @@ func TestErrorTranslation(t *testing.T) {
 			errIn: linuxerr.ENOENT,
 		},
 		{
-			errIn: unix.ENOENT,
+			errIn: hostunix.ENOENT,
 		},
 		{
 			errIn:               linuxerr.ErrInterrupted,
@@ -178,30 +178,30 @@ func TestErrorTranslation(t *testing.T) {
 
 func TestSyscallErrnoToErrors(t *testing.T) {
 	for _, tc := range []struct {
-		errno syscall.Errno
+		errno hostunix.Errno
 		err   error
 	}{
-		{errno: syscall.EACCES, err: linuxerr.EACCES},
-		{errno: syscall.EAGAIN, err: linuxerr.EAGAIN},
-		{errno: syscall.EBADF, err: linuxerr.EBADF},
-		{errno: syscall.EBUSY, err: linuxerr.EBUSY},
-		{errno: syscall.EDOM, err: linuxerr.EDOM},
-		{errno: syscall.EEXIST, err: linuxerr.EEXIST},
-		{errno: syscall.EFAULT, err: linuxerr.EFAULT},
-		{errno: syscall.EFBIG, err: linuxerr.EFBIG},
-		{errno: syscall.EINTR, err: linuxerr.EINTR},
-		{errno: syscall.EINVAL, err: linuxerr.EINVAL},
-		{errno: syscall.EIO, err: linuxerr.EIO},
-		{errno: syscall.Errno(errno.ENONET), err: linuxerr.ENONET},
-		{errno: syscall.ENOTDIR, err: linuxerr.ENOTDIR},
-		{errno: syscall.ENOTTY, err: linuxerr.ENOTTY},
-		{errno: syscall.EPERM, err: linuxerr.EPERM},
-		{errno: syscall.EPIPE, err: linuxerr.EPIPE},
-		{errno: syscall.ESPIPE, err: linuxerr.ESPIPE},
-		{errno: syscall.EWOULDBLOCK, err: linuxerr.EAGAIN},
+		{errno: hostunix.EACCES, err: linuxerr.EACCES},
+		{errno: hostunix.EAGAIN, err: linuxerr.EAGAIN},
+		{errno: hostunix.EBADF, err: linuxerr.EBADF},
+		{errno: hostunix.EBUSY, err: linuxerr.EBUSY},
+		{errno: hostunix.EDOM, err: linuxerr.EDOM},
+		{errno: hostunix.EEXIST, err: linuxerr.EEXIST},
+		{errno: hostunix.EFAULT, err: linuxerr.EFAULT},
+		{errno: hostunix.EFBIG, err: linuxerr.EFBIG},
+		{errno: hostunix.EINTR, err: linuxerr.EINTR},
+		{errno: hostunix.EINVAL, err: linuxerr.EINVAL},
+		{errno: hostunix.EIO, err: linuxerr.EIO},
+		{errno: hostunix.Errno(errno.ENONET), err: linuxerr.ENONET},
+		{errno: hostunix.ENOTDIR, err: linuxerr.ENOTDIR},
+		{errno: hostunix.ENOTTY, err: linuxerr.ENOTTY},
+		{errno: hostunix.EPERM, err: linuxerr.EPERM},
+		{errno: hostunix.EPIPE, err: linuxerr.EPIPE},
+		{errno: hostunix.ESPIPE, err: linuxerr.ESPIPE},
+		{errno: hostunix.EWOULDBLOCK, err: linuxerr.EAGAIN},
 	} {
 		t.Run(tc.errno.Error(), func(t *testing.T) {
-			e := linuxerr.ErrorFromUnix(unix.Errno(tc.errno))
+			e := linuxerr.ErrorFromUnix(hostunix.Errno(tc.errno))
 			if e != tc.err {
 				t.Fatalf("Mismatch errors: want: %+v %T got: %+v %T", tc.err, tc.err, e, e)
 			}
@@ -213,7 +213,7 @@ func TestSyscallErrnoToErrors(t *testing.T) {
 // unix.Errno and linuxerr.
 // TODO (b/34162363): Remove this.
 func TestEqualsMethod(t *testing.T) {
-	noError := linuxerr.ErrorFromUnix(unix.Errno(0))
+	noError := linuxerr.ErrorFromUnix(hostunix.Errno(0))
 	for _, tc := range []struct {
 		name     string
 		linuxErr []*gErrors.Error
@@ -223,31 +223,31 @@ func TestEqualsMethod(t *testing.T) {
 		{
 			name:     "compare nil",
 			linuxErr: []*gErrors.Error{nil},
-			err:      []error{nil, noError, unix.Errno(0)},
+			err:      []error{nil, noError, hostunix.Errno(0)},
 			equal:    true,
 		},
 		{
 			name:     "linuxerr nil error not",
 			linuxErr: []*gErrors.Error{nil},
-			err:      []error{unix.Errno(1), linuxerr.EPERM, linuxerr.EACCES},
+			err:      []error{hostunix.Errno(1), linuxerr.EPERM, linuxerr.EACCES},
 			equal:    false,
 		},
 		{
 			name:     "linuxerr not nil error nil",
 			linuxErr: []*gErrors.Error{linuxerr.ENOENT},
-			err:      []error{nil, unix.Errno(0)},
+			err:      []error{nil, hostunix.Errno(0)},
 			equal:    false,
 		},
 		{
 			name:     "equal errors",
 			linuxErr: []*gErrors.Error{linuxerr.ESRCH},
-			err:      []error{linuxerr.ESRCH, linuxerr.ESRCH, unix.Errno(linuxerr.ESRCH.Errno())},
+			err:      []error{linuxerr.ESRCH, linuxerr.ESRCH, hostunix.Errno(linuxerr.ESRCH.Errno())},
 			equal:    true,
 		},
 		{
 			name:     "unequal errors",
 			linuxErr: []*gErrors.Error{linuxerr.ENOENT},
-			err:      []error{linuxerr.ESRCH, linuxerr.ESRCH, unix.Errno(linuxerr.ESRCH.Errno())},
+			err:      []error{linuxerr.ESRCH, linuxerr.ESRCH, hostunix.Errno(linuxerr.ESRCH.Errno())},
 			equal:    false,
 		},
 		{
@@ -296,7 +296,7 @@ func TestConvertIntr(t *testing.T) {
 		},
 		{
 			name:     "EINTR",
-			err:      unix.EINTR,
+			err:      hostunix.EINTR,
 			intr:     linuxerr.ERESTARTSYS,
 			expected: linuxerr.ERESTARTSYS,
 		},
