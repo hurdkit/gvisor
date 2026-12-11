@@ -22,8 +22,8 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccheck/scsdk"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck"
@@ -435,12 +435,12 @@ func TestProcfsDump(t *testing.T) {
 	} else {
 		modes := [3]uint32{}
 		for i := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
-			stat := unix.Stat_t{}
-			err := unix.Fstat(i, &stat)
+			stat := hostunix.Stat_t{}
+			err := hostunix.Fstat(i, &stat)
 			if err != nil {
-				t.Fatalf("unix.Fatat(i) failed: %s", err)
+				t.Fatalf("hostunix.Fatat(i) failed: %s", err)
 			}
-			modes[i] = stat.Mode & unix.S_IFMT
+			modes[i] = stat.Mode & hostunix.S_IFMT
 		}
 		for i, fd := range procfsDump[0].FDs[:3] {
 			if want := int32(i); fd.Number != want {
@@ -449,7 +449,7 @@ func TestProcfsDump(t *testing.T) {
 			if wantSubStr := "host"; !strings.Contains(fd.Path, wantSubStr) {
 				t.Errorf("expected FD %d path to contain %q, got %q", fd.Number, wantSubStr, fd.Path)
 			}
-			if want, got := modes[i], fd.Mode&unix.S_IFMT; uint16(want) != got {
+			if want, got := modes[i], fd.Mode&hostunix.S_IFMT; uint16(want) != got {
 				t.Errorf("wrong mode FD %d, want: %#o, got: %#o", fd.Number, want, got)
 			}
 		}

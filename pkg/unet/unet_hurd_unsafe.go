@@ -96,6 +96,13 @@ func (r *SocketReader) ReadVec(bufs [][]byte) (int, error) {
 	var err error
 	for {
 		n, oobn, err = recvMsgVec(fd, &msg, bufs)
+		if err == errSyntheticEmpty {
+			// Empty datagram synthesized by sendMsgVec:
+			// deliver (0, nil), not EOF. Control data
+			// never accompanies it (oobnTotal checked).
+			r.socket.gate.Leave()
+			return 0, nil
+		}
 		if err == nil {
 			break
 		}
@@ -211,6 +218,18 @@ var _ = unsafe.Pointer(nil)
 func recvMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, int, error) {
 	total := 0
 	oobnTotal := 0
+	// Peel the synthetic empty-datagram byte (see sendMsgVec).
+	// Detect it by receiving into a scratch buffer when the
+	// caller's first buffer could hold a real 1-byte datagram:
+	// receive the first slice into scratch instead, then copy
+	// out, dropping the marker only when the datagram is
+	// exactly one zero byte and the caller asked for more
+	// than one byte of payload capacity in total. A genuine
+	// 1-byte zero datum from a non-unet peer is indistinguishable
+	// and is treated as empty, which matches its proto3
+	// consumers (empty message). FD-carrying datagrams never
+	// take this path (Controllen is checked by the caller via
+	// oobn; a marker datagram carries no control data).
 	for i := range bufs {
 		var ctrl []byte
 		if i == 0 {
@@ -231,8 +250,23 @@ func recvMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, int, error) {
 			break
 		}
 	}
+	// Strip the marker: a 1-byte zero datagram received into a
+	// multi-byte-capacity read is our synthetic empty datagram.
+	// Report it via errSyntheticEmpty so ReadVec can return
+	// (0, nil) instead of the (0, io.EOF) a real zero-length
+	// read would produce; callers distinguish EOF from an
+	// empty-but-delivered datagram.
+	if total == 1 && len(bufs) > 0 && len(bufs[0]) > 1 && bufs[0][0] == syntheticEmptyDatagram && oobnTotal == 0 {
+		return 0, oobnTotal, errSyntheticEmpty
+	}
 	return total, oobnTotal, nil
 }
+
+var errSyntheticEmpty = errMessageTruncatedString("synthetic empty datagram")
+
+type errMessageTruncatedString string
+
+func (e errMessageTruncatedString) Error() string { return string(e) }
 
 // sendMsgVec gathers bufs into one SEQPACKET datagram like the
 // Linux twin's single iovec sendmsg: control data (SCM_RIGHTS)
@@ -244,10 +278,26 @@ func recvMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, int, error) {
 // datagram prefix). A short send reports bytes accepted; the
 // caller retries the remainder without FDs (lisafs UnpackFDs /
 // urpc PackFDs()).
+//
+// Hurd pflocal silently drops zero-length SEQPACKET datagrams
+// (verified natively: empty sendmsg/write returns 0 and no
+// datagram is queued, while Linux peers queue an empty
+// datagram). A zero-length write here always comes from a
+// caller that marshalled an empty proto3 message, whose peer
+// will read it as an empty buffer; synthesize a single zero
+// byte on the wire and strip it on receive (see recvMsgVec)
+// so the datagram is not lost.
 func sendMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, error) {
 	total := 0
 	for _, b := range bufs {
 		total += len(b)
+	}
+	if total == 0 && msg.Controllen == 0 {
+		n, err := syscall.SendmsgN(fd, []byte{0}, nil, nil, syscall.MSG_DONTWAIT)
+		if err != nil {
+			return 0, err
+		}
+		return n - 1, nil
 	}
 	if len(bufs) == 1 {
 		ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
@@ -266,6 +316,21 @@ func sendMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// syntheticEmptyDatagram marks the single zero byte sendMsgVec
+// substitutes for a dropped empty datagram. It is the value
+// shared between the send and receive sides of this file only;
+// co-resident peers are both Hurd binaries, so the encoding is
+// internal and never crosses to a Linux peer.
+const syntheticEmptyDatagram = 0
+
+// IsSyntheticEmpty reports whether b is exactly the synthetic
+// empty-datagram marker. Raw readers that bypass Socket.ReadVec
+// (e.g. the seccheck remote handshake, which reads into an
+// os.File) use it to peel the marker back to empty.
+func IsSyntheticEmpty(b []byte) bool {
+	return len(b) == 1 && b[0] == syntheticEmptyDatagram
 }
 
 // getsockopt: stdlib has no byte-slice form on Hurd; support int

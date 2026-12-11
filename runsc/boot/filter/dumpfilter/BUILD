@@ -10,12 +10,15 @@ go_binary(
     srcs = [
         "dumpfilter.go",
         "dumpfilter_unsafe.go",
+        "platform_hurd.go",
+        "platform_linux.go",
     ],
     deps = [
         "//pkg/bpf",
         "//pkg/log",
         "//pkg/seccomp",
         "//pkg/sentry/devices/nvproxy/nvconf",
+        "//pkg/sentry/platform",
         "//pkg/sentry/platform/systrap",
         "//runsc/boot/filter/config",
         "//runsc/flag",

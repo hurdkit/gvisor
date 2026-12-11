@@ -35,9 +35,9 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/cpuid"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/erofs"
 	"gvisor.dev/gvisor/pkg/sentry/state/checkpointfiles"
@@ -132,7 +132,7 @@ func TestSignalUnkillablePolicyRestore(t *testing.T) {
 				}
 
 				// Host signal must still be able to kill PID 1.
-				if err := cont2.SignalProcess(unix.SIGKILL, 1); err != nil {
+				if err := cont2.SignalProcess(hostunix.SIGKILL, 1); err != nil {
 					t.Fatalf("failed to send host SIGKILL to restored container: %v", err)
 				}
 				waitStatus, err := cont2.Wait()
@@ -520,7 +520,7 @@ func TestBackgroundRestorePageLoadFailureDoesNotWaitForPostRestore(t *testing.T)
 		t.Fatalf("creating tmpfs mount directory: %v", err)
 	}
 	blockPath := filepath.Join(baseDir, "block-restore-hook")
-	if err := unix.Mkfifo(blockPath, 0666); err != nil {
+	if err := hostunix.Mkfifo(blockPath, 0666); err != nil {
 		t.Fatalf("creating restore hook FIFO: %v", err)
 	}
 	hookPath := filepath.Join(baseDir, "hook.sh")
@@ -1467,9 +1467,9 @@ func TestCheckpointRestoreOverlayInodeNumbers(t *testing.T) {
 
 	hostIno := func(p string) uint64 {
 		t.Helper()
-		var st unix.Stat_t
-		if err := unix.Stat(p, &st); err != nil {
-			t.Fatalf("unix.Stat(%q) failed: %v", p, err)
+		var st hostunix.Stat_t
+		if err := hostunix.Stat(p, &st); err != nil {
+			t.Fatalf("hostunix.Stat(%q) failed: %v", p, err)
 		}
 		return st.Ino
 	}

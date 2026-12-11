@@ -1318,6 +1318,7 @@ const (
 	FUSE_SUPER_MAGIC         = 0x65735546
 	F_ADD_SEALS              = 0x409
 	F_OK                     = 0x0
+	W_OK                     = 0x2
 	F_SEAL_GROW              = 0x4
 	F_SEAL_SEAL              = 0x1
 	F_SEAL_SHRINK            = 0x2
@@ -1697,24 +1698,30 @@ const (
 )
 
 const (
-	IFA_ADDRESS              = unix.IFA_ADDRESS
-	RTA_DST                  = unix.RTA_DST
-	RTA_SRC                  = unix.RTA_SRC
-	RTA_GATEWAY              = unix.RTA_GATEWAY
-	RTA_OIF                  = unix.RTA_OIF
-	MAP_FILE                 = unix.MAP_FILE
-	PRIO_PROCESS             = unix.PRIO_PROCESS
-	PR_PAC_APIAKEY           = unix.PR_PAC_APIAKEY
-	PR_PAC_APIBKEY           = unix.PR_PAC_APIBKEY
-	PR_PAC_APDAKEY           = unix.PR_PAC_APDAKEY
-	PR_PAC_APDBKEY           = unix.PR_PAC_APDBKEY
-	PR_PAC_SET_ENABLED_KEYS  = unix.PR_PAC_SET_ENABLED_KEYS
-	PTRACE_EVENT_FORK        = unix.PTRACE_EVENT_FORK
-	PTRACE_SYSEMU            = unix.PTRACE_SYSEMU
-	PTRACE_SYSEMU_SINGLESTEP = unix.PTRACE_SYSEMU_SINGLESTEP
-	SYS_SETPRIORITY          = unix.SYS_SETPRIORITY
-	SYS_SETSID               = unix.SYS_SETSID
-	SYS_MSEAL                = unix.SYS_MSEAL
+	IFA_ADDRESS               = unix.IFA_ADDRESS
+	RTA_DST                   = unix.RTA_DST
+	RTA_SRC                   = unix.RTA_SRC
+	RTA_GATEWAY               = unix.RTA_GATEWAY
+	RTA_OIF                   = unix.RTA_OIF
+	MAP_FILE                  = unix.MAP_FILE
+	PRIO_PROCESS              = unix.PRIO_PROCESS
+	PRIO_PGRP                 = unix.PRIO_PGRP
+	PRIO_USER                 = unix.PRIO_USER
+	PR_PAC_APIAKEY            = unix.PR_PAC_APIAKEY
+	PR_PAC_APIBKEY            = unix.PR_PAC_APIBKEY
+	PR_PAC_APDAKEY            = unix.PR_PAC_APDAKEY
+	PR_PAC_APDBKEY            = unix.PR_PAC_APDBKEY
+	PR_PAC_SET_ENABLED_KEYS   = unix.PR_PAC_SET_ENABLED_KEYS
+	PTRACE_EVENT_FORK         = unix.PTRACE_EVENT_FORK
+	PTRACE_SYSEMU             = unix.PTRACE_SYSEMU
+	PTRACE_SYSEMU_SINGLESTEP  = unix.PTRACE_SYSEMU_SINGLESTEP
+	SYS_SETPRIORITY           = unix.SYS_SETPRIORITY
+	SYS_SETSID                = unix.SYS_SETSID
+	SYS_GETSID                = unix.SYS_GETSID
+	SYS_GETPGID               = unix.SYS_GETPGID
+	SYS_GETPRIORITY           = unix.SYS_GETPRIORITY
+	SYS_SCHED_RR_GET_INTERVAL = unix.SYS_SCHED_RR_GET_INTERVAL
+	SYS_MSEAL                 = unix.SYS_MSEAL
 )
 
 func Getpriority(which int, who int) (int, error) { return unix.Getpriority(which, who) }

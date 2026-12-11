@@ -32,7 +32,7 @@ import (
 
 	"github.com/cenkalti/backoff"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
@@ -337,7 +337,7 @@ func TestNoRootContainerSignal(t *testing.T) {
 
 	sb := startNoRootContainerSandbox(t, conf, testutil.RandomContainerID())
 	for _, all := range []bool{false, true} {
-		err := sb.SignalContainer(unix.SIGTERM, all)
+		err := sb.SignalContainer(hostunix.SIGTERM, all)
 		if err == nil {
 			t.Errorf("SignalContainer(all=%t) succeeded, want error", all)
 		} else if !strings.Contains(err.Error(), "root container process") {
@@ -359,7 +359,7 @@ func TestNoRootContainerSIGTERM(t *testing.T) {
 	sb := startNoRootContainerSandbox(t, conf, sbID)
 	startNoRootContainerSub(t, conf, sbID, nil)
 
-	if err := unix.Kill(sb.Sandbox.Pid.Load(), unix.SIGTERM); err != nil {
+	if err := hostunix.Kill(sb.Sandbox.Pid.Load(), hostunix.SIGTERM); err != nil {
 		t.Fatalf("error sending SIGTERM to sandbox: %v", err)
 	}
 	ws, err := sb.Wait()
@@ -1525,7 +1525,7 @@ func TestMultiPIDNSKill(t *testing.T) {
 				t.Logf("Container %q procs: %s", c.ID, procListToString(procs))
 				pidToKill := procs[processes-1].PID
 				t.Logf("PID to kill: %d", pidToKill)
-				if err := c.SignalProcess(unix.SIGKILL, int32(pidToKill)); err != nil {
+				if err := c.SignalProcess(hostunix.SIGKILL, int32(pidToKill)); err != nil {
 					t.Errorf("container.SignalProcess: %v", err)
 				}
 				// Wait for the process to get killed.
@@ -1554,7 +1554,7 @@ func TestMultiPIDNSKill(t *testing.T) {
 
 				pidToKill = procs[len(procs)-1].PID
 				t.Logf("PID that should not be killed: %d", pidToKill)
-				err = c.SignalProcess(unix.SIGKILL, int32(pidToKill))
+				err = c.SignalProcess(hostunix.SIGKILL, int32(pidToKill))
 				if err == nil {
 					t.Fatalf("killing another container's process should fail")
 				}
@@ -2181,7 +2181,7 @@ func TestMultiContainerSignal(t *testing.T) {
 			}
 
 			// Kill process 2.
-			if err := containers[1].SignalContainer(unix.SIGKILL, false); err != nil {
+			if err := containers[1].SignalContainer(hostunix.SIGKILL, false); err != nil {
 				t.Errorf("failed to kill process 2: %v", err)
 			}
 
@@ -2201,10 +2201,10 @@ func TestMultiContainerSignal(t *testing.T) {
 				t.Errorf("failed to destroy container: %v", err)
 			}
 			_, _, err = specutils.RetryEintr(func() (uintptr, uintptr, error) {
-				cpid, err := unix.Wait4(goferPid, nil, 0, nil)
+				cpid, err := hostunix.Wait4(goferPid, nil, 0, nil)
 				return uintptr(cpid), 0, err
 			})
-			if err != unix.ECHILD {
+			if err != hostunix.ECHILD {
 				t.Errorf("error waiting for gofer to exit: %v", err)
 			}
 			// Make sure process 1 is still running.
@@ -2214,28 +2214,28 @@ func TestMultiContainerSignal(t *testing.T) {
 
 			// Now that process 2 is gone, ensure we get an error trying to
 			// signal it again.
-			if err := containers[1].SignalContainer(unix.SIGKILL, false); err == nil {
+			if err := containers[1].SignalContainer(hostunix.SIGKILL, false); err == nil {
 				t.Errorf("container %q shouldn't exist, but we were able to signal it", containers[1].ID)
 			}
 
 			// Kill process 1.
-			if err := containers[0].SignalContainer(unix.SIGKILL, false); err != nil {
+			if err := containers[0].SignalContainer(hostunix.SIGKILL, false); err != nil {
 				t.Errorf("failed to kill process 1: %v", err)
 			}
 
 			// Ensure that container's gofer and sandbox process are no more.
 			err = blockUntilWaitable(containers[0].GoferPid.Load())
-			if err != nil && err != unix.ECHILD {
+			if err != nil && err != hostunix.ECHILD {
 				t.Errorf("error waiting for gofer to exit: %v", err)
 			}
 
 			err = blockUntilWaitable(containers[0].Sandbox.Getpid())
-			if err != nil && err != unix.ECHILD {
+			if err != nil && err != hostunix.ECHILD {
 				t.Errorf("error waiting for sandbox to exit: %v", err)
 			}
 
 			// The sentry should be gone, so signaling should yield an error.
-			if err := containers[0].SignalContainer(unix.SIGKILL, false); err == nil {
+			if err := containers[0].SignalContainer(hostunix.SIGKILL, false); err == nil {
 				t.Errorf("sandbox %q shouldn't exist, but we were able to signal it", containers[0].Sandbox.ID)
 			}
 
@@ -2439,7 +2439,7 @@ func TestMultiContainerKillAll(t *testing.T) {
 		if tc.killContainer {
 			// First kill the init process to make the container be stopped with
 			// processes still running inside.
-			if err := containers[1].SignalContainer(unix.SIGKILL, false); err != nil {
+			if err := containers[1].SignalContainer(hostunix.SIGKILL, false); err != nil {
 				t.Fatalf("SignalContainer(): %v", err)
 			}
 			op := func() error {
@@ -2462,7 +2462,7 @@ func TestMultiContainerKillAll(t *testing.T) {
 			t.Fatalf("failed to load child container %q: %v", ids[1], err)
 		}
 		// Kill'Em All
-		if err := c.SignalContainer(unix.SIGKILL, true); err != nil {
+		if err := c.SignalContainer(hostunix.SIGKILL, true); err != nil {
 			t.Fatalf("failed to send SIGKILL to container %q: %v", c.ID, err)
 		}
 
@@ -3220,9 +3220,9 @@ func TestMultiContainerSharedBindMount(t *testing.T) {
 
 				// Check that the filestore file is created and is not empty.
 				filestoreFile := sentryapi.SelfFilestorePath(sourceDir, containers[0].sandboxID())
-				var stat unix.Stat_t
-				if err := unix.Stat(filestoreFile, &stat); err != nil {
-					t.Fatalf("unix.Stat(%q) failed for submount filestore: %v", filestoreFile, err)
+				var stat hostunix.Stat_t
+				if err := hostunix.Stat(filestoreFile, &stat); err != nil {
+					t.Fatalf("hostunix.Stat(%q) failed for submount filestore: %v", filestoreFile, err)
 				}
 				if stat.Blocks == 0 {
 					t.Errorf("submount filestore file %q is empty", filestoreFile)
@@ -3241,7 +3241,7 @@ func TestMultiContainerSharedBindMount(t *testing.T) {
 
 				// Destroying the containers should delete the filestore file.
 				destroy()
-				if err := unix.Stat(filestoreFile, &stat); err == nil {
+				if err := hostunix.Stat(filestoreFile, &stat); err == nil {
 					t.Fatalf("overlay filestore at %q was not deleted after container.Destroy()", filestoreFile)
 				}
 			})
@@ -3335,8 +3335,8 @@ func TestMultiContainerGoferKilled(t *testing.T) {
 	}
 
 	// Kill container's gofer.
-	if err := unix.Kill(c.GoferPid.Load(), unix.SIGKILL); err != nil {
-		t.Fatalf("unix.Kill(%d, SIGKILL)=%v", c.GoferPid.Load(), err)
+	if err := hostunix.Kill(c.GoferPid.Load(), hostunix.SIGKILL); err != nil {
+		t.Fatalf("hostunix.Kill(%d, SIGKILL)=%v", c.GoferPid.Load(), err)
 	}
 
 	// Wait until container stops.
@@ -3367,8 +3367,8 @@ func TestMultiContainerGoferKilled(t *testing.T) {
 
 	// Kill root container's gofer to bring entire sandbox down.
 	c = containers[0]
-	if err := unix.Kill(c.GoferPid.Load(), unix.SIGKILL); err != nil {
-		t.Fatalf("unix.Kill(%d, SIGKILL)=%v", c.GoferPid.Load(), err)
+	if err := hostunix.Kill(c.GoferPid.Load(), hostunix.SIGKILL); err != nil {
+		t.Fatalf("hostunix.Kill(%d, SIGKILL)=%v", c.GoferPid.Load(), err)
 	}
 
 	// Wait until sandbox stops. waitForProcessList will loop until sandbox exits
@@ -4154,9 +4154,9 @@ func TestMultiContainerOverlayLeaks(t *testing.T) {
 
 		// Stat filestoreFile to see its usage. It should have been cleaned up.
 		filestoreFile := sentryapi.SelfFilestorePath(s.Root.Path, sandboxID)
-		var stat unix.Stat_t
-		if err := unix.Stat(filestoreFile, &stat); err != nil {
-			t.Errorf("unix.Stat(%q) failed for rootfs filestore: %v", filestoreFile, err)
+		var stat hostunix.Stat_t
+		if err := hostunix.Stat(filestoreFile, &stat); err != nil {
+			t.Errorf("hostunix.Stat(%q) failed for rootfs filestore: %v", filestoreFile, err)
 			continue
 		}
 		if stat.Blocks > 0 {
@@ -4478,7 +4478,7 @@ func TestMultiContainerCgroupsMemoryUsage(t *testing.T) {
 				}
 
 				// Kill the second container, destroy it, and check that usage has decreased.
-				if err := containers[1].SignalContainer(unix.SIGKILL, true); err != nil {
+				if err := containers[1].SignalContainer(hostunix.SIGKILL, true); err != nil {
 					t.Fatalf("error killing container %q: %v", containers[1].ID, err)
 				}
 				if _, err := containers[1].Wait(); err != nil {

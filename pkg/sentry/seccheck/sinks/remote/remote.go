@@ -33,6 +33,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/seccheck"
 	pb "gvisor.dev/gvisor/pkg/sentry/seccheck/points/points_go_proto"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck/sinks/remote/wire"
+	"gvisor.dev/gvisor/pkg/unet"
 )
 
 const name = "remote"
@@ -113,6 +114,13 @@ func setup(path string) (*os.File, error) {
 	// for it.
 	if read == len(in) {
 		return nil, fmt.Errorf("handshake message too big")
+	}
+	// Hurd pflocal drops empty SEQPACKET datagrams; peers that
+	// speak unet substitute a marker byte for an empty proto3
+	// handshake (Version 0 marshals to zero bytes). Peel it so
+	// the version check below sees the real empty message.
+	if unet.IsSyntheticEmpty(in[:read]) {
+		read = 0
 	}
 	hsIn := pb.Handshake{}
 	if err := proto.Unmarshal(in[:read], &hsIn); err != nil {

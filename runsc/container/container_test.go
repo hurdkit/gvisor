@@ -39,7 +39,7 @@ import (
 
 	"github.com/cenkalti/backoff"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/cleanup"
@@ -68,14 +68,19 @@ func TestMain(m *testing.M) {
 	if err := testutil.ConfigureExePath(); err != nil {
 		panic(err.Error())
 	}
-	if err := specutils.MaybeRunAsRoot(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
-		os.Exit(123)
+	// Hurd has no user namespaces, so MaybeRunAsRoot always fails
+	// there. The Hurd guest runs as root anyway, so skip the
+	// re-exec check instead of exiting 123 before any test runs.
+	if runtime.GOOS != "hurd" {
+		if err := specutils.MaybeRunAsRoot(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
+			os.Exit(123)
+		}
 	}
 	os.Exit(m.Run())
 }
 
-func execute(conf *config.Config, cont *Container, name string, arg ...string) (unix.WaitStatus, error) {
+func execute(conf *config.Config, cont *Container, name string, arg ...string) (hostunix.WaitStatus, error) {
 	args := &controlapi.ExecArgs{
 		Filename: name,
 		Argv:     append([]string{name}, arg...),
@@ -135,7 +140,7 @@ func executeCombinedOutput(conf *config.Config, cont *Container, execFile *os.Fi
 }
 
 // executeSync synchronously executes a new process.
-func (c *Container) executeSync(conf *config.Config, args *controlapi.ExecArgs) (unix.WaitStatus, error) {
+func (c *Container) executeSync(conf *config.Config, args *controlapi.ExecArgs) (hostunix.WaitStatus, error) {
 	pid, err := c.Execute(conf, args)
 	if err != nil {
 		return 0, fmt.Errorf("error executing: %v", err)
@@ -235,7 +240,7 @@ func waitForStableProcessList(cont *Container, want int) ([]*controlapi.Process,
 func blockUntilWaitable(pid int) error {
 	_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
 		var err error
-		_, _, err1 := unix.Syscall6(unix.SYS_WAITID, 1, uintptr(pid), 0, unix.WEXITED|unix.WNOWAIT, 0, 0)
+		_, _, err1 := hostunix.Syscall6(hostunix.SYS_WAITID, 1, uintptr(pid), 0, hostunix.WEXITED|hostunix.WNOWAIT, 0, 0)
 		if err1 != 0 {
 			err = err1
 		}
@@ -245,6 +250,10 @@ func blockUntilWaitable(pid int) error {
 }
 
 func TestSetOOMScoreAdjExited(t *testing.T) {
+	// Hurd procfs has no oom_score_adj entries.
+	if runtime.GOOS == "hurd" {
+		t.Skip("no /proc/<pid>/oom_score_adj on Hurd")
+	}
 	cmd := exec.Command("/bin/cat")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -284,6 +293,10 @@ func TestSetOOMScoreAdjExited(t *testing.T) {
 }
 
 func TestSetOOMScoreAdjPermissionDenied(t *testing.T) {
+	// Hurd procfs has no oom_score_adj entries.
+	if runtime.GOOS == "hurd" {
+		t.Skip("no /proc/<pid>/oom_score_adj on Hurd")
+	}
 	// Probe without writing: a privileged caller may be able to change PID 1's
 	// score, in which case this permission-denied control does not apply.
 	f, err := os.OpenFile("/proc/1/oom_score_adj", os.O_WRONLY, 0)
@@ -291,13 +304,13 @@ func TestSetOOMScoreAdjPermissionDenied(t *testing.T) {
 		f.Close()
 		t.Skip("PID 1's oom_score_adj is writable")
 	}
-	if !errors.Is(err, unix.EACCES) {
+	if !errors.Is(err, hostunix.EACCES) {
 		t.Fatalf("opening PID 1's oom_score_adj: %v, want EACCES", err)
 	}
 	if running, err := specutils.IsProcessRunning(1, 0); err != nil || !running {
 		t.Fatalf("IsProcessRunning(1) = (%t, %v), want (true, nil)", running, err)
 	}
-	if err := setOOMScoreAdj(1, 1000); !errors.Is(err, unix.EACCES) {
+	if err := setOOMScoreAdj(1, 1000); !errors.Is(err, hostunix.EACCES) {
 		t.Fatalf("setOOMScoreAdj(1, 1000) = %v, want EACCES", err)
 	}
 }
@@ -793,7 +806,7 @@ func TestLifecycle(t *testing.T) {
 					ch <- err
 					return
 				}
-				if got, want := ws.Signal(), unix.SIGTERM; got != want {
+				if got, want := ws.Signal(), hostunix.SIGTERM; got != want {
 					ch <- fmt.Errorf("got signal %v, want %v", got, want)
 					return
 				}
@@ -805,8 +818,8 @@ func TestLifecycle(t *testing.T) {
 			time.Sleep(time.Second)
 
 			// Send the container a SIGTERM which will cause it to stop.
-			if err := c.SignalContainer(unix.SIGTERM, false); err != nil {
-				t.Fatalf("error sending signal %v to container: %v", unix.SIGTERM, err)
+			if err := c.SignalContainer(hostunix.SIGTERM, false); err != nil {
+				t.Fatalf("error sending signal %v to container: %v", hostunix.SIGTERM, err)
 			}
 
 			// Wait for it to die.
@@ -906,7 +919,7 @@ func TestSandboxExitBeforeStart(t *testing.T) {
 		t.Fatalf("error creating container: %v", err)
 	}
 	defer c.Destroy()
-	if err := unix.Kill(c.SandboxPid(), unix.SIGKILL); err != nil {
+	if err := hostunix.Kill(c.SandboxPid(), hostunix.SIGKILL); err != nil {
 		t.Fatalf("error killing sandbox: %v", err)
 	}
 
@@ -1256,11 +1269,12 @@ func TestExec(t *testing.T) {
 			t.Run("nonexist", func(t *testing.T) {
 				// b/179114837 found by Syzkaller that causes nil pointer panic when
 				// trying to dec-ref an unix socket FD.
-				fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+				fds0, fds1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
+				fds := [2]int{fds0, fds1}
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer unix.Close(fds[0])
+				defer hostunix.Close(fds[0])
 
 				_, err = cont.executeSync(conf, &controlapi.ExecArgs{
 					Argv: []string{"/nonexist"},
@@ -1381,7 +1395,7 @@ func TestKillPid(t *testing.T) {
 					pid = int32(p.PID)
 				}
 			}
-			if err := cont.SignalProcess(unix.SIGKILL, pid); err != nil {
+			if err := cont.SignalProcess(hostunix.SIGKILL, pid); err != nil {
 				t.Fatalf("failed to signal process %d: %v", pid, err)
 			}
 
@@ -1476,7 +1490,7 @@ func TestSignalProcessGroup(t *testing.T) {
 			t.Logf("PGID_init=%d, PGID_target=%d (%d processes)", pgidA, pgidB, pgidBCount[pgidB])
 
 			// Signal the target PGID (both child and grandchild should die, init survives).
-			if err := cont.SignalProcessGroup(unix.SIGKILL, pgidB); err != nil {
+			if err := cont.SignalProcessGroup(hostunix.SIGKILL, pgidB); err != nil {
 				t.Fatalf("SignalProcessGroup(%d): %v", pgidB, err)
 			}
 
@@ -1500,11 +1514,11 @@ func TestSignalProcessGroup(t *testing.T) {
 // killed by SIGKILL. Killing init can tear the sandbox down before it can
 // respond to the Sandbox.Wait RPC, in which case we fall back to the sandbox
 // process's own exit status, which reports the signal as `128+SIGKILL`.
-func killedBySIGKILL(ws unix.WaitStatus) bool {
-	return killedBySignal(ws, unix.SIGKILL)
+func killedBySIGKILL(ws hostunix.WaitStatus) bool {
+	return killedBySignal(ws, hostunix.SIGKILL)
 }
 
-func killedBySignal(ws unix.WaitStatus, sig unix.Signal) bool {
+func killedBySignal(ws hostunix.WaitStatus, sig hostunix.Signal) bool {
 	if ws.Signaled() {
 		return ws.Signal() == sig
 	}
@@ -1566,7 +1580,7 @@ func TestSignalUnkillablePolicy(t *testing.T) {
 				}
 
 				// Now send host SIGKILL to PID 1; external signals bypass SIGNAL_UNKILLABLE.
-				if err := cont.SignalProcess(unix.SIGKILL, 1); err != nil {
+				if err := cont.SignalProcess(hostunix.SIGKILL, 1); err != nil {
 					t.Fatalf("failed to send host SIGKILL: %v", err)
 				}
 				waitStatus, err := cont.Wait()
@@ -1711,7 +1725,7 @@ func TestSignalUnkillablePolicyForcedSignals(t *testing.T) {
 				}
 
 				// Host sends forced SIGKILL to PID 1.
-				if err := cont.SignalProcess(unix.SIGKILL, 1); err != nil {
+				if err := cont.SignalProcess(hostunix.SIGKILL, 1); err != nil {
 					t.Fatalf("failed to send host SIGKILL: %v", err)
 				}
 				waitStatus, err := cont.Wait()
@@ -1753,7 +1767,7 @@ func TestSignalUnkillablePolicyForcedSignals(t *testing.T) {
 
 				// Host sends forced SIGTERM to PID 1. Since PID 1 has default action,
 				// the signal must be discarded per Linux SIGNAL_UNKILLABLE semantics.
-				if err := cont.SignalProcess(unix.SIGTERM, 1); err != nil {
+				if err := cont.SignalProcess(hostunix.SIGTERM, 1); err != nil {
 					t.Fatalf("failed to send host SIGTERM: %v", err)
 				}
 
@@ -1765,7 +1779,7 @@ func TestSignalUnkillablePolicyForcedSignals(t *testing.T) {
 				}
 
 				// Now terminate container with host SIGKILL.
-				if err := cont.SignalProcess(unix.SIGKILL, 1); err != nil {
+				if err := cont.SignalProcess(hostunix.SIGKILL, 1); err != nil {
 					t.Fatalf("failed to send host SIGKILL: %v", err)
 				}
 				waitStatus, err := cont.Wait()
@@ -1816,7 +1830,7 @@ func TestSignalUnkillablePolicyForcedSignals(t *testing.T) {
 				}
 
 				// Host sends forced SIGUSR1 to PID 1.
-				if err := cont.SignalProcess(unix.SIGUSR1, 1); err != nil {
+				if err := cont.SignalProcess(hostunix.SIGUSR1, 1); err != nil {
 					t.Fatalf("failed to send host SIGUSR1: %v", err)
 				}
 
@@ -1931,7 +1945,7 @@ func TestSignalUnkillablePolicyFaultKillsInit(t *testing.T) {
 			}
 
 			type waitResult struct {
-				ws  unix.WaitStatus
+				ws  hostunix.WaitStatus
 				err error
 			}
 			done := make(chan waitResult, 1)
@@ -1944,7 +1958,7 @@ func TestSignalUnkillablePolicyFaultKillsInit(t *testing.T) {
 				if res.err != nil {
 					t.Fatalf("cont.Wait: %v", res.err)
 				}
-				if !killedBySignal(res.ws, unix.SIGSEGV) {
+				if !killedBySignal(res.ws, hostunix.SIGSEGV) {
 					t.Fatalf("expected container killed by SIGSEGV, got %v (status=%d)", res.ws, res.ws.ExitStatus())
 				}
 			case <-time.After(pollTimeout):
@@ -2495,8 +2509,8 @@ func TestInodeNumbers(t *testing.T) {
 	if err := os.WriteFile(path.Join(src, "file"), nil, 0666); err != nil {
 		t.Fatalf("os.WriteFile() failed: %v", err)
 	}
-	var st unix.Stat_t
-	if err := unix.Stat(path.Join(src, "file"), &st); err != nil {
+	var st hostunix.Stat_t
+	if err := hostunix.Stat(path.Join(src, "file"), &st); err != nil {
 		t.Fatalf("stat failed: %v", err)
 	}
 	dst := path.Join(dir, "mnt")
@@ -2552,13 +2566,13 @@ func TestHostOverlayfsWhiteouts(t *testing.T) {
 	if err := os.WriteFile(path.Join(bottom, "d", "file"), nil, 0666); err != nil {
 		t.Fatalf("os.WriteFile() failed: %v", err)
 	}
-	if err := unix.Mknod(path.Join(bottom, "d", "whiteout"), unix.S_IFCHR, 0); err != nil {
+	if err := hostunix.Mknod(path.Join(bottom, "d", "whiteout"), hostunix.S_IFCHR, 0); err != nil {
 		t.Skipf("cannot create a whiteout: %v", err)
 	}
-	if err := unix.Mount("overlay", merged, "overlay", unix.MS_RDONLY, "lowerdir="+top+":"+bottom); err != nil {
+	if err := hostunix.Mount("overlay", merged, "overlay", hostunix.MS_RDONLY, "lowerdir="+top+":"+bottom); err != nil {
 		t.Skipf("cannot mount overlayfs: %v", err)
 	}
-	defer unix.Unmount(merged, unix.MNT_DETACH)
+	defer hostunix.Unmount(merged, hostunix.MNT_DETACH)
 
 	for name, conf := range configs(t, false /* noOverlay */) {
 		for _, directfs := range []bool{true, false} {
@@ -2748,7 +2762,7 @@ func TestReadonlyRoot(t *testing.T) {
 			if err != nil {
 				t.Fatalf("touch file in ro mount: %v", err)
 			}
-			if !ws.Exited() || unix.Errno(ws.ExitStatus()) != unix.EPERM {
+			if !ws.Exited() || hostunix.Errno(ws.ExitStatus()) != hostunix.EPERM {
 				t.Fatalf("wrong waitStatus: %v", ws)
 			}
 		})
@@ -2807,7 +2821,7 @@ func TestReadonlyMount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("touch file in ro mount: %v", err)
 			}
-			if !ws.Exited() || unix.Errno(ws.ExitStatus()) != unix.EPERM {
+			if !ws.Exited() || hostunix.Errno(ws.ExitStatus()) != hostunix.EPERM {
 				t.Fatalf("wrong WaitStatus: %v", ws)
 			}
 		})
@@ -2829,10 +2843,10 @@ func TestRecursiveReadonlyMount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := unix.Mount("tmpfs", nested, "tmpfs", 0, ""); err != nil {
+	if err := hostunix.Mount("tmpfs", nested, "tmpfs", 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Unmount(nested, unix.MNT_DETACH)
+	defer hostunix.Unmount(nested, hostunix.MNT_DETACH)
 
 	plain, tree := t.TempDir(), t.TempDir()
 	spec, conf := sleepSpecConf(t)
@@ -2860,14 +2874,14 @@ func TestRecursiveReadonlyMount(t *testing.T) {
 		filepath.Join(root, tree, "inherited"):  true,
 		filepath.Join(root, tree, "overmount"):  false,
 	} {
-		var st unix.Statfs_t
-		if err := unix.Statfs(path, &st); err != nil {
+		var st hostunix.Statfs_t
+		if err := hostunix.Statfs(path, &st); err != nil {
 			t.Fatalf("statfs(%q): %v", path, err)
 		}
-		if path != nested && st.Flags&(unix.ST_NODEV|unix.ST_NOSUID) != unix.ST_NODEV|unix.ST_NOSUID {
-			t.Errorf("statfs(%q) flags = %#x, want nodev and nosuid", path, st.Flags)
+		if path != nested && hostunix.StatfsFlags(&st)&(hostunix.ST_NODEV|hostunix.ST_NOSUID) != hostunix.ST_NODEV|hostunix.ST_NOSUID {
+			t.Errorf("statfs(%q) flags = %#x, want nodev and nosuid", path, hostunix.StatfsFlags(&st))
 		}
-		if ro := st.Flags&unix.ST_RDONLY != 0; ro != wantReadonly {
+		if ro := hostunix.StatfsFlags(&st)&hostunix.ST_RDONLY != 0; ro != wantReadonly {
 			t.Errorf("statfs(%q) read-only = %t, want %t", path, ro, wantReadonly)
 		}
 	}
@@ -2897,10 +2911,10 @@ func TestIDMappedMount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.MkdirTemp() failed: %v", err)
 			}
-			if err := unix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(dir, unix.MNT_DETACH)
+			defer hostunix.Unmount(dir, hostunix.MNT_DETACH)
 
 			// Create a file owned by 0:0
 			testFilePath := filepath.Join(dir, "test-file")
@@ -2995,11 +3009,11 @@ func TestIDMappedSubMount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.MkdirTemp() failed: %v", err)
 			}
-			err = unix.Mount("tmpfs", dir, "tmpfs", 0, "")
+			err = hostunix.Mount("tmpfs", dir, "tmpfs", 0, "")
 			if err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(dir, unix.MNT_DETACH)
+			defer hostunix.Unmount(dir, hostunix.MNT_DETACH)
 
 			// Make a submount
 			subDir := filepath.Join(dir, "sub-mount")
@@ -3007,11 +3021,11 @@ func TestIDMappedSubMount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.Mkdir() failed: %v", err)
 			}
-			err = unix.Mount("tmpfs", subDir, "tmpfs", 0, "")
+			err = hostunix.Mount("tmpfs", subDir, "tmpfs", 0, "")
 			if err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(subDir, unix.MNT_DETACH)
+			defer hostunix.Unmount(subDir, hostunix.MNT_DETACH)
 
 			// Create a file owned by 0:0
 			testFilePath := filepath.Join(subDir, "test-file")
@@ -3128,10 +3142,10 @@ func TestIDMappedMountFlags(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.MkdirTemp() failed: %v", err)
 			}
-			if err := unix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(dir, unix.MNT_DETACH)
+			defer hostunix.Unmount(dir, hostunix.MNT_DETACH)
 
 			dir1 := filepath.Join(dir, "mnt1")
 			dir2 := filepath.Join(dir, "mnt2")
@@ -3147,10 +3161,10 @@ func TestIDMappedMountFlags(t *testing.T) {
 			if err := os.Mkdir(inherited, 0755); err != nil {
 				t.Fatal(err)
 			}
-			if err := unix.Mount("tmpfs", inherited, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", inherited, "tmpfs", 0, ""); err != nil {
 				t.Fatal(err)
 			}
-			defer unix.Unmount(inherited, unix.MNT_DETACH)
+			defer hostunix.Unmount(inherited, hostunix.MNT_DETACH)
 
 			// Create a file in dir1 owned by 0:0 and a script/binary
 			testFilePath1 := filepath.Join(dir1, "test-file")
@@ -3233,18 +3247,18 @@ func TestIDMappedMountFlags(t *testing.T) {
 				option      string
 				want        int64
 			}{
-				{name: "relatime-over-noatime", sourceFlags: unix.MS_NOATIME, option: "relatime", want: unix.ST_RELATIME},
-				{name: "strictatime-over-relatime", sourceFlags: unix.MS_RELATIME, option: "strictatime", want: 0},
+				{name: "relatime-over-noatime", sourceFlags: hostunix.MS_NOATIME, option: "relatime", want: hostunix.ST_RELATIME},
+				{name: "strictatime-over-relatime", sourceFlags: hostunix.MS_RELATIME, option: "strictatime", want: 0},
 			}
 			for _, am := range atimeMounts {
 				src := filepath.Join(dir, am.name)
 				if err := os.Mkdir(src, 0755); err != nil {
 					t.Fatal(err)
 				}
-				if err := unix.Mount("tmpfs", src, "tmpfs", am.sourceFlags, ""); err != nil {
+				if err := hostunix.Mount("tmpfs", src, "tmpfs", am.sourceFlags, ""); err != nil {
 					t.Fatal(err)
 				}
-				defer unix.Unmount(src, unix.MNT_DETACH)
+				defer hostunix.Unmount(src, hostunix.MNT_DETACH)
 				m := plain
 				m.Destination = src
 				m.Source = src
@@ -3320,13 +3334,13 @@ func TestIDMappedMountFlags(t *testing.T) {
 
 			verifyMountinfo(dir1, []string{"ro", "noexec", "noatime", "nodiratime"})
 			goferRoot := fmt.Sprintf("/proc/%d/root", c.GoferPid.Load())
-			var st unix.Statfs_t
-			if err := unix.Statfs(filepath.Join(goferRoot, inherited), &st); err != nil {
+			var st hostunix.Statfs_t
+			if err := hostunix.Statfs(filepath.Join(goferRoot, inherited), &st); err != nil {
 				t.Fatal(err)
 			}
-			const want = unix.ST_RDONLY | unix.ST_NOEXEC | unix.ST_NOSUID | unix.ST_NODEV
-			if st.Flags&want != want {
-				t.Errorf("inherited mount flags %#x, want ro, noexec, nosuid and nodev", st.Flags)
+			const want = hostunix.ST_RDONLY | hostunix.ST_NOEXEC | hostunix.ST_NOSUID | hostunix.ST_NODEV
+			if hostunix.StatfsFlags(&st)&want != want {
+				t.Errorf("inherited mount flags %#x, want ro, noexec, nosuid and nodev", hostunix.StatfsFlags(&st))
 			}
 			mnt2Want := []string{"rw", "relatime"}
 			if strings.Contains(name, "-overlay") {
@@ -3337,17 +3351,17 @@ func TestIDMappedMountFlags(t *testing.T) {
 			verifyMountinfo(rro.Destination, []string{"ro"})
 			verifyMountinfo(filepath.Join(rro.Destination, "inherited"), []string{"ro", "noexec", "nosuid", "nodev"})
 			verifyMountinfo(overmount, mnt2Want)
-			if err := unix.Statfs(filepath.Join(goferRoot, overmount), &st); err != nil {
+			if err := hostunix.Statfs(filepath.Join(goferRoot, overmount), &st); err != nil {
 				t.Fatal(err)
 			}
-			if st.Flags&unix.ST_NOEXEC != 0 {
+			if hostunix.StatfsFlags(&st)&hostunix.ST_NOEXEC != 0 {
 				t.Errorf("explicit overmount inherited noexec from its rro parent")
 			}
 			for _, am := range atimeMounts {
-				if err := unix.Statfs(filepath.Join(goferRoot, dir, am.name), &st); err != nil {
+				if err := hostunix.Statfs(filepath.Join(goferRoot, dir, am.name), &st); err != nil {
 					t.Fatal(err)
 				}
-				if got := st.Flags & (unix.ST_NOATIME | unix.ST_RELATIME); got != am.want {
+				if got := hostunix.StatfsFlags(&st) & (hostunix.ST_NOATIME | hostunix.ST_RELATIME); got != uint64(am.want) {
 					t.Errorf("%s: atime statfs flags %#x, want %#x", am.name, got, am.want)
 				}
 			}
@@ -3370,12 +3384,12 @@ func TestIDMappedMountPropagation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.MkdirTemp() failed: %v", err)
 			}
-			if err := unix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(dir, unix.MNT_DETACH)
+			defer hostunix.Unmount(dir, hostunix.MNT_DETACH)
 
-			if err := unix.Mount("", dir, "", unix.MS_SHARED, ""); err != nil {
+			if err := hostunix.Mount("", dir, "", hostunix.MS_SHARED, ""); err != nil {
 				t.Fatalf("make-shared failed: %v", err)
 			}
 
@@ -3447,16 +3461,16 @@ func TestIDMappedMountPropagation(t *testing.T) {
 
 			// Mount tmpfs on host
 			newTmpfsPath := filepath.Join(subDir, "new-tmpfs")
-			if err := unix.Mount("tmpfs", newTmpfsPath, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", newTmpfsPath, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(newTmpfsPath, unix.MNT_DETACH)
+			defer hostunix.Unmount(newTmpfsPath, hostunix.MNT_DETACH)
 
 			privateTmpfsPath := filepath.Join(subDir, "private-tmpfs")
-			if err := unix.Mount("tmpfs", privateTmpfsPath, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", privateTmpfsPath, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(privateTmpfsPath, unix.MNT_DETACH)
+			defer hostunix.Unmount(privateTmpfsPath, hostunix.MNT_DETACH)
 
 			// Create a file in each tmpfs to verify propagation
 			if err := os.WriteFile(filepath.Join(newTmpfsPath, "prop-file"), []byte("data"), 0644); err != nil {
@@ -3501,10 +3515,10 @@ func TestIDMappedMountFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("os.MkdirTemp() failed: %v", err)
 			}
-			if err := unix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
+			if err := hostunix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
 				t.Fatalf("mount tmpfs failed: %v", err)
 			}
-			defer unix.Unmount(dir, unix.MNT_DETACH)
+			defer hostunix.Unmount(dir, hostunix.MNT_DETACH)
 
 			// Create a file owned by 0:0
 			hostFilePath := filepath.Join(dir, "host-file")
@@ -3648,8 +3662,8 @@ func TestUIDMap(t *testing.T) {
 			if !ws.Exited() || ws.ExitStatus() != 0 {
 				t.Fatalf("container failed, waitStatus: %v", ws)
 			}
-			st := unix.Stat_t{}
-			if err := unix.Stat(testFile, &st); err != nil {
+			st := hostunix.Stat_t{}
+			if err := hostunix.Stat(testFile, &st); err != nil {
 				t.Fatalf("error stat /testfile: %v", err)
 			}
 
@@ -3759,7 +3773,7 @@ func TestGoferExits(t *testing.T) {
 	}
 
 	err = blockUntilWaitable(c.GoferPid.Load())
-	if err != nil && err != unix.ECHILD {
+	if err != nil && err != hostunix.ECHILD {
 		t.Errorf("error waiting for gofer to exit: %v", err)
 	}
 }
@@ -3808,7 +3822,7 @@ func TestUserLog(t *testing.T) {
 	}
 
 	// sched_rr_get_interval - not implemented in gvisor.
-	num := strconv.Itoa(unix.SYS_SCHED_RR_GET_INTERVAL)
+	num := strconv.Itoa(hostunix.SYS_SCHED_RR_GET_INTERVAL)
 	spec := testutil.NewSpecWithArgs(app, "syscall", "--syscall="+num)
 	conf := testutil.TestConfig(t)
 	_, bundleDir, cleanup, err := testutil.SetupContainer(spec, conf)
@@ -3865,7 +3879,7 @@ func TestOCISeccompErrnoRet(t *testing.T) {
 	// getsid(2) and getpgid(2) are both fully implemented by the sentry and
 	// are not on the Go runtime's startup path, so the only way test_app can
 	// observe a failure for either is through the seccomp filter below.
-	enosys := uint(unix.ENOSYS)
+	enosys := uint(hostunix.ENOSYS)
 	spec.Linux = &specs.Linux{
 		Seccomp: &specs.LinuxSeccomp{
 			DefaultAction: specs.ActAllow,
@@ -3885,7 +3899,7 @@ func TestOCISeccompErrnoRet(t *testing.T) {
 					Names:    []string{"getpriority"},
 					Action:   specs.ActErrno,
 					ErrnoRet: &enosys,
-					Args:     []specs.LinuxSeccompArg{{Index: 0, Value: unix.PRIO_PGRP, Op: specs.OpEqualTo}},
+					Args:     []specs.LinuxSeccompArg{{Index: 0, Value: hostunix.PRIO_PGRP, Op: specs.OpEqualTo}},
 				},
 			},
 		},
@@ -3917,10 +3931,10 @@ func TestOCISeccompErrnoRet(t *testing.T) {
 		args  []string
 		want  string
 	}{
-		{name: "errno_ret_honored", sysno: unix.SYS_GETSID, want: fmt.Sprintf("failed: %v", unix.ENOSYS)},
-		{name: "no_errno_ret_defaults_to_eperm", sysno: unix.SYS_GETPGID, want: fmt.Sprintf("failed: %v", unix.EPERM)},
-		{name: "args_match", sysno: unix.SYS_GETPRIORITY, args: []string{strconv.Itoa(unix.PRIO_PGRP), "0", "0"}, want: fmt.Sprintf("failed: %v", unix.ENOSYS)},
-		{name: "args_no_match", sysno: unix.SYS_GETPRIORITY, args: []string{strconv.Itoa(unix.PRIO_PROCESS), "0", "0"}, want: "success"},
+		{name: "errno_ret_honored", sysno: hostunix.SYS_GETSID, want: fmt.Sprintf("failed: %v", hostunix.ENOSYS)},
+		{name: "no_errno_ret_defaults_to_eperm", sysno: hostunix.SYS_GETPGID, want: fmt.Sprintf("failed: %v", hostunix.EPERM)},
+		{name: "args_match", sysno: hostunix.SYS_GETPRIORITY, args: []string{strconv.Itoa(hostunix.PRIO_PGRP), "0", "0"}, want: fmt.Sprintf("failed: %v", hostunix.ENOSYS)},
+		{name: "args_no_match", sysno: hostunix.SYS_GETPRIORITY, args: []string{strconv.Itoa(hostunix.PRIO_PROCESS), "0", "0"}, want: "success"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// test_app's "syscall" subcommand always exits 0; it prints the
@@ -3966,14 +3980,14 @@ func TestOCISeccompRestore(t *testing.T) {
 }
 probe %[6]s/before
 while [ ! -e %[6]s/restored ]; do sleep 0.1; done
-probe %[6]s/after`, app, unix.SYS_GETSID, unix.SYS_GETPRIORITY, unix.PRIO_PGRP, unix.PRIO_PROCESS, outDir)
+probe %[6]s/after`, app, hostunix.SYS_GETSID, hostunix.SYS_GETPRIORITY, hostunix.PRIO_PGRP, hostunix.PRIO_PROCESS, outDir)
 	spec := testutil.NewSpecWithArgs("/bin/sh", "-c", script)
 	spec.Mounts = []specs.Mount{{
 		Type:        "bind",
 		Destination: outDir,
 		Source:      outDir,
 	}}
-	enosys := uint(unix.ENOSYS)
+	enosys := uint(hostunix.ENOSYS)
 	spec.Linux = &specs.Linux{
 		Seccomp: &specs.LinuxSeccomp{
 			DefaultAction: specs.ActAllow,
@@ -3987,7 +4001,7 @@ probe %[6]s/after`, app, unix.SYS_GETSID, unix.SYS_GETPRIORITY, unix.PRIO_PGRP, 
 					Names:    []string{"getpriority"},
 					Action:   specs.ActErrno,
 					ErrnoRet: &enosys,
-					Args:     []specs.LinuxSeccompArg{{Index: 0, Value: unix.PRIO_PGRP, Op: specs.OpEqualTo}},
+					Args:     []specs.LinuxSeccompArg{{Index: 0, Value: hostunix.PRIO_PGRP, Op: specs.OpEqualTo}},
 				},
 			},
 		},
@@ -4001,8 +4015,8 @@ probe %[6]s/after`, app, unix.SYS_GETSID, unix.SYS_GETPRIORITY, unix.PRIO_PGRP, 
 	defer cleanup()
 
 	want := []string{
-		fmt.Sprintf("failed: %v", unix.ENOSYS),
-		fmt.Sprintf("failed: %v", unix.ENOSYS),
+		fmt.Sprintf("failed: %v", hostunix.ENOSYS),
+		fmt.Sprintf("failed: %v", hostunix.ENOSYS),
 		"success",
 	}
 	checkOutput := func(name string) {
@@ -4105,11 +4119,11 @@ func TestOCISeccompKillProcess(t *testing.T) {
 		t.Fatalf("error starting container: %v", err)
 	}
 
-	ws, err := execute(conf, cont, app, "syscall", "--syscall="+strconv.Itoa(unix.SYS_GETSID))
+	ws, err := execute(conf, cont, app, "syscall", "--syscall="+strconv.Itoa(hostunix.SYS_GETSID))
 	if err != nil {
 		t.Fatalf("error executing test_app: %v", err)
 	}
-	if !ws.Signaled() || ws.Signal() != unix.SIGSYS {
+	if !ws.Signaled() || ws.Signal() != hostunix.SIGSYS {
 		t.Errorf("test_app wait status: got %#x, want killed by SIGSYS", uint32(ws))
 	}
 }
@@ -4219,7 +4233,7 @@ func TestSignalCreated(t *testing.T) {
 
 	// SIGKILL of a created container must succeed and leave it Stopped so that
 	// the containerd stop/wait/delete sequence can complete.
-	if err := c.SignalContainer(unix.SIGKILL, true /* all */); err != nil {
+	if err := c.SignalContainer(hostunix.SIGKILL, true /* all */); err != nil {
 		t.Fatalf("SignalContainer(SIGKILL) on created container failed: %v", err)
 	}
 	c, err = Load(rootDir, FullID{ContainerID: args.ID}, LoadOpts{})
@@ -4421,10 +4435,10 @@ func TestMountPropagation(t *testing.T) {
 	f.Close()
 
 	// Setup src as a shared mount.
-	if err := unix.Mount(src, src, "bind", unix.MS_BIND, ""); err != nil {
+	if err := hostunix.Mount(src, src, "bind", hostunix.MS_BIND, ""); err != nil {
 		t.Fatalf("mount(%q, %q, MS_BIND): %v", dir, srcMnt, err)
 	}
-	if err := unix.Mount("", src, "", unix.MS_SHARED, ""); err != nil {
+	if err := hostunix.Mount("", src, "", hostunix.MS_SHARED, ""); err != nil {
 		t.Fatalf("mount(%q, MS_SHARED): %v", srcMnt, err)
 	}
 
@@ -4470,7 +4484,7 @@ func TestMountPropagation(t *testing.T) {
 
 	// After the container is started, mount dir inside source and check what
 	// happens to both destinations.
-	if err := unix.Mount(dir, srcMnt, "bind", unix.MS_BIND, ""); err != nil {
+	if err := hostunix.Mount(dir, srcMnt, "bind", hostunix.MS_BIND, ""); err != nil {
 		t.Fatalf("mount(%q, %q, MS_BIND): %v", dir, srcMnt, err)
 	}
 
@@ -5207,8 +5221,8 @@ func TestSandboxCommunicationUnshare(t *testing.T) {
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
-		t.Fatalf("unix.Unshare(): %v", err)
+	if err := hostunix.Unshare(hostunix.CLONE_NEWNET); err != nil {
+		t.Fatalf("hostunix.Unshare(): %v", err)
 	}
 
 	// Send a simple command to test that the sandbox can be reached.
@@ -7255,7 +7269,7 @@ func TestBindAtCleanup(t *testing.T) {
 
 	// Run twice on the same path: the second run fails with EADDRINUSE if
 	// the first run left the socket behind, and with EIO if the gofer died.
-	wantErr := fmt.Sprintf("BindAndListen(%q) failed: %v", "/tmp/sock", unix.EINVAL)
+	wantErr := fmt.Sprintf("BindAndListen(%q) failed: %v", "/tmp/sock", hostunix.EINVAL)
 	for i := range 2 {
 		execFile, err := os.Open(app)
 		if err != nil {

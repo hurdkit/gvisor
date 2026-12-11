@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/config"
@@ -239,7 +239,7 @@ func BenchmarkOCIKill(b *testing.B) {
 
 					var err error
 					elapsed := testutil.Measure(b, func() {
-						err = cont.SignalContainer(unix.SIGKILL, false)
+						err = cont.SignalContainer(hostunix.SIGKILL, false)
 					})
 					samples = append(samples, elapsed)
 

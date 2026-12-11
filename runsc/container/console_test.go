@@ -26,8 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/test/testutil"
@@ -114,7 +113,7 @@ func receiveConsolePTY(srv *unet.ServerSocket) (*os.File, error) {
 	}
 
 	// Verify that the fd is a terminal.
-	if _, err := unix.IoctlGetTermios(fds[0], unix.TCGETS); err != nil {
+	if _, err := hostunix.IoctlGetTermios(fds[0], hostunix.TCGETS); err != nil {
 		return nil, fmt.Errorf("fd is not a terminal (ioctl TGGETS got %v)", err)
 	}
 
@@ -267,7 +266,7 @@ func TestJobControlSignalExec(t *testing.T) {
 
 	// Create a pty master/replica. The replica will be passed to the exec
 	// process.
-	ptyMaster, ptyReplica, err := pty.Open()
+	ptyMaster, ptyReplica, err := openPTY()
 	if err != nil {
 		t.Fatalf("error opening pty: %v", err)
 	}
@@ -323,7 +322,7 @@ func TestJobControlSignalExec(t *testing.T) {
 	// Send a SIGTERM to the foreground process for the exec PID. Note that
 	// although we pass in the PID of "bash", it should actually terminate
 	// "sleep", since that is the foreground process.
-	if err := c.Sandbox.SignalProcess(c.ID, pid, unix.SIGTERM, true /* fgProcess */); err != nil {
+	if err := c.Sandbox.SignalProcess(c.ID, pid, hostunix.SIGTERM, true /* fgProcess */); err != nil {
 		t.Fatalf("error signaling container: %v", err)
 	}
 
@@ -343,7 +342,7 @@ func TestJobControlSignalExec(t *testing.T) {
 	// Send a SIGKILL to the foreground process again. This time "bash"
 	// should be killed. We use SIGKILL instead of SIGTERM or SIGINT
 	// because bash ignores those.
-	if err := c.Sandbox.SignalProcess(c.ID, pid, unix.SIGKILL, true /* fgProcess */); err != nil {
+	if err := c.Sandbox.SignalProcess(c.ID, pid, hostunix.SIGKILL, true /* fgProcess */); err != nil {
 		t.Fatalf("error signaling container: %v", err)
 	}
 	expectedPL = expectedPL[:1]
@@ -359,7 +358,7 @@ func TestJobControlSignalExec(t *testing.T) {
 	if !ws.Signaled() {
 		t.Error("ws.Signaled() got false, want true")
 	}
-	if got, want := ws.Signal(), unix.SIGKILL; got != want {
+	if got, want := ws.Signal(), hostunix.SIGKILL; got != want {
 		t.Errorf("ws.Signal() got %v, want %v", got, want)
 	}
 }
@@ -428,7 +427,7 @@ func TestJobControlSignalRootContainer(t *testing.T) {
 	// very early, otherwise it might exit before we have a chance to call
 	// Wait.
 	var (
-		ws unix.WaitStatus
+		ws hostunix.WaitStatus
 		wg sync.WaitGroup
 	)
 	wg.Add(1)
@@ -466,7 +465,7 @@ func TestJobControlSignalRootContainer(t *testing.T) {
 	// Send a SIGTERM to the foreground process. We pass PID=0, indicating
 	// that the root process should be killed. However, by setting
 	// fgProcess=true, the signal should actually be sent to sleep.
-	if err := c.Sandbox.SignalProcess(c.ID, 0 /* PID */, unix.SIGTERM, true /* fgProcess */); err != nil {
+	if err := c.Sandbox.SignalProcess(c.ID, 0 /* PID */, hostunix.SIGTERM, true /* fgProcess */); err != nil {
 		t.Fatalf("error signaling container: %v", err)
 	}
 
@@ -486,7 +485,7 @@ func TestJobControlSignalRootContainer(t *testing.T) {
 	// Send a SIGKILL to the foreground process again. This time "bash"
 	// should be killed. We use SIGKILL instead of SIGTERM or SIGINT
 	// because bash ignores those.
-	if err := c.Sandbox.SignalProcess(c.ID, 0 /* PID */, unix.SIGKILL, true /* fgProcess */); err != nil {
+	if err := c.Sandbox.SignalProcess(c.ID, 0 /* PID */, hostunix.SIGKILL, true /* fgProcess */); err != nil {
 		t.Fatalf("error signaling container: %v", err)
 	}
 
@@ -495,7 +494,7 @@ func TestJobControlSignalRootContainer(t *testing.T) {
 	if !ws.Signaled() {
 		t.Error("ws.Signaled() got false, want true")
 	}
-	if got, want := ws.Signal(), unix.SIGKILL; got != want {
+	if got, want := ws.Signal(), hostunix.SIGKILL; got != want {
 		t.Errorf("ws.Signal() got %v, want %v", got, want)
 	}
 }
@@ -799,7 +798,7 @@ func TestConsoleNotExposed(t *testing.T) {
 // The exec process then waits until finish is called.
 func startPTYExec(t *testing.T, conf *config.Config, c *Container, script string) (int32, string, func()) {
 	t.Helper()
-	master, replica, err := pty.Open()
+	master, replica, err := openPTY()
 	if err != nil {
 		t.Fatalf("error opening pty: %v", err)
 	}

@@ -58,6 +58,8 @@ go_test(
     size = "large",
     srcs = [
         "console_test.go",
+        "pty_hurd_test.go",
+        "pty_linux_test.go",
         "container_save_restore_test.go",
         "container_test.go",
         "devices_test.go",
@@ -90,6 +92,7 @@ go_test(
         "//pkg/cleanup",
         "//pkg/cpuid",
         "//pkg/hostos",
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/seccheck/scsdk",
         "//pkg/sentry/control/controlapi",

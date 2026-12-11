@@ -1714,6 +1714,7 @@ const (
 	FUSE_SUPER_MAGIC         = 0x65735546
 	F_ADD_SEALS              = 0x409
 	F_OK                     = 0x0
+	W_OK                     = 0x2
 	F_SEAL_GROW              = 0x4
 	F_SEAL_SEAL              = 0x1
 	F_SEAL_SHRINK            = 0x2
@@ -2387,24 +2388,30 @@ const (
 )
 
 const (
-	IFA_ADDRESS              = 2
-	RTA_DST                  = 1
-	RTA_SRC                  = 2
-	RTA_GATEWAY              = 5
-	RTA_OIF                  = 4
-	MAP_FILE                 = 0
-	PRIO_PROCESS             = 0
-	PR_PAC_APIAKEY           = 40
-	PR_PAC_APIBKEY           = 41
-	PR_PAC_APDAKEY           = 42
-	PR_PAC_APDBKEY           = 43
-	PR_PAC_SET_ENABLED_KEYS  = 60
-	PTRACE_EVENT_FORK        = 1
-	PTRACE_SYSEMU            = 31
-	PTRACE_SYSEMU_SINGLESTEP = 32
-	SYS_SETPRIORITY          = 117
-	SYS_SETSID               = 112
-	SYS_MSEAL                = 462
+	IFA_ADDRESS               = 2
+	RTA_DST                   = 1
+	RTA_SRC                   = 2
+	RTA_GATEWAY               = 5
+	RTA_OIF                   = 4
+	MAP_FILE                  = 0
+	PRIO_PROCESS              = 0
+	PRIO_PGRP                 = 0x1
+	PRIO_USER                 = 0x2
+	PR_PAC_APIAKEY            = 40
+	PR_PAC_APIBKEY            = 41
+	PR_PAC_APDAKEY            = 42
+	PR_PAC_APDBKEY            = 43
+	PR_PAC_SET_ENABLED_KEYS   = 60
+	PTRACE_EVENT_FORK         = 1
+	PTRACE_SYSEMU             = 31
+	PTRACE_SYSEMU_SINGLESTEP  = 32
+	SYS_SETPRIORITY           = 117
+	SYS_SETSID                = 112
+	SYS_GETSID                = 124 // Hurd: no trap numbers (stub)
+	SYS_GETPGID               = 121 // Hurd: no trap numbers (stub)
+	SYS_GETPRIORITY           = 140 // Hurd: no trap numbers (stub)
+	SYS_SCHED_RR_GET_INTERVAL = 148 // Hurd: no trap numbers (stub)
+	SYS_MSEAL                 = 462
 )
 
 func Getpriority(which int, who int) (int, error) { return syscall.Getpriority(which, who) }

@@ -23,7 +23,6 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
-	"gvisor.dev/gvisor/pkg/sentry/platform/systrap"
 	"gvisor.dev/gvisor/runsc/boot/filter/config"
 	"gvisor.dev/gvisor/runsc/flag"
 )
@@ -71,7 +70,7 @@ func main() {
 		nvCaps = flagCaps
 	}
 	opt := config.Options{
-		Platform:       (&systrap.Systrap{}).SeccompInfo(),
+		Platform:       dumpPlatform(),
 		NVProxy:        *nvproxyCaps != "",
 		NVProxyCaps:    nvCaps,
 		VendorSyscalls: config.HostVendorSyscalls(),

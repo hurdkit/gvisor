@@ -23,7 +23,7 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/cgroup"
 	"gvisor.dev/gvisor/runsc/config"
@@ -55,7 +55,7 @@ func TestSandboxDeviceRules(t *testing.T) {
 		t.Fatalf("stat(/dev/zero): %v", err)
 	}
 	fifo := filepath.Join(t.TempDir(), "fifo")
-	if err := unix.Mkfifo(fifo, 0600); err != nil {
+	if err := hostunix.Mkfifo(fifo, 0600); err != nil {
 		t.Fatalf("Mkfifo(%q): %v", fifo, err)
 	}
 	zeroRule := cgroup.DeviceRule{Type: "c", Major: 1, Minor: 5, Access: "rw"}

@@ -27,9 +27,9 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/fscheckpoint"
 	fspb "gvisor.dev/gvisor/pkg/sentry/fscheckpoint/fscheckpoint_proto_go_proto"
 	"gvisor.dev/gvisor/pkg/sentry/state/checkpointfiles"
@@ -260,7 +260,7 @@ func generateFSCheckpointSnapshot(t *testing.T, conf *config.Config, outDir stri
 		if err != nil {
 			t.Fatalf("Error waiting for checkpointed sandbox: %v", err)
 		}
-		if got, want := ws, unix.WaitStatus(0); got != want {
+		if got, want := ws, hostunix.WaitStatus(0); got != want {
 			t.Fatalf("Wait() = %v, want %v", got, want)
 		}
 	}

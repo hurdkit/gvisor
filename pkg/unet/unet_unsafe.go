@@ -286,3 +286,8 @@ func getpeername(fd int, buf []byte) (uint32, error) {
 
 	return l, nil
 }
+
+// IsSyntheticEmpty is always false on Linux, where empty
+// SEQPACKET datagrams are delivered natively and no marker
+// byte is ever substituted (see the Hurd twin).
+func IsSyntheticEmpty(b []byte) bool { return false }

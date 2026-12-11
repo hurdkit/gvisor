@@ -28,9 +28,9 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/fscheckpoint"
 	fspb "gvisor.dev/gvisor/pkg/sentry/fscheckpoint/fscheckpoint_proto_go_proto"
 	"gvisor.dev/gvisor/pkg/sentry/state/checkpointfiles"
@@ -455,7 +455,7 @@ func TestFSCheckpointCommand(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Error waiting for checkpointed sandbox: %v", err)
 			}
-			if got, want := ws, unix.WaitStatus(0); got != want {
+			if got, want := ws, hostunix.WaitStatus(0); got != want {
 				t.Fatalf("Wait() = %v, want %v", got, want)
 			}
 
@@ -1102,7 +1102,7 @@ func TestFSCheckpointSharedVolume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error waiting for checkpointed sandbox: %v", err)
 	}
-	if got, want := ws, unix.WaitStatus(0); got != want {
+	if got, want := ws, hostunix.WaitStatus(0); got != want {
 		t.Fatalf("Wait() = %v, want %v", got, want)
 	}
 
@@ -1348,7 +1348,7 @@ func TestMultiContainerSharedVolumeCheckpointRestore(t *testing.T) {
 	}
 
 	for _, c := range newConts {
-		c.SignalContainer(unix.SIGKILL, false)
+		c.SignalContainer(hostunix.SIGKILL, false)
 		c.Wait()
 	}
 }
@@ -1724,7 +1724,7 @@ func testMultiContainerCheckpointRestoreStartSubcontainer(t *testing.T, conf *co
 	newIDs := []string{testutil.RandomContainerID(), testutil.RandomContainerID()}
 	podSpecs[1].Annotations[specutils.ContainerdSandboxIDAnnotation] = newIDs[0]
 	cgroupPath := "/" + newIDs[0]
-	subtreeControlErr := unix.Access("/sys/fs/cgroup/cgroup.subtree_control", unix.W_OK)
+	subtreeControlErr := hostunix.Access("/sys/fs/cgroup/cgroup.subtree_control", hostunix.W_OK)
 	if subtreeControlErr == nil {
 		// Give the restored sandbox a CPU limit below its lifecycle CPU limit.
 		podSpecs[0].Linux = &specs.Linux{
@@ -2119,7 +2119,7 @@ func TestCheckpointRestoreNoRootContainerFailedRestore(t *testing.T) {
 		t.Fatalf("error loading sandbox: %v", err)
 	}
 	waitC := make(chan error, 1)
-	var ws unix.WaitStatus
+	var ws hostunix.WaitStatus
 	go func() {
 		var err error
 		ws, err = waiter.Wait()
@@ -2294,7 +2294,7 @@ func TestCheckpointRestoreNoRootContainerOrphans(t *testing.T) {
 	restored, bystander := subs[0], subs[1]
 
 	// A signal to the container must reach its init process, not an orphan.
-	if err := restored.SignalContainer(unix.SIGKILL, false /* all */); err != nil {
+	if err := restored.SignalContainer(hostunix.SIGKILL, false /* all */); err != nil {
 		t.Fatalf("error signaling container: %v", err)
 	}
 	if _, err := restored.Wait(); err != nil {
