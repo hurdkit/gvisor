@@ -18,6 +18,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +51,11 @@ Block devices:
 }
 
 func TestSandboxDeviceRules(t *testing.T) {
+	// Hurd /dev/zero reports rdev 0, not Linux 1:5, so the
+	// passthrough rule cannot match the hard-coded expectation.
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd /dev/zero has no Linux major:minor")
+	}
 	// The cases below build rules from the host /dev/zero (1:5).
 	if _, err := os.Stat("/dev/zero"); err != nil {
 		t.Fatalf("stat(/dev/zero): %v", err)

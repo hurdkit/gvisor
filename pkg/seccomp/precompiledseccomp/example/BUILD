@@ -13,8 +13,8 @@ go_library(
         "//pkg/seccomp/precompiledseccomp/example:__subpackages__",
     ],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

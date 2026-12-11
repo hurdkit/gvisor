@@ -18,7 +18,7 @@
 package example
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 )
@@ -50,13 +50,13 @@ func Program1(values precompiledseccomp.Values) *seccomp.Program {
 	return &seccomp.Program{
 		RuleSets: []seccomp.RuleSet{{
 			Rules: seccomp.NewSyscallRules().Add(
-				unix.SYS_READ,
+				hostunix.SYS_READ,
 				seccomp.Or{
 					seccomp.PerArg{seccomp.EqualTo(values[FD1])},
 					seccomp.PerArg{seccomp.EqualTo(values[FD2])},
 				},
 			).Add(
-				unix.SYS_WRITE,
+				hostunix.SYS_WRITE,
 				seccomp.PerArg{seccomp.EqualTo(values[FD1])},
 			),
 			Action: seccomp.Allow,
@@ -70,13 +70,13 @@ func Program2(values precompiledseccomp.Values) *seccomp.Program {
 	return &seccomp.Program{
 		RuleSets: []seccomp.RuleSet{{
 			Rules: seccomp.NewSyscallRules().Add(
-				unix.SYS_READ,
+				hostunix.SYS_READ,
 				seccomp.Or{
 					seccomp.PerArg{seccomp.EqualTo(values[FD1])},
 					seccomp.PerArg{seccomp.EqualTo(values[FD2])},
 				},
 			).Add(
-				unix.SYS_WRITE,
+				hostunix.SYS_WRITE,
 				seccomp.PerArg{seccomp.EqualTo(values[FD2])},
 			),
 			Action: seccomp.Allow,
