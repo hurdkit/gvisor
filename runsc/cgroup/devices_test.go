@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestDeviceFilter(t *testing.T) {
@@ -35,27 +35,27 @@ func TestDeviceFilter(t *testing.T) {
 	}
 	want := []insn{
 		ldxw(r2, r1, 0),
-		alu32(unix.BPF_AND, r2, 0xffff),
+		alu32(hostunix.BPF_AND, r2, 0xffff),
 		ldxw(r3, r1, 0),
-		alu32(unix.BPF_RSH, r3, 16),
+		alu32(hostunix.BPF_RSH, r3, 16),
 		ldxw(r4, r1, 4),
 		ldxw(r5, r1, 8),
 		// c 1:3 rw
-		jump(jneImm(r2, unix.BPF_DEVCG_DEV_CHAR), 7),
+		jump(jneImm(r2, hostunix.BPF_DEVCG_DEV_CHAR), 7),
 		mov32(r1, r3),
-		alu32(unix.BPF_AND, r1, unix.BPF_DEVCG_ACC_READ|unix.BPF_DEVCG_ACC_WRITE),
+		alu32(hostunix.BPF_AND, r1, hostunix.BPF_DEVCG_ACC_READ|hostunix.BPF_DEVCG_ACC_WRITE),
 		jump(jneReg(r1, r3), 4),
 		jump(jneImm(r4, 1), 3),
 		jump(jneImm(r5, 3), 2),
-		alu32(unix.BPF_MOV, r0, 1),
+		alu32(hostunix.BPF_MOV, r0, 1),
 		exit,
 		// b 8:* rwm
-		jump(jneImm(r2, unix.BPF_DEVCG_DEV_BLOCK), 3),
+		jump(jneImm(r2, hostunix.BPF_DEVCG_DEV_BLOCK), 3),
 		jump(jneImm(r4, 8), 2),
-		alu32(unix.BPF_MOV, r0, 1),
+		alu32(hostunix.BPF_MOV, r0, 1),
 		exit,
 		// Deny everything else.
-		alu32(unix.BPF_MOV, r0, 0),
+		alu32(hostunix.BPF_MOV, r0, 0),
 		exit,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

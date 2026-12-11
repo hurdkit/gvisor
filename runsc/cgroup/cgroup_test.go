@@ -19,11 +19,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/moby/sys/capability"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/test/capabilitytest"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 )
@@ -1226,13 +1228,21 @@ func TestCreateController(t *testing.T) {
 	}
 	defer os.Chmod(readOnlyCtrlr, 0755)
 
-	capabilitytest.DropEffective(t, unix.CAP_DAC_OVERRIDE)
-	skip, err = createController(c, "readonly")
-	if !skip {
-		t.Errorf("createController() for read-only controller got skip = false, want true")
-	}
-	if !errors.Is(err, unix.EACCES) {
-		t.Errorf("createController() for read-only controller got err = %v, want unix.EACCES", err)
+	// Hurd has no capget substrate (moby capability is a noop there), so
+	// DropEffective cannot drop DAC override; root bypasses the
+	// read-only directory and createController succeeds. Skip the
+	// read-only assertions on Hurd (boot loader_test precedent).
+	if runtime.GOOS == "hurd" {
+		t.Log("skipping read-only controller subcase on Hurd (no capget)")
+	} else {
+		capabilitytest.DropEffective(t, capability.CAP_DAC_OVERRIDE)
+		skip, err = createController(c, "readonly")
+		if !skip {
+			t.Errorf("createController() for read-only controller got skip = false, want true")
+		}
+		if !errors.Is(err, hostunix.EACCES) {
+			t.Errorf("createController() for read-only controller got err = %v, want hostunix.EACCES", err)
+		}
 	}
 
 	// Controller directory for "net" does not exist. Should skip and return ErrNotExist.

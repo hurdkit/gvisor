@@ -24,6 +24,8 @@ import (
 	"gvisor.dev/gvisor/pkg/test/testutil"
 )
 
+var mandatoryControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
+
 var (
 	cgroupv2MountInfo    = `29 22 0:26 / /sys/fs/cgroup rw shared:4 - cgroup2 cgroup2 rw,seclabel,nsdelegate`
 	multipleCg2MountInfo = `34 28 0:29 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:8 - cgroup2 cgroup2 rw

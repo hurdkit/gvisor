@@ -14,6 +14,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package cgroup
 
 import (
@@ -30,10 +32,7 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
-var (
-	defaultProps         = []systemdDbus.Property{}
-	mandatoryControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
-)
+var defaultProps = []systemdDbus.Property{}
 
 func TestIsValidSlice(t *testing.T) {
 	for _, tc := range []struct {
