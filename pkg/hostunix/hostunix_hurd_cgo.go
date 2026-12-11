@@ -239,7 +239,12 @@ func libcErrno(e C.int) Errno {
 }
 
 // ClockGettime wraps libc clock_gettime (stdlib exports none).
+// A nil ts returns EFAULT, matching the Linux trap, instead of
+// dereferencing NULL in libc.
 func ClockGettime(clk int, ts *Timespec) error {
+	if ts == nil {
+		return EFAULT
+	}
 	if e := C.hu_clock_gettime(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
 		return libcErrno(e)
 	}
@@ -248,6 +253,9 @@ func ClockGettime(clk int, ts *Timespec) error {
 
 // ClockGetres wraps libc clock_getres.
 func ClockGetres(clk int, ts *Timespec) error {
+	if ts == nil {
+		return EFAULT
+	}
 	if e := C.hu_clock_getres(C.int(clk), (*C.struct_timespec)(unsafe.Pointer(ts))); e != 0 {
 		return libcErrno(e)
 	}
@@ -295,6 +303,9 @@ func IoctlGetTermios(fd int, req uint) (*Termios, error) {
 // Linux TCSETS/TCSETSW/TCSETSF and TCSETS2/TCSETSW2/TCSETSF2
 // families.
 func IoctlSetTermios(fd int, req uint, t *Termios) error {
+	if t == nil {
+		return EFAULT
+	}
 	// Linux req values (abi/linux): TCSETS=0x5402,
 	// TCSETS2=0x402c542b, TCSETSW=0x5403, TCSETSW2=0x402c542c,
 	// TCSETSF=0x5404, TCSETSF2=0x402c542d. Hurd tcsetattr
@@ -401,8 +412,13 @@ func Setregid(rgid int, egid int) error {
 	return nil
 }
 
-// Nanosleep wraps libc nanosleep().
+// Nanosleep wraps libc nanosleep(). A nil rem is valid and
+// passed through; a nil ns returns EFAULT, matching the Linux
+// trap, instead of dereferencing NULL in libc.
 func Nanosleep(ns *Timespec, rem *Timespec) error {
+	if ns == nil {
+		return EFAULT
+	}
 	if e := C.hu_nanosleep((*C.struct_timespec)(unsafe.Pointer(ns)), (*C.struct_timespec)(unsafe.Pointer(rem))); e != 0 {
 		return libcErrno(e)
 	}
@@ -763,6 +779,9 @@ func Fallocate(fd int, mode uint32, off int64, len int64) error {
 // differ; Type/Bsize/Blocks/Bfree/Bavail/Files/Ffree/Namelen
 // are populated, Fsid/Frsize/Flag left zero.
 func Statfs(path string, statfs *Statfs_t) error {
+	if statfs == nil {
+		return EFAULT
+	}
 	var buf C.struct_statvfs
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
@@ -774,6 +793,9 @@ func Statfs(path string, statfs *Statfs_t) error {
 }
 
 func Fstatfs(fd int, statfs *Statfs_t) error {
+	if statfs == nil {
+		return EFAULT
+	}
 	var buf C.struct_statvfs
 	if e := C.hu_fstatvfs(C.int(fd), &buf); e != 0 {
 		return libcErrno(e)
@@ -796,6 +818,9 @@ func fillStatfs(dst *Statfs_t, src *C.struct_statvfs) {
 
 // Getrlimit wraps libc getrlimit.
 func Getrlimit(resource int, rlim *Rlimit) error {
+	if rlim == nil {
+		return EFAULT
+	}
 	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
 	if e := C.hu_getrlimit(C.int(resource), crl); e != 0 {
 		return libcErrno(e)
@@ -805,6 +830,9 @@ func Getrlimit(resource int, rlim *Rlimit) error {
 
 // Setrlimit wraps libc setrlimit.
 func Setrlimit(resource int, rlim *Rlimit) error {
+	if rlim == nil {
+		return EFAULT
+	}
 	crl := (*C.struct_rlimit)(unsafe.Pointer(rlim))
 	if e := C.hu_setrlimit(C.int(resource), crl); e != 0 {
 		return libcErrno(e)
