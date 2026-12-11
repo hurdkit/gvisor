@@ -479,6 +479,9 @@ func TestConcurrentReaderWriter(t *testing.T) {
 			n := 1 + tr.Intn(80)
 			wb := tx.Push(uint64(n))
 			for wb == nil {
+				// Yield so the reader goroutine can drain on
+				// single-CPU hosts; spinning here starves it.
+				runtime.Gosched()
 				wb = tx.Push(uint64(n))
 			}
 
@@ -494,6 +497,7 @@ func TestConcurrentReaderWriter(t *testing.T) {
 		n := 1 + rr.Intn(80)
 		rb := rx.Pull()
 		for rb == nil {
+			runtime.Gosched()
 			rb = rx.Pull()
 		}
 

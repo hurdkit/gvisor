@@ -18,10 +18,11 @@ import (
 	"bytes"
 	"net"
 	"os"
+	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/refs"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
@@ -114,9 +115,14 @@ func TestInjectableEndpointDispatchHdrOnly(t *testing.T) {
 }
 
 func makeTestInjectableEndpoint(t *testing.T) (*InjectableEndpoint, *os.File, tcpip.Address) {
+	// Hurd fdbased has no AF_PACKET injectable endpoint.
+	if runtime.GOOS == "hurd" {
+		t.Skip("no fd-based injectable endpoint on Hurd")
+	}
 	dstIP := tcpip.AddrFromSlice(net.ParseIP("1.2.3.4").To4())
-	pair, err := unix.Socketpair(unix.AF_UNIX,
-		unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	f0, f1, err := hostunix.Socketpair(hostunix.AF_UNIX,
+		hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC|hostunix.SOCK_NONBLOCK, 0)
+	pair := [2]int{f0, f1}
 	if err != nil {
 		t.Fatal("Failed to create socket pair:", err)
 	}

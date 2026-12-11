@@ -25,7 +25,9 @@ package fdbased
 import (
 	"errors"
 
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
@@ -99,3 +101,44 @@ func JoinPacketFanoutGroup(fd int, gid int32) error {
 // filter config code referencing it still compiles (filters are
 // stubbed on Hurd regardless).
 const MaxMsgsPerRecv = 16
+
+// InjectableEndpoint mirrors the Linux type surface for callers
+// (muxed tests) that reference it. Hurd has no fd-based L2
+// endpoint (no AF_PACKET), so construction always fails.
+type InjectableEndpoint struct{}
+
+// NewInjectable is unsupported on Hurd (no AF_PACKET).
+func NewInjectable(fd int, mtu uint32, capabilities stack.LinkEndpointCapabilities) (*InjectableEndpoint, error) {
+	return nil, errors.New("fdbased injectable endpoint not supported on Hurd (no AF_PACKET)")
+}
+
+// The methods below mirror the Linux InjectableEndpoint surface so
+// the type satisfies stack.InjectableLinkEndpoint. Construction
+// always fails on Hurd (see NewInjectable), so none can run.
+
+func (e *InjectableEndpoint) MTU() uint32                           { return 0 }
+func (e *InjectableEndpoint) SetMTU(mtu uint32)                     {}
+func (e *InjectableEndpoint) MaxHeaderLength() uint16               { return 0 }
+func (e *InjectableEndpoint) LinkAddress() tcpip.LinkAddress        { return "" }
+func (e *InjectableEndpoint) SetLinkAddress(addr tcpip.LinkAddress) {}
+func (e *InjectableEndpoint) Capabilities() stack.LinkEndpointCapabilities {
+	return stack.CapabilityNone
+}
+func (e *InjectableEndpoint) Attach(dispatcher stack.NetworkDispatcher) {}
+func (e *InjectableEndpoint) IsAttached() bool                          { return false }
+func (e *InjectableEndpoint) Wait()                                     {}
+func (e *InjectableEndpoint) ARPHardwareType() header.ARPHardwareType {
+	return header.ARPHardwareNone
+}
+func (e *InjectableEndpoint) AddHeader(pkt *stack.PacketBuffer)        {}
+func (e *InjectableEndpoint) ParseHeader(pkt *stack.PacketBuffer) bool { return false }
+func (e *InjectableEndpoint) Close()                                   {}
+func (e *InjectableEndpoint) SetOnCloseAction(f func())                {}
+func (e *InjectableEndpoint) WritePackets(pl stack.PacketBufferList) (int, tcpip.Error) {
+	return 0, &tcpip.ErrClosedForSend{}
+}
+func (e *InjectableEndpoint) InjectInbound(protocol tcpip.NetworkProtocolNumber, pkt *stack.PacketBuffer) {
+}
+func (e *InjectableEndpoint) InjectOutbound(dest tcpip.Address, packet *buffer.View) tcpip.Error {
+	return &tcpip.ErrClosedForSend{}
+}
