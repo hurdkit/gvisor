@@ -17,13 +17,13 @@ package socket
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestUnmarshalSockAddrLinkShort(t *testing.T) {
 	want := linux.SockAddrLink{
-		Family:          unix.AF_PACKET,
+		Family:          hostunix.AF_PACKET,
 		Protocol:        0x0008,
 		InterfaceIndex:  2,
 		ARPHardwareType: 1,
@@ -42,7 +42,7 @@ func TestUnmarshalSockAddrLinkShort(t *testing.T) {
 	for _, n := range []int{0, 2, 14, ethernetLen, len(full), len(full) + 4} {
 		data := make([]byte, n)
 		copy(data, full)
-		got, ok := UnmarshalSockAddr(unix.AF_PACKET, data).(*linux.SockAddrLink)
+		got, ok := UnmarshalSockAddr(hostunix.AF_PACKET, data).(*linux.SockAddrLink)
 		if !ok {
 			t.Fatalf("UnmarshalSockAddr(AF_PACKET, %d bytes) returned %T, want *linux.SockAddrLink", n, got)
 		}
@@ -60,7 +60,7 @@ func TestUnmarshalSockAddrLinkShort(t *testing.T) {
 }
 
 func TestUnmarshalSockAddrShortAllFamilies(t *testing.T) {
-	for _, family := range []int{unix.AF_INET, unix.AF_INET6, unix.AF_UNIX, unix.AF_NETLINK, unix.AF_PACKET} {
+	for _, family := range []int{hostunix.AF_INET, hostunix.AF_INET6, hostunix.AF_UNIX, hostunix.AF_NETLINK, hostunix.AF_PACKET} {
 		// A family-only address must not panic.
 		data := []byte{byte(family), byte(family >> 8)}
 		addr := UnmarshalSockAddr(family, data)

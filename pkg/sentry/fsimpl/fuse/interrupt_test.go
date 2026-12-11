@@ -17,7 +17,6 @@ package fuse
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
@@ -69,10 +68,10 @@ func newSentRequest(t *testing.T, conn *connection, opcode linux.FUSEOpcode) (*R
 // request for the given request to handleInterruptReplyLocked.
 //
 // +checklocks:conn.mu
-func interruptReplyLocked(conn *connection, unique linux.FUSEOpID, errno unix.Errno, size uint32) (*futureResponse, error) {
+func interruptReplyLocked(conn *connection, unique linux.FUSEOpID, linuxErrno int32, size uint32) (*futureResponse, error) {
 	hdr := linux.FUSEHeaderOut{
 		Len:    size,
-		Error:  -int32(errno),
+		Error:  linuxErrno,
 		Unique: unique | linux.FUSE_INT_REQ_BIT,
 	}
 	return conn.handleInterruptReplyLocked(&hdr, int64(size))
@@ -97,16 +96,16 @@ func TestHandleInterruptReply(t *testing.T) {
 		{"bad size", fut.unique, size + 8, linuxerr.EINVAL},
 		{"EAGAIN without interrupt", fut.unique, size, linuxerr.EINVAL},
 	} {
-		if got, err := interruptReplyLocked(conn, tc.unique, unix.EAGAIN, tc.size); got != nil || err != tc.wantErr {
+		if got, err := interruptReplyLocked(conn, tc.unique, -int32(linuxerr.EAGAIN.Errno()), tc.size); got != nil || err != tc.wantErr {
 			t.Errorf("%s: got (%v, %v), want (nil, %v)", tc.name, got, err, tc.wantErr)
 		}
 	}
 
 	fut.interrupted = true
-	if got, err := interruptReplyLocked(conn, fut.unique, unix.EAGAIN, size); got != fut || err != nil {
+	if got, err := interruptReplyLocked(conn, fut.unique, -int32(linuxerr.EAGAIN.Errno()), size); got != fut || err != nil {
 		t.Errorf("EAGAIN: got (%v, %v), want (%v, nil)", got, err, fut)
 	}
-	if got, err := interruptReplyLocked(conn, fut.unique, unix.ENOSYS, size); got != nil || err != nil {
+	if got, err := interruptReplyLocked(conn, fut.unique, -int32(linuxerr.ENOSYS.Errno()), size); got != nil || err != nil {
 		t.Errorf("ENOSYS: got (%v, %v), want (nil, nil)", got, err)
 	}
 	if conn.markInterruptedLocked(fut) {
@@ -180,7 +179,7 @@ func TestAbandonRequestInterruptStillSent(t *testing.T) {
 	if intr := conn.interrupts.Front(); intr == nil || intr.hdr.Unique != fut.unique|linux.FUSE_INT_REQ_BIT {
 		t.Fatalf("FUSE_INTERRUPT request not queued for abandoned request %d", fut.unique)
 	}
-	if _, err := interruptReplyLocked(conn, fut.unique, unix.EAGAIN, linux.SizeOfFUSEHeaderOut); err != linuxerr.ENOENT {
+	if _, err := interruptReplyLocked(conn, fut.unique, -int32(linuxerr.EAGAIN.Errno()), linux.SizeOfFUSEHeaderOut); err != linuxerr.ENOENT {
 		t.Errorf("reply to FUSE_INTERRUPT: got error %v, want ENOENT", err)
 	}
 }

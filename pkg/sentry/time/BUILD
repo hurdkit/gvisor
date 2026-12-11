@@ -18,7 +18,7 @@ go_template_instance(
 )
 
 go_library(
-    name = "time",
+    name = "time",,
     srcs = [
         "vdso_hurd.go",
         "arith_arm64.go",
@@ -65,8 +65,8 @@ go_test(
     embed = [":time"],
     deps = [
         "//pkg/abi/linux",
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -78,6 +78,6 @@ go_test(
     tags = ["nogotsan"],
     deps = [
         "//pkg/abi/linux",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

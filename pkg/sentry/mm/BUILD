@@ -119,7 +119,7 @@ go_template_instance(
 )
 
 go_library(
-    name = "mm",
+    name = "mm",,
     srcs = [
         "active_mutex.go",
         "address_space.go",
@@ -181,7 +181,7 @@ go_library(
 )
 
 go_test(
-    name = "mm_test",
+    name = "mm_test",,
     size = "small",
     srcs = ["mm_test.go"],
     embed = [":mm"],
@@ -201,6 +201,6 @@ go_test(
         "//pkg/sentry/state/stateio",
         "//pkg/sentry/usage",
         "//pkg/usermem",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

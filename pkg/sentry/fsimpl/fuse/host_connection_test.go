@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -36,7 +36,8 @@ import (
 func newTestHostConnection(t *testing.T) (*hostConnection, int, func()) {
 	t.Helper()
 
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
 		t.Fatalf("Socketpair: %v", err)
 	}
@@ -47,8 +48,8 @@ func newTestHostConnection(t *testing.T) (*hostConnection, int, func()) {
 	}
 	conn, err := newFUSEConnectionOpts(&fsopts)
 	if err != nil {
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 		t.Fatalf("newFUSEConnectionOpts: %v", err)
 	}
 
@@ -62,10 +63,10 @@ func newTestHostConnection(t *testing.T) (*hostConnection, int, func()) {
 	hc.startReader()
 
 	cleanup := func() {
-		unix.Shutdown(fds[1], unix.SHUT_RDWR)
-		unix.Shutdown(fds[0], unix.SHUT_RDWR)
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Shutdown(fds[1], hostunix.SHUT_RDWR)
+		hostunix.Shutdown(fds[0], hostunix.SHUT_RDWR)
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 	}
 	return hc, fds[1], cleanup
 }
@@ -77,7 +78,7 @@ func echoServer(t *testing.T, serverFD int, done chan struct{}) {
 	defer close(done)
 
 	buf := make([]byte, linux.FUSE_MIN_READ_BUFFER)
-	n, err := unix.Read(serverFD, buf)
+	n, err := hostunix.Read(serverFD, buf)
 	if err != nil {
 		t.Errorf("server Read: %v", err)
 		return
@@ -102,7 +103,7 @@ func echoServer(t *testing.T, serverFD int, done chan struct{}) {
 	respHdr.MarshalUnsafe(respBuf[:linux.SizeOfFUSEHeaderOut])
 	copy(respBuf[linux.SizeOfFUSEHeaderOut:], payload)
 
-	if _, err := unix.Write(serverFD, respBuf); err != nil {
+	if _, err := hostunix.Write(serverFD, respBuf); err != nil {
 		t.Errorf("server Write: %v", err)
 	}
 }
@@ -115,7 +116,7 @@ func echoServerN(t *testing.T, serverFD int, count int, done chan struct{}) {
 
 	for i := 0; i < count; i++ {
 		buf := make([]byte, linux.FUSE_MIN_READ_BUFFER)
-		n, err := unix.Read(serverFD, buf)
+		n, err := hostunix.Read(serverFD, buf)
 		if err != nil {
 			t.Errorf("server Read %d: %v", i, err)
 			return
@@ -140,7 +141,7 @@ func echoServerN(t *testing.T, serverFD int, count int, done chan struct{}) {
 		respHdr.MarshalUnsafe(respBuf[:linux.SizeOfFUSEHeaderOut])
 		copy(respBuf[linux.SizeOfFUSEHeaderOut:], payload)
 
-		if _, err := unix.Write(serverFD, respBuf); err != nil {
+		if _, err := hostunix.Write(serverFD, respBuf); err != nil {
 			t.Errorf("server Write %d: %v", i, err)
 			return
 		}
@@ -188,14 +189,15 @@ func TestHostConnectionInit(t *testing.T) {
 	s := setup(t)
 	defer s.Destroy()
 
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
 		t.Fatalf("Socketpair: %v", err)
 	}
-	defer unix.Close(fds[1])
-	defer unix.Close(fds[0])
-	defer unix.Shutdown(fds[0], unix.SHUT_RDWR)
-	defer unix.Shutdown(fds[1], unix.SHUT_RDWR)
+	defer hostunix.Close(fds[1])
+	defer hostunix.Close(fds[0])
+	defer hostunix.Shutdown(fds[0], hostunix.SHUT_RDWR)
+	defer hostunix.Shutdown(fds[1], hostunix.SHUT_RDWR)
 
 	fsopts := filesystemOptions{
 		maxActiveRequests: maxActiveRequestsDefault,
@@ -214,7 +216,7 @@ func TestHostConnectionInit(t *testing.T) {
 		defer close(done)
 
 		buf := make([]byte, linux.FUSE_MIN_READ_BUFFER)
-		n, err := unix.Read(fds[1], buf)
+		n, err := hostunix.Read(fds[1], buf)
 		if err != nil {
 			t.Errorf("server Read: %v", err)
 			return
@@ -244,7 +246,7 @@ func TestHostConnectionInit(t *testing.T) {
 		respHdr.MarshalUnsafe(respBuf[:linux.SizeOfFUSEHeaderOut])
 		initOut.MarshalUnsafe(respBuf[linux.SizeOfFUSEHeaderOut:])
 
-		if _, err := unix.Write(fds[1], respBuf); err != nil {
+		if _, err := hostunix.Write(fds[1], respBuf); err != nil {
 			t.Errorf("server Write: %v", err)
 		}
 	}()
@@ -428,7 +430,7 @@ func TestHostConnectionAbortedOnSave(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("request %d not completed by PrepareSave", id)
 		}
-		if fut.hdr == nil || fut.hdr.Error != -int32(unix.ECONNABORTED) {
+		if fut.hdr == nil || fut.hdr.Error != -int32(linuxerr.ECONNABORTED.Errno()) {
 			t.Errorf("request %d reply header = %+v, want error ECONNABORTED", id, fut.hdr)
 		}
 	}
@@ -442,7 +444,7 @@ func TestHostConnectionAbortedOnSave(t *testing.T) {
 	hdr := linux.FUSEHeaderOut{Len: linux.SizeOfFUSEHeaderOut, Unique: id1}
 	buf := make([]byte, hdr.SizeBytes())
 	hdr.MarshalUnsafe(buf)
-	if _, err := unix.Write(serverFD, buf); err != nil {
+	if _, err := hostunix.Write(serverFD, buf); err != nil {
 		t.Fatalf("server Write: %v", err)
 	}
 

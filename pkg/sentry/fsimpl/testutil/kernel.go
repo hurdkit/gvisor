@@ -35,16 +35,26 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/mm"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
-	_ "gvisor.dev/gvisor/pkg/sentry/platform/kvm" // Register the KVM platform.
 	"gvisor.dev/gvisor/pkg/sentry/platform/platformdesc"
-	_ "gvisor.dev/gvisor/pkg/sentry/platform/ptrace" // Register the ptrace platform.
+	_ "gvisor.dev/gvisor/pkg/sentry/platform/platforms" // Register the native platforms.
 	"gvisor.dev/gvisor/pkg/sentry/time"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
 
+// defaultTestPlatform is the test platform when -platform is unset:
+// ptrace on Linux, machtrap on Hurd (the only real platform there).
+func defaultTestPlatform() string {
+	if runtime.GOOS == "hurd" {
+		return "machtrap"
+	}
+	return "ptrace"
+}
+
+var defaultPlatform = defaultTestPlatform()
+
 var (
-	platformFlag           = flag.String("platform", "ptrace", "specify which platform to use")
+	platformFlag           = flag.String("platform", defaultPlatform, "specify which platform to use")
 	platformDevicePathFlag = flag.String("platform_device_path", "", "path to a platform-specific device file (e.g. /dev/kvm for KVM platform). If unset, will use a sane platform-specific default.")
 )
 

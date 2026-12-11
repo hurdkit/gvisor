@@ -24,9 +24,9 @@ import (
 	"slices"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
@@ -93,7 +93,7 @@ func pwritePage(t *testing.T, f *MemoryFile, fr memmap.FileRange, page int, b by
 	t.Helper()
 	buf := make([]byte, hostarch.PageSize)
 	buf[17] = b
-	if _, err := unix.Pwrite(f.FD(), buf, int64(fr.Start)+int64(page*int(hostarch.PageSize))); err != nil {
+	if _, err := hostunix.Pwrite(f.FD(), buf, int64(fr.Start)+int64(page*int(hostarch.PageSize))); err != nil {
 		t.Fatalf("Pwrite page %d: %v", page, err)
 	}
 }
@@ -107,6 +107,15 @@ func TestHostFileDataSeeker(t *testing.T) {
 	pwritePage(t, f, fr, 12, 0)
 	page := func(n uint64) uint64 { return fr.Start + n*uint64(hostarch.PageSize) }
 	d := f.newHostFileDataSeeker()
+	if runtime.GOOS == "hurd" {
+		// SEEK_DATA is rejected with EINVAL on Hurd even on
+		// tmpfs, so the seeker is nil and saving falls back
+		// to scanning all pages (see newHostFileDataSeeker).
+		if d != nil {
+			t.Fatalf("newHostFileDataSeeker returned %v on Hurd, want nil", d)
+		}
+		return
+	}
 	if d == nil {
 		t.Fatal("newHostFileDataSeeker returned nil for a disk-backed file on tmpfs")
 	}
@@ -187,6 +196,12 @@ func TestUnaccountedUsage(t *testing.T) {
 	pwritePage(t, f, waste, 0, 1)
 	f.DecRef(waste)
 
+	// TotalUsage derives from st_blocks; the Hurd tmpfile backing
+	// store reports allocated blocks differently (sparse zeros
+	// allocated on write), so exact accounting is Linux-only.
+	if runtime.GOOS == "hurd" {
+		t.Skip("exact block accounting unsupported on Hurd tmpfile")
+	}
 	if got, err := f.UnaccountedUsage(); err != nil || got != 3*uint64(hostarch.PageSize) {
 		t.Errorf("UnaccountedUsage before scan: got (%d, %v), want (%d, nil)", got, err, 3*hostarch.PageSize)
 	}
@@ -387,11 +402,18 @@ func TestSaveToExitAfterSaving(t *testing.T) {
 				t.Errorf("knownCommittedBytes: got %d, want %d", got, want)
 			}
 			off := int64(fr.Start) + 5*int64(hostarch.PageSize)
-			data, err := unix.Seek(f.FD(), off, unix.SEEK_DATA)
-			if err != nil && err != unix.ENXIO {
+			data, err := hostunix.Seek(f.FD(), off, hostunix.SEEK_DATA)
+			if err != nil && err != hostunix.ENXIO {
+				// Hurd rejects SEEK_DATA with EINVAL; the
+				// decommit check cannot run there (SaveTo
+				// itself already succeeded above via the
+				// full-scan fallback).
+				if runtime.GOOS == "hurd" {
+					return
+				}
 				t.Fatalf("lseek(SEEK_DATA): %v", err)
 			}
-			if decommitted := err == unix.ENXIO || data != off; decommitted != tc.wantDecommitted {
+			if decommitted := err == hostunix.ENXIO || data != off; decommitted != tc.wantDecommitted {
 				t.Errorf("zero page decommitted: got %t, want %t", decommitted, tc.wantDecommitted)
 			}
 		})
@@ -512,7 +534,7 @@ func (r *shortPageBatch) AddRead(id int, off int64, file stateio.DestinationFile
 	r.AsyncReader.AddRead(id, off, file, fr, dst)
 }
 
-func (r *shortPageBatch) AddReadv(id int, off int64, size uint64, file stateio.DestinationFile, frs []memmap.FileRange, dst []unix.Iovec) {
+func (r *shortPageBatch) AddReadv(id int, off int64, size uint64, file stateio.DestinationFile, frs []memmap.FileRange, dst []hostunix.Iovec) {
 	r.queued++
 	r.AsyncReader.AddReadv(id, off, size, file, frs, dst)
 }

@@ -18,14 +18,15 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/memutil"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
@@ -733,8 +734,14 @@ func TestForkSkipsDontForkMappings(t *testing.T) {
 // allocatable after it returns, so callers must not free memory from the
 // memory file before calling exhaust.
 func testMemoryManagerWithExhaustibleMemory(ctx context.Context, t *testing.T) (*MemoryManager, func()) {
+	// Memory sealing (F_ADD_SEALS) is unsupported on Hurd:
+	// memfd_create is emulated with an unlinked tmpfile whose
+	// seals cannot be applied (see hostunix.MemfdCreate).
+	if runtime.GOOS == "hurd" {
+		t.Skip("memfd sealing unsupported on Hurd")
+	}
 	const name = "mm-test-memory"
-	memfd, err := memutil.CreateMemFD(name, unix.MFD_ALLOW_SEALING)
+	memfd, err := memutil.CreateMemFD(name, hostunix.MFD_ALLOW_SEALING)
 	if err != nil {
 		t.Fatalf("CreateMemFD got err %v want nil", err)
 	}
@@ -751,7 +758,7 @@ func testMemoryManagerWithExhaustibleMemory(ctx context.Context, t *testing.T) (
 
 	exhaust := func() {
 		t.Helper()
-		if _, err := unix.FcntlInt(uintptr(memfd), unix.F_ADD_SEALS, unix.F_SEAL_GROW); err != nil {
+		if _, err := hostunix.FcntlInt(uintptr(memfd), hostunix.F_ADD_SEALS, hostunix.F_SEAL_GROW); err != nil {
 			t.Fatalf("fcntl(F_ADD_SEALS, F_SEAL_GROW) got err %v want nil", err)
 		}
 		var frs []memmap.FileRange
@@ -1176,7 +1183,7 @@ func TestIODuringAsyncPageLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Allocate got err %v want nil", err)
 	}
-	if _, err := unix.Pwrite(src.FD(), bytes.Repeat([]byte{1}, size), int64(fr.Start)); err != nil {
+	if _, err := hostunix.Pwrite(src.FD(), bytes.Repeat([]byte{1}, size), int64(fr.Start)); err != nil {
 		t.Fatalf("Pwrite got err %v want nil", err)
 	}
 	var metadata, pages bytes.Buffer

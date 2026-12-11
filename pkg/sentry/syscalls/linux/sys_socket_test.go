@@ -17,7 +17,7 @@ package linux
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/host"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/testutil"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -39,17 +39,17 @@ func TestFDsToHostFilesClosesRemainingFDs(t *testing.T) {
 	k.SetHostMount(k.VFS().NewDisconnectedMount(hostFS, nil, &vfs.MountOptions{}))
 
 	// Directories can't be imported. host.NewFD closes dir when it fails.
-	dir, err := unix.Open(t.TempDir(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	dir, err := hostunix.Open(t.TempDir(), hostunix.O_RDONLY|hostunix.O_DIRECTORY, 0)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
 	// peer reads EOF once sock is closed.
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	s0, s1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatalf("Socketpair failed: %v", err)
 	}
-	sock, peer := fds[0], fds[1]
-	defer unix.Close(peer)
+	sock, peer := s0, s1
+	defer hostunix.Close(peer)
 
 	files, trunc := fdsToHostFiles(ctx, []int{dir, sock})
 	for _, f := range files {
@@ -59,10 +59,10 @@ func TestFDsToHostFilesClosesRemainingFDs(t *testing.T) {
 		t.Errorf("fdsToHostFiles = (%d files, %t), want (0 files, true)", len(files), trunc)
 	}
 
-	if err := unix.SetNonblock(peer, true); err != nil {
+	if err := hostunix.SetNonblock(peer, true); err != nil {
 		t.Fatalf("SetNonblock failed: %v", err)
 	}
-	if n, err := unix.Read(peer, make([]byte, 1)); n != 0 || err != nil {
+	if n, err := hostunix.Read(peer, make([]byte, 1)); n != 0 || err != nil {
 		t.Errorf("Read from peer = (%d, %v), want EOF: FD %d after the failed import was not closed", n, err, sock)
 	}
 }

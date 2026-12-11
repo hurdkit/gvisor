@@ -66,7 +66,7 @@ func TestReadWrite(t *testing.T) {
 		}
 	}, func(comm *sockCommunicator) {
 		gotData := make([]byte, n)
-		if _, err := readFrom(comm.sock, gotData, 0); err != nil {
+		if _, err := comm.readFrom(gotData, 0); err != nil {
 			t.Fatalf("reading from socket failed: %v", err)
 		}
 
@@ -110,7 +110,7 @@ func TestFDDonation(t *testing.T) {
 		}
 	}, func(comm *sockCommunicator) {
 		gotData := make([]byte, n)
-		fds, err := readFrom(comm.sock, gotData, 3)
+		fds, err := comm.readFrom(gotData, 3)
 		if err != nil {
 			t.Fatalf("reading from socket failed: %v", err)
 		}

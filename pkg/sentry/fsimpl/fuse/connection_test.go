@@ -18,7 +18,6 @@ import (
 	"math/rand"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
@@ -115,7 +114,7 @@ func TestConnectionAbort(t *testing.T) {
 
 	// Abort will return ECONNABORTED error to unblocked requests.
 	for _, fut := range futNormal {
-		if fut.getResponse().hdr.Error != -int32(unix.ECONNABORTED) {
+		if fut.getResponse().hdr.Error != -int32(linuxerr.ECONNABORTED.Errno()) {
 			t.Fatalf("Incorrect error code received for aborted connection: %v", fut.getResponse().hdr.Error)
 		}
 	}

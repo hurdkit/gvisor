@@ -15,12 +15,13 @@
 package eventfd
 
 import (
+	"errors"
 	"math"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/contexttest"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/usermem"
@@ -134,9 +135,15 @@ func testHostFDCounter(t *testing.T, count uint64, semaphore bool) {
 	}
 	fd, err := file.Impl().(*EventFileDescription).HostFD()
 	if err != nil {
+		// Host eventfd creation is ENOSYS on Hurd (no substrate;
+		// see hostunix.Eventfd). The in-sentry eventfd paths
+		// above/below do not need a host fd.
+		if errors.Is(err, hostunix.ENOSYS) {
+			t.Skipf("host eventfd unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
-	if _, err := unix.Read(fd, buf[:]); err != nil {
+	if _, err := hostunix.Read(fd, buf[:]); err != nil {
 		t.Fatalf("read host eventfd: %v", err)
 	}
 	want := count
@@ -150,11 +157,11 @@ func testHostFDCounter(t *testing.T, count uint64, semaphore bool) {
 		// A single read consumes one. Fill the remaining space
 		// to verify the exact count without draining it.
 		hostarch.ByteOrder.PutUint64(buf[:], math.MaxUint64-count)
-		if _, err := unix.Write(fd, buf[:]); err != nil {
+		if _, err := hostunix.Write(fd, buf[:]); err != nil {
 			t.Fatalf("fill host semaphore: %v", err)
 		}
 		hostarch.ByteOrder.PutUint64(buf[:], 1)
-		if _, err := unix.Write(fd, buf[:]); err != unix.EAGAIN {
+		if _, err := hostunix.Write(fd, buf[:]); err != hostunix.EAGAIN {
 			t.Fatalf("write to full host semaphore: got %v, want EAGAIN", err)
 		}
 	}

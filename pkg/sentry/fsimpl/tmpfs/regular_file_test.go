@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -390,6 +391,14 @@ func newDiskBackedFileFD(ctx context.Context, tb testing.TB) (*vfs.FileDescripti
 // MemoryFile, when the host raises SIGBUS for some of the pages that the
 // write touches.
 func TestDiskBackedWriteHostFault(t *testing.T) {
+	// The test truncates a mapped backing file to manufacture
+	// beyond-EOF SIGBUS faults. On Hurd the truncate itself
+	// blocks inside libc on the mapped tmpfile and beyond-EOF
+	// accesses do not fault the same way (see the safemem
+	// SIGBUS-beyond-EOF skip); the fault premise is Linux-only.
+	if runtime.GOOS == "hurd" {
+		t.Skip("beyond-EOF SIGBUS fault injection unsupported on Hurd")
+	}
 	// The write is smaller than hostWriteThreshold, so it is copied through
 	// the internal mappings of the MemoryFile.
 	size := 2 * int(hostarch.PageSize)

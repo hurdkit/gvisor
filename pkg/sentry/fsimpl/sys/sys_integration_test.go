@@ -24,9 +24,9 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sys"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/testutil"
@@ -730,7 +730,7 @@ func newRDMATestSnapshot() *rdma.Snapshot {
 			NetDevs: []rdma.NetDev{{
 				Name:     "eth1",
 				Attrs:    map[string]string{"mtu": "9000\n"},
-				ErrAttrs: map[string]int32{"speed": int32(unix.EINVAL)},
+				ErrAttrs: map[string]int32{"speed": int32(hostunix.EINVAL)},
 			}},
 		}},
 		NUMA: &rdma.NUMA{
@@ -900,7 +900,7 @@ func TestRDMASysfs(t *testing.T) {
 
 	// An attribute whose host read failed exists but fails reads with the
 	// host's errno.
-	if _, err := readTestFile(s, nicLeaf+"/net/eth1/speed"); !errors.Is(err, unix.EINVAL) {
+	if _, err := readTestFile(s, nicLeaf+"/net/eth1/speed"); !errors.Is(err, hostunix.EINVAL) {
 		t.Errorf("reading speed of a down link returned %v, want EINVAL", err)
 	}
 }

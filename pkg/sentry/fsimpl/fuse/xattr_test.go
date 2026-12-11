@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/testutil"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -122,7 +122,7 @@ func TestFUSEXattr(t *testing.T) {
 
 				if name != xattrName {
 					t.Errorf("GetXattr: expected name %q, got %q", xattrName, name)
-					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.ENODATA))
+					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.ENODATA.Errno()))
 					continue
 				}
 
@@ -145,12 +145,12 @@ func TestFUSEXattr(t *testing.T) {
 
 				if name != xattrName {
 					t.Errorf("SetXattr: expected name %q, got %q", xattrName, name)
-					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.EINVAL))
+					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.EINVAL.Errno()))
 					continue
 				}
 				if string(val) != newXattrVal {
 					t.Errorf("SetXattr: expected value %q, got %q", newXattrVal, val)
-					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.EINVAL))
+					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.EINVAL.Errno()))
 					continue
 				}
 
@@ -178,7 +178,7 @@ func TestFUSEXattr(t *testing.T) {
 
 				if name != xattrName {
 					t.Errorf("RemoveXattr: expected name %q, got %q", xattrName, name)
-					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.ENODATA))
+					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.ENODATA.Errno()))
 					continue
 				}
 
@@ -187,7 +187,7 @@ func TestFUSEXattr(t *testing.T) {
 
 			default:
 				t.Errorf("Unexpected opcode: %v", hdr.Opcode)
-				sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.ENOSYS))
+				sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.ENOSYS.Errno()))
 			}
 		}
 	}()

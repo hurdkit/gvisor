@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
@@ -152,14 +151,14 @@ func TestFUSEReadError(t *testing.T) {
 			case linux.FUSE_READ:
 				readAttempt++
 				if readAttempt == 1 {
-					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.EACCES))
+					sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.EACCES.Errno()))
 				} else {
 					sendSuccessReply(s.Ctx, t, fd, hdr.Unique, []byte(fileData))
 				}
 
 			default:
 				t.Errorf("Unexpected opcode: %v", hdr.Opcode)
-				sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(unix.ENOSYS))
+				sendErrorReply(s.Ctx, t, fd, hdr.Unique, -int32(linuxerr.ENOSYS.Errno()))
 			}
 		}
 	}()

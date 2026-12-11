@@ -19,9 +19,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 )
 
@@ -56,7 +57,7 @@ func (s *testFUSEServer) serve(t *testing.T, done chan struct{}) {
 	defer close(done)
 	for {
 		buf := make([]byte, 64*1024)
-		n, err := unix.Read(s.fd, buf)
+		n, err := hostunix.Read(s.fd, buf)
 		if err != nil || n == 0 {
 			return
 		}
@@ -74,7 +75,7 @@ func (s *testFUSEServer) serve(t *testing.T, done chan struct{}) {
 		if resp == nil {
 			continue
 		}
-		if _, err := unix.Write(s.fd, resp); err != nil {
+		if _, err := hostunix.Write(s.fd, resp); err != nil {
 			return
 		}
 	}
@@ -101,7 +102,7 @@ func (s *testFUSEServer) handleRequest(hdr *linux.FUSEHeaderIn, payload []byte) 
 	case linux.FUSE_ACCESS:
 		return s.replyOK(hdr)
 	default:
-		return s.replyError(hdr, -int32(unix.ENOSYS))
+		return s.replyError(hdr, -int32(linuxerr.ENOSYS.Errno()))
 	}
 }
 
@@ -125,9 +126,9 @@ func (s *testFUSEServer) handleGetAttr(hdr *linux.FUSEHeaderIn) []byte {
 	if hdr.NodeID != linux.FUSE_ROOT_ID {
 		path = filepath.Join(s.backDir, "testfile")
 	}
-	var stat unix.Stat_t
-	if err := unix.Stat(path, &stat); err != nil {
-		return s.replyError(hdr, -int32(unix.ENOENT))
+	var stat hostunix.Stat_t
+	if err := hostunix.Stat(path, &stat); err != nil {
+		return s.replyError(hdr, -int32(linuxerr.ENOENT.Errno()))
 	}
 	out := linux.FUSEAttrOut{
 		AttrValid: 1,
@@ -144,9 +145,9 @@ func (s *testFUSEServer) handleLookup(hdr *linux.FUSEHeaderIn, payload []byte) [
 	name := string(payload[:nameEnd])
 
 	path := filepath.Join(s.backDir, name)
-	var stat unix.Stat_t
-	if err := unix.Stat(path, &stat); err != nil {
-		return s.replyError(hdr, -int32(unix.ENOENT))
+	var stat hostunix.Stat_t
+	if err := hostunix.Stat(path, &stat); err != nil {
+		return s.replyError(hdr, -int32(linuxerr.ENOENT.Errno()))
 	}
 
 	const childNodeID uint64 = 2
@@ -165,10 +166,21 @@ func (s *testFUSEServer) handleOpen(hdr *linux.FUSEHeaderIn, payload []byte) []b
 	in.UnmarshalUnsafe(payload[:in.SizeBytes()])
 
 	path := filepath.Join(s.backDir, "testfile")
-	flags := int(in.Flags) & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+	// Translate the guest (Linux) access mode to the host's:
+	// the numeric values differ on Hurd (O_WRONLY is 2 there),
+	// so masking with host constants would open read-only.
+	var flags int
+	switch in.Flags & uint32(linux.O_ACCMODE) {
+	case uint32(linux.O_RDONLY):
+		flags = os.O_RDONLY
+	case uint32(linux.O_WRONLY):
+		flags = os.O_WRONLY
+	case uint32(linux.O_RDWR):
+		flags = os.O_RDWR
+	}
 	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
-		return s.replyError(hdr, -int32(unix.EIO))
+		return s.replyError(hdr, -int32(linuxerr.EIO.Errno()))
 	}
 
 	fh := s.nextFh
@@ -188,7 +200,7 @@ func (s *testFUSEServer) handleRead(hdr *linux.FUSEHeaderIn, payload []byte) []b
 
 	f, ok := s.openFiles[in.Fh]
 	if !ok {
-		return s.replyError(hdr, -int32(unix.EBADF))
+		return s.replyError(hdr, -int32(linuxerr.EBADF.Errno()))
 	}
 
 	data := make([]byte, in.Size)
@@ -205,13 +217,13 @@ func (s *testFUSEServer) handleWrite(hdr *linux.FUSEHeaderIn, payload []byte) []
 
 	f, ok := s.openFiles[in.Fh]
 	if !ok {
-		return s.replyError(hdr, -int32(unix.EBADF))
+		return s.replyError(hdr, -int32(linuxerr.EBADF.Errno()))
 	}
 
 	writeData := payload[in.SizeBytes():]
 	n, err := f.WriteAt(writeData, int64(in.Offset))
 	if err != nil {
-		return s.replyError(hdr, -int32(unix.EIO))
+		return s.replyError(hdr, -int32(linuxerr.EIO.Errno()))
 	}
 
 	out := linux.FUSEWriteOut{Size: uint32(n)}
@@ -274,7 +286,7 @@ func (s *testFUSEServer) replyError(hdr *linux.FUSEHeaderIn, errno int32) []byte
 	return buf
 }
 
-func statToFUSEAttr(stat unix.Stat_t, ino uint64) linux.FUSEAttr {
+func statToFUSEAttr(stat hostunix.Stat_t, ino uint64) linux.FUSEAttr {
 	return linux.FUSEAttr{
 		Ino:       ino,
 		Size:      uint64(stat.Size),
@@ -299,7 +311,8 @@ func statToFUSEAttr(stat unix.Stat_t, ino uint64) linux.FUSEAttr {
 func newTestHostFUSEConnection(t *testing.T, backDir string) (*hostConnection, chan struct{}, func()) {
 	t.Helper()
 
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
 		t.Fatalf("Socketpair: %v", err)
 	}
@@ -314,19 +327,19 @@ func newTestHostFUSEConnection(t *testing.T, backDir string) (*hostConnection, c
 	}
 	conn, err := newFUSEConnectionOpts(&fsopts)
 	if err != nil {
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 		t.Fatalf("newFUSEConnectionOpts: %v", err)
 	}
 	hc := newHostConnection(conn, int32(fds[0]))
 
 	cleanup := func() {
 		// Shutdown wakes goroutines blocked in read() on either end.
-		unix.Shutdown(fds[1], unix.SHUT_RDWR)
-		unix.Shutdown(fds[0], unix.SHUT_RDWR)
+		hostunix.Shutdown(fds[1], hostunix.SHUT_RDWR)
+		hostunix.Shutdown(fds[0], hostunix.SHUT_RDWR)
 		<-serverDone
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 	}
 	return hc, serverDone, cleanup
 }
@@ -519,7 +532,8 @@ func TestHostFUSEWriteFile(t *testing.T) {
 func newTestHostFUSEConnectionWithReply(t *testing.T, backDir string, reply *linux.FUSEInitOut) (*hostConnection, *testFUSEServer, func()) {
 	t.Helper()
 
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
 		t.Fatalf("Socketpair: %v", err)
 	}
@@ -535,18 +549,18 @@ func newTestHostFUSEConnectionWithReply(t *testing.T, backDir string, reply *lin
 	}
 	conn, err := newFUSEConnectionOpts(&fsopts)
 	if err != nil {
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 		t.Fatalf("newFUSEConnectionOpts: %v", err)
 	}
 	hc := newHostConnection(conn, int32(fds[0]))
 
 	cleanup := func() {
-		unix.Shutdown(fds[1], unix.SHUT_RDWR)
-		unix.Shutdown(fds[0], unix.SHUT_RDWR)
+		hostunix.Shutdown(fds[1], hostunix.SHUT_RDWR)
+		hostunix.Shutdown(fds[0], hostunix.SHUT_RDWR)
 		<-serverDone
-		unix.Close(fds[0])
-		unix.Close(fds[1])
+		hostunix.Close(fds[0])
+		hostunix.Close(fds[1])
 	}
 	return hc, server, cleanup
 }

@@ -19,8 +19,8 @@ import (
 	"slices"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
@@ -699,12 +699,12 @@ func mapFileWithReadOnlyPage(t *testing.T, b byte) (int, []byte) {
 	if _, err := f.Write(data); err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
-	m, err := unix.Mmap(int(f.Fd()), 0, 3*page, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	m, err := hostunix.MmapN(int(f.Fd()), 0, 3*page, hostunix.PROT_READ|hostunix.PROT_WRITE, hostunix.MAP_SHARED)
 	if err != nil {
 		t.Fatalf("Mmap failed: %v", err)
 	}
-	t.Cleanup(func() { unix.Munmap(m) })
-	if err := unix.Mprotect(m[page:2*page], unix.PROT_READ); err != nil {
+	t.Cleanup(func() { hostunix.Munmap(m) })
+	if err := hostunix.Mprotect(m[page:2*page], hostunix.PROT_READ); err != nil {
 		t.Fatalf("Mprotect failed: %v", err)
 	}
 	return int(f.Fd()), m

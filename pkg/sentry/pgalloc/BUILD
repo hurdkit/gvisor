@@ -152,7 +152,7 @@ go_template_instance(
 )
 
 go_library(
-    name = "pgalloc",
+    name = "pgalloc",,
     srcs = [
         "mincore_linux.go",
         "mincore_hurd.go",
@@ -207,7 +207,7 @@ go_library(
 )
 
 go_test(
-    name = "pgalloc_test",
+    name = "pgalloc_test",,
     size = "small",
     srcs = [
         "pagesize_amd64_test.go",
@@ -223,7 +223,7 @@ go_test(
         "//pkg/memutil",
         "//pkg/sentry/memmap",
         "//pkg/sentry/state/stateio",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )
 

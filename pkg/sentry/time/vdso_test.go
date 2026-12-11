@@ -20,8 +20,8 @@ import (
 	"testing"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func BenchmarkReferenceClockSample(b *testing.B) {
@@ -42,12 +42,18 @@ func BenchmarkReferenceClockSample(b *testing.B) {
 }
 
 func TestClockGetTime(t *testing.T) {
-	ts := unix.Timespec{}
+	ts := hostunix.Timespec{}
 	if ret := vdsoClockGettime(linux.CLOCK_MONOTONIC, &ts); ret != 0 {
 		t.Fatalf("Unexpected error code: %v", ret)
 	}
-	sts := unix.Timespec{}
-	if _, _, errno := unix.RawSyscall(unix.SYS_CLOCK_GETTIME,
+	sts := hostunix.Timespec{}
+	if runtime.GOOS == "hurd" {
+		// No trap numbers on Hurd (hostunix.RawSyscall is a
+		// stub); vdsoClockGettime itself is libc-backed there.
+		if err := hostunix.ClockGettime(int(linux.CLOCK_MONOTONIC), &sts); err != nil {
+			t.Fatalf("Unexpected error code: %v", err)
+		}
+	} else if _, _, errno := hostunix.RawSyscall(hostunix.SYS_CLOCK_GETTIME,
 		uintptr(linux.CLOCK_MONOTONIC),
 		uintptr(unsafe.Pointer(&sts)), 0); errno != 0 {
 		t.Fatalf("Unexpected error code: %v", errno)
@@ -59,7 +65,7 @@ func TestClockGetTime(t *testing.T) {
 }
 
 func TestClockGetTimeEINVAL(t *testing.T) {
-	ts := unix.Timespec{}
+	ts := hostunix.Timespec{}
 	if ret := vdsoClockGettime(-1, &ts); ret != -int(syscall.EINVAL) {
 		t.Fatalf("Unexpected error code: %v", ret)
 	}
@@ -68,6 +74,12 @@ func TestClockGetTimeEINVAL(t *testing.T) {
 // TestClockGetTimeSignal verifies that asynchronous signals delivered while a
 // thread is calling vdsoClockGettime are handled safely.
 func TestClockGetTimeSignal(t *testing.T) {
+	// Tgkill has no Hurd substrate (hostunix.Tgkill is ENOSYS;
+	// Hurd signals are per-task), so the signal storm cannot
+	// be delivered there.
+	if runtime.GOOS == "hurd" {
+		t.Skip("tgkill unsupported on Hurd")
+	}
 	tidCh := make(chan int, 1)
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
@@ -77,8 +89,8 @@ func TestClockGetTimeSignal(t *testing.T) {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 
-		tidCh <- unix.Gettid()
-		var ts unix.Timespec
+		tidCh <- hostunix.Gettid()
+		var ts hostunix.Timespec
 		for {
 			select {
 			case <-stopCh:
@@ -92,10 +104,10 @@ func TestClockGetTimeSignal(t *testing.T) {
 		}
 	}()
 
-	pid := unix.Getpid()
+	pid := hostunix.Getpid()
 	tid := <-tidCh
 	for i := 0; i < 10000; i++ {
-		if err := unix.Tgkill(pid, tid, unix.SIGCHLD); err != nil {
+		if err := hostunix.Tgkill(pid, tid, hostunix.SIGCHLD); err != nil {
 			t.Fatalf("Tgkill failed: %v", err)
 		}
 	}

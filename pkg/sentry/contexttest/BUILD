@@ -8,7 +8,11 @@ package(
 go_library(
     name = "contexttest",
     testonly = 1,
-    srcs = ["contexttest.go"],
+    srcs = [
+        "contexttest.go",
+        "contexttest_hurd.go",
+        "contexttest_linux.go",
+    ],
     importpath = "gvisor.dev/gvisor/pkg/sentry/contexttest",
     visibility = ["//pkg/sentry:internal"],
     deps = [
@@ -20,6 +24,7 @@ go_library(
         "//pkg/sentry/limits",
         "//pkg/sentry/pgalloc",
         "//pkg/sentry/platform",
+        "//pkg/sentry/platform/platforms",
         "//pkg/sentry/platform/ptrace",
         "//pkg/sentry/uniqueid",
     ],

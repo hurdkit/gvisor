@@ -21,12 +21,12 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/lisafs"
 	"gvisor.dev/gvisor/pkg/sentry/contexttest"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -277,7 +277,7 @@ func (fd *recycledInoControlFD) Stat() (lisafs.Statx, error) {
 // +checklocksexclude:fd.ControlFD.conn.fdsMu
 func (fd *recycledInoControlFD) Walk(name string) (*lisafs.ControlFD, lisafs.Statx, error) {
 	if !fd.isRoot || (name != "target" && name != "target_link") {
-		return nil, lisafs.Statx{}, unix.ENOENT
+		return nil, lisafs.Statx{}, hostunix.ENOENT
 	}
 	st := fd.connImpl.getTargetStat()
 	var childNode *lisafs.Node
@@ -395,7 +395,7 @@ func mountTestLisafsFSWithOpts(t *testing.T, targetStat lisafs.Statx, extraOpts 
 		},
 	}, nil)
 	if err != nil {
-		_ = unix.Close(sockFD)
+		_ = hostunix.Close(sockFD)
 		t.Fatalf("NewMountNamespace: %v", err)
 	}
 	t.Cleanup(func() { mntns.DecRef(ctx) })

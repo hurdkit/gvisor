@@ -9,12 +9,14 @@ go_library(
     srcs = [
         "sigframe.go",
         "sigframe_amd64.s",
-        "sigframe_amd64_unsafe.go",
+        "sigframe_amd64_hurd_unsafe.go",
+        "sigframe_amd64_linux_unsafe.go",
     ],
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/abi/linux",
         "//pkg/hostarch",
+        "//pkg/hostunix:hostunix",
         "//pkg/hostsyscall",
         "//pkg/sentry/arch",
         "@org_golang_x_sys//unix:go_default_library",

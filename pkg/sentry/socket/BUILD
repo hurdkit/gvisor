@@ -36,6 +36,6 @@ go_test(
     embed = [":socket"],
     deps = [
         "//pkg/abi/linux",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )
