@@ -1556,7 +1556,11 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 		defer tty.Close()
 
 		// Set the TTY as a controlling TTY on the sandbox process.
-		cmd.SysProcAttr.Setctty = true
+		// On Hurd the stdlib spawn maps Setctty to tcsetpgrp, which
+		// fails EIO because the fresh session has no controlling
+		// terminal yet; the replica still reaches the sandbox as
+		// stdio, so skip the host-side ctty on Hurd only.
+		cmd.SysProcAttr.Setctty = runtime.GOOS != "hurd"
 
 		// Inconveniently, the Ctty must be the FD in the *child* process's FD
 		// table. So transfer all files we have so far and make sure the next file
