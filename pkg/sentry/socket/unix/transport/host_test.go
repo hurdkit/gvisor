@@ -16,32 +16,43 @@ package transport
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
+
+// socketpairFDs wraps hostunix.Socketpair (3-tuple on both OSes)
+// into an [2]int for readability.
+func socketpairFDs(domain, typ, proto int) ([2]int, error) {
+	f0, f1, err := hostunix.Socketpair(domain, typ, proto)
+	if err != nil {
+		return [2]int{}, err
+	}
+	return [2]int{f0, f1}, nil
+}
 
 // TestSCMSenderBeforeSaveIdempotent verifies that calling beforeSave
 // on an SCMSender whose host file descriptor is already closed (fd < 0)
 // is a safe no-op and does not panic in fdnotifier.RemoveFD.
 func TestSCMSenderBeforeSaveIdempotent(t *testing.T) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	fds, err := socketpairFDs(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatalf("Socketpair failed: %v", err)
 	}
-	defer unix.Close(fds[1])
+	defer hostunix.Close(fds[1])
 
 	q := &waiter.Queue{}
 	ep, sysErr := NewSCMSender(fds[0], q, "test-addr")
 	if sysErr != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatalf("NewSCMSender failed: %v", sysErr)
 	}
 	if err := ep.Init(); err != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatalf("Init failed: %v", err)
 	}
 
@@ -107,19 +118,19 @@ func TestConnectionedEndpointClosedHostReadiness(t *testing.T) {
 // beforeSave reports EOF on receive and EPIPE on send, never EBADF: the
 // application's fd is still valid even though the sentry's host fd is gone.
 func TestSeveredRecvSend(t *testing.T) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	fds, err := socketpairFDs(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatalf("Socketpair failed: %v", err)
 	}
-	defer unix.Close(fds[1])
+	defer hostunix.Close(fds[1])
 
 	ep, serr := NewSCMSender(fds[0], &waiter.Queue{}, "test-addr")
 	if serr != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatalf("NewSCMSender failed: %v", serr)
 	}
 	if err := ep.Init(); err != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatalf("Init failed: %v", err)
 	}
 
@@ -138,19 +149,25 @@ func TestSeveredRecvSend(t *testing.T) {
 }
 
 func TestFailedHostWaiterRegistration(t *testing.T) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	// The failure precondition is an epoll_ctl EPERM for a
+	// non-pollable fd. The Hurd fdnotifier is poll-backed and
+	// accepts any fd, so the precondition cannot occur there.
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd fdnotifier is poll-backed; epoll EPERM precondition unreachable")
+	}
+	fds, err := socketpairFDs(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(fds[1])
+	defer hostunix.Close(fds[1])
 	endpoint := baseEndpoint{WaitQueue: &waiter.Queue{}}
 	peer, sysErr := NewSCMSender(fds[0], endpoint.WaitQueue, "")
 	if sysErr != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatal(sysErr)
 	}
 	if err := peer.Init(); err != nil {
-		unix.Close(fds[0])
+		hostunix.Close(fds[0])
 		t.Fatal(err)
 	}
 	defer peer.Release(context.Background()) // sender
@@ -163,16 +180,16 @@ func TestFailedHostWaiterRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer endpoint.EventUnregister(&live)
-	null, err := unix.Open("/dev/null", unix.O_RDONLY, 0)
+	null, err := hostunix.Open("/dev/null", hostunix.O_RDONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(null)
-	if err := unix.Dup3(null, fds[0], unix.O_CLOEXEC); err != nil {
+	defer hostunix.Close(null)
+	if err := hostunix.Dup3(null, fds[0], hostunix.O_CLOEXEC); err != nil {
 		t.Fatal(err)
 	}
 	entry, ch := waiter.NewChannelEntry(waiter.EventIn)
-	if got, want := endpoint.EventRegister(&entry), error(unix.EPERM); !errors.Is(got, want) {
+	if got, want := endpoint.EventRegister(&entry), error(hostunix.EPERM); !errors.Is(got, want) {
 		t.Fatalf("EventRegister: got %v, want %v", got, want)
 	}
 	endpoint.WaitQueue.Notify(waiter.EventIn)

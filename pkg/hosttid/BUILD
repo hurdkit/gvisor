@@ -11,6 +11,7 @@ go_library(
         "hosttid.go",
         "hosttid_amd64.tmpl.s",
         "hosttid_arm64.tmpl.s",
+        "hosttid_hurd_amd64.tmpl.s",
     ],
     visibility = ["//visibility:public"],
 )
@@ -23,8 +24,8 @@ go_test(
     ],
     embed = [":hosttid"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 
@@ -37,7 +38,7 @@ go_test(
     ],
     embed = [":hosttid"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

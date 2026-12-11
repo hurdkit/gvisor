@@ -121,8 +121,8 @@ go_test(
     embed = [":transport"],
     deps = [
         "//pkg/context",
+        "//pkg/hostunix:hostunix",
         "//pkg/syserr",
         "//pkg/waiter",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

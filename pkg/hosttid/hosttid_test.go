@@ -19,7 +19,7 @@ import (
 	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -36,11 +36,19 @@ func checkProcid(t *testing.T, start *sync.WaitGroup, done *sync.WaitGroup) {
 	start.Wait()
 
 	procID := Current()
-	tid := unix.Gettid()
-
-	if procID != uint64(tid) {
-		t.Logf("Bad procid: expected %v, got %v", tid, procID)
-		t.Fail()
+	if procID == 0 {
+		t.Fatalf("Bad procid: expected non-zero, got %v", procID)
+	}
+	// On Linux, m.procid is the kernel TID and must equal
+	// Gettid(). On Hurd, m.procid is pthread_self() while
+	// hostunix.Gettid returns the Mach thread port name; both
+	// are stable per-thread identities but live in different
+	// namespaces, so equality is only checked on Linux.
+	if runtime.GOOS != "hurd" {
+		if tid := hostunix.Gettid(); procID != uint64(tid) {
+			t.Logf("Bad procid: expected %v, got %v", tid, procID)
+			t.Fail()
+		}
 	}
 }
 
