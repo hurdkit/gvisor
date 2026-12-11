@@ -162,20 +162,25 @@ func NonBlockingWriteIovec(fd int, iovec []hostunix.Iovec) hostunix.Errno {
 }
 
 // NonBlockingSendMMsg sends multiple messages on a socket, one
-// sendmsg per message (no sendmmsg on Hurd).
+// sendmsg per message (no sendmmsg on Hurd). Each message's iovecs
+// are gathered into a single datagram, matching sendmmsg semantics:
+// a multi-iovec message must not be split into one datagram per
+// iovec. Messages larger than the Hurd SEQPACKET send buffer are
+// rejected by pflocal with EAGAIN rather than queued whole, so this
+// intentionally reports the error after any prior messages instead
+// of truncating the datagram.
 func NonBlockingSendMMsg(fd int, msgHdrs []MMsgHdr) (int, hostunix.Errno) {
 	sent := 0
 	for i := range msgHdrs {
 		h := &msgHdrs[i].Msg
 		iovs := unsafe.Slice(h.Iov, int(h.Iovlen))
+		ctrl := unsafe.Slice(h.Control, int(h.Controllen))
 		var buf []byte
 		for _, v := range iovs {
-			buf = bytesFromIovec(v)
-			p := buf
-			ctrl := unsafe.Slice(h.Control, int(h.Controllen))
-			if err := syscall.Sendmsg(fd, p, ctrl, nil, syscall.MSG_DONTWAIT); err != nil {
-				return sent, errnoOf(err)
-			}
+			buf = append(buf, bytesFromIovec(v)...)
+		}
+		if err := syscall.Sendmsg(fd, buf, ctrl, nil, syscall.MSG_DONTWAIT); err != nil {
+			return sent, errnoOf(err)
 		}
 		sent++
 	}
@@ -257,6 +262,11 @@ func BlockingReadvUntilStopped(efd int, fd int, iovecs []hostunix.Iovec) (int, h
 		if lastErr == nil {
 			return total, 0
 		}
+		if total > 0 {
+			// Bytes already consumed cannot be put back;
+			// report the short read like Linux readv.
+			return total, 0
+		}
 		e := errnoOf(lastErr)
 		if e != hostunix.EWOULDBLOCK && e != hostunix.EAGAIN {
 			return 0, e
@@ -272,7 +282,15 @@ func BlockingReadvUntilStopped(efd int, fd int, iovecs []hostunix.Iovec) (int, h
 }
 
 // BlockingRecvMMsgUntilStopped reads from a file descriptor that is set up as
-// non-blocking, one recvmsg per message (no recvmmsg on Hurd).
+// non-blocking, one recvmsg per message (no recvmmsg on Hurd). Each
+// datagram is received once into a scratch buffer sized to the
+// message's total iovec capacity and fanned out across its iovecs:
+// looping recvmsg per iovec would consume following datagrams as
+// continuations, and receiving into the first iovec alone would
+// truncate datagrams larger than it (Hurd keeps the remainder
+// queued, unlike Linux recvmmsg truncation). Partial batches are
+// returned as-is, matching recvmmsg, instead of discarding messages
+// already consumed when a later recv hits EAGAIN.
 func BlockingRecvMMsgUntilStopped(efd int, fd int, msgHdrs []MMsgHdr) (int, hostunix.Errno) {
 	for {
 		got := 0
@@ -280,22 +298,35 @@ func BlockingRecvMMsgUntilStopped(efd int, fd int, msgHdrs []MMsgHdr) (int, host
 		for i := range msgHdrs {
 			h := &msgHdrs[i].Msg
 			iovs := unsafe.Slice(h.Iov, int(h.Iovlen))
+			total := 0
 			for _, v := range iovs {
-				b := bytesFromIovec(v)
-				ctrl := unsafe.Slice(h.Control, int(h.Controllen))
-				n, _, _, _, err := syscall.Recvmsg(fd, b, ctrl, syscall.MSG_DONTWAIT)
-				msgHdrs[i].Len = uint32(n)
-				lastErr = err
-				if err != nil {
-					break
-				}
-				got++
+				total += int(v.Len)
 			}
-			if lastErr != nil {
+			scratch := make([]byte, total)
+			ctrl := unsafe.Slice(h.Control, int(h.Controllen))
+			n, _, _, _, err := syscall.Recvmsg(fd, scratch, ctrl, syscall.MSG_DONTWAIT)
+			if err == nil {
+				rest := scratch[:n]
+				for _, v := range iovs {
+					next := bytesFromIovec(v)
+					copied := copy(next, rest)
+					rest = rest[copied:]
+					if len(rest) == 0 {
+						break
+					}
+				}
+			}
+			msgHdrs[i].Len = uint32(n)
+			lastErr = err
+			if err != nil {
 				break
 			}
+			got++
 		}
 		if lastErr == nil {
+			return got, 0
+		}
+		if got > 0 {
 			return got, 0
 		}
 		e := errnoOf(lastErr)
