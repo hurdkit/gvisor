@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package safemount_test
 
 import (
@@ -20,7 +22,7 @@ import (
 	"syscall"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/test/testutil"
 )
 
@@ -32,8 +34,8 @@ func TestSafeMount(t *testing.T) {
 		t.Fatalf("failed to find test runner binary: %v", err)
 	}
 	cmd := exec.Command(runner, t.TempDir())
-	cmd.SysProcAttr = &unix.SysProcAttr{
-		Cloneflags: unix.CLONE_NEWNS | unix.CLONE_NEWUSER,
+	cmd.SysProcAttr = &hostunix.SysProcAttr{
+		Cloneflags: hostunix.CLONE_NEWNS | hostunix.CLONE_NEWUSER,
 		UidMappings: []syscall.SysProcIDMap{
 			{ContainerID: 0, HostID: os.Getuid(), Size: 1},
 		},

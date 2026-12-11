@@ -1151,6 +1151,7 @@ func OpenMountTarget(dst, procPath string) (int, string, error) {
 		var fdStat, pathStat hostunix.Stat_t
 		if ferr := hostunix.Fstat(fd, &fdStat); ferr == nil {
 			if serr := hostunix.Stat(dst, &pathStat); serr == nil &&
+				hostunix.StatDev(&fdStat) == hostunix.StatDev(&pathStat) &&
 				fdStat.Ino == pathStat.Ino {
 				return fd, dst, nil
 			}
