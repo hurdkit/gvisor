@@ -67,7 +67,7 @@ go_binary(
     name = "fdtable_expander",
     srcs = ["fdtable_expander.go"],
     pure = True,
-    deps = ["@org_golang_x_sys//unix:go_default_library"],
+    deps = ["//pkg/hostunix:hostunix"],
 )
 
 go_test(

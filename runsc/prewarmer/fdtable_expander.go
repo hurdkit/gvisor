@@ -26,12 +26,12 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func main() {
 	for _, target := range []int{63, 127, 255} {
-		if err := unix.Dup3(0, target, unix.O_CLOEXEC); err != nil {
+		if err := hostunix.Dup3(0, target, hostunix.O_CLOEXEC); err != nil {
 			fmt.Fprintf(os.Stderr, "fdtable_expander: dup3(0, %d) failed: %v\n", target, err)
 			os.Exit(1)
 		}
