@@ -25,6 +25,7 @@ go_test(
     name = "fdnotifier_test",
     size = "small",
     srcs = [
+        "fdnotifier_hurd_test.go",
         "fdnotifier_test.go",
         "startup_test.go",
     ],

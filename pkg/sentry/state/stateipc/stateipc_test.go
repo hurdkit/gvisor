@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/state/stateio"
@@ -95,8 +95,8 @@ func TestRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create destination file: %v", err)
 	}
-	defer unix.Close(int(memfd))
-	defer unix.Munmap(buf)
+	defer hostunix.Close(int(memfd))
+	defer hostunix.Munmap(buf)
 
 	// Set up the server and client.
 	usrv := urpc.NewServer()
@@ -177,8 +177,8 @@ func TestReadv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create destination file: %v", err)
 	}
-	defer unix.Close(int(memfd))
-	defer unix.Munmap(buf)
+	defer hostunix.Close(int(memfd))
+	defer hostunix.Munmap(buf)
 
 	// Set up the server and client.
 	usrv := urpc.NewServer()
@@ -226,7 +226,7 @@ func TestReadv(t *testing.T) {
 				{uint64(off), uint64(off) + chunkSize},
 				{uint64(off) + chunkSize, uint64(off) + 2*chunkSize},
 			}
-			iovecs := []unix.Iovec{
+			iovecs := []hostunix.Iovec{
 				{Base: &buf[off], Len: chunkSize},
 				{Base: &buf[off+chunkSize], Len: chunkSize},
 			}
@@ -262,8 +262,8 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create destination file: %v", err)
 	}
-	defer unix.Close(int(memfd))
-	defer unix.Munmap(buf)
+	defer hostunix.Close(int(memfd))
+	defer hostunix.Munmap(buf)
 	_, _ = rand.Read(buf)
 
 	// Set up the server and client.
@@ -344,8 +344,8 @@ func TestWritev(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create destination file: %v", err)
 	}
-	defer unix.Close(int(memfd))
-	defer unix.Munmap(buf)
+	defer hostunix.Close(int(memfd))
+	defer hostunix.Munmap(buf)
 	_, _ = rand.Read(buf)
 
 	// Set up the server and client.
@@ -395,7 +395,7 @@ func TestWritev(t *testing.T) {
 				{uint64(off), uint64(off) + chunkSize},
 				{uint64(off) + chunkSize, uint64(off) + 2*chunkSize},
 			}
-			iovecs := []unix.Iovec{
+			iovecs := []hostunix.Iovec{
 				{Base: &buf[off], Len: chunkSize},
 				{Base: &buf[off+chunkSize], Len: chunkSize},
 			}
@@ -439,8 +439,8 @@ func TestClientWatchdog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create destination file: %v", err)
 	}
-	defer unix.Close(int(memfd))
-	defer unix.Munmap(buf)
+	defer hostunix.Close(int(memfd))
+	defer hostunix.Munmap(buf)
 
 	// Set up the server and client.
 	usrv := urpc.NewServer()

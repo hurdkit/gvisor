@@ -142,7 +142,7 @@ func compareFDWithFile(t *testing.T, fd int, path string) {
 		t.Fatalf("fstat on donated FD failed: %v", err)
 	}
 
-	if got.Ino != want.Ino || got.Dev != want.Dev {
+	if got.Ino != want.Ino || hostunix.StatDev(&got) != hostunix.StatDev(&want) {
 		t.Errorf("FD does not point to %s, want = %+v, got = %+v", path, want, got)
 	}
 }

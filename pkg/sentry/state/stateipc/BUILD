@@ -56,6 +56,8 @@ go_library(
         "stateipc.go",
         "wake_pair_hurd.go",
         "wake_pair_other.go",
+        "watchdog_hurd.go",
+        "watchdog_other.go",
     ],
     visibility = ["//pkg/sentry:internal"],
     deps = [
@@ -85,11 +87,11 @@ go_test(
     ],
     embed = [":stateipc"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/rand",
         "//pkg/sentry/memmap",
         "//pkg/sentry/state/stateio",
         "//pkg/unet",
         "//pkg/urpc",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

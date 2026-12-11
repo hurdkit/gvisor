@@ -17,7 +17,7 @@ package stateipc
 import (
 	"fmt"
 	"os"
-	"runtime"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/eventfd"
 	"gvisor.dev/gvisor/pkg/flipcall"
@@ -66,6 +66,12 @@ func NewAsyncFileClient(uc *urpc.Client) (*AsyncFileClient, error) {
 	return c, nil
 }
 
+// watchdogPollTimeout bounds each watchdog poll round. The
+// stop eventfd wakes the loop promptly on DecRef; the timeout
+// additionally bounds re-check latency on platforms whose poll
+// may not wake at all for a locally shut-down socket (Hurd).
+const watchdogPollTimeout = 100 * time.Millisecond
+
 // watchdogMain is the main function of the watchdog goroutine, which shuts
 // down Flipcall endpoints if c.uc.Socket is disconnected.
 func (c *AsyncFileClient) watchdogMain() {
@@ -80,10 +86,11 @@ func (c *AsyncFileClient) watchdogMain() {
 			Events: hostunix.POLLHUP | hostunix.POLLRDHUP,
 		},
 	}
+	timeout := &hostunix.Timespec{Sec: 0, Nsec: int64(watchdogPollTimeout)}
 	for {
-		_, err := hostunix.Ppoll(events, nil, nil)
+		_, err := hostunix.Ppoll(events, timeout, nil)
 		if err != nil {
-			if err == hostunix.EINTR {
+			if err == hostunix.EINTR || err == hostunix.EAGAIN {
 				continue
 			}
 			panic(fmt.Sprintf("stateipc.AsyncFileClient: watchdog got ppoll error: %v", err))
@@ -91,7 +98,7 @@ func (c *AsyncFileClient) watchdogMain() {
 		if events[0].Revents != 0 {
 			return
 		}
-		if events[1].Revents != 0 {
+		if c.sockDisconnected(events[1]) {
 			log.Infof("stateipc.AsyncFileClient: socket disconnected, shutting down file connections")
 			c.filesMu.Lock()
 			defer c.filesMu.Unlock()
@@ -176,19 +183,31 @@ func (c *AsyncFileClient) open(path string, mode int) (*asyncReadWriter, error) 
 	// Hurd wake pair: Files[1] is the client end. The Endpoint
 	// owns it only on successful install; on failure close it
 	// here, destroy the just-initialized Endpoint, and tell the
-	// server to tear the file down. On success the raw number
-	// transfers to the Endpoint, so detach the os.File finalizer
-	// first: otherwise GC could close the live wake FD (or its
-	// reused number) when resp becomes unreachable.
+	// server to tear the file down. On success ownership of a
+	// dup transfers to the Endpoint: dup so the os.File wrapper
+	// (whose finalizer targets the inner file, not the *os.File
+	// passed to SetFinalizer) can be closed without closing the
+	// live wake FD number the Endpoint holds. Clearing the
+	// finalizer on the *os.File alone leaves the inner file's
+	// finalizer armed, and GC closes the wake FD under the
+	// Endpoint (verified in-guest on Hurd: write waits fail
+	// with EBADF after GC collects resp).
 	if wakePairFDCount > 0 {
-		wakeFD := int(resp.FilePayload.Files[1].Fd())
+		wakeFile := resp.FilePayload.Files[1]
+		wakeFD, derr := hostunix.Dup(int(wakeFile.Fd()))
+		if derr != nil {
+			wakeFile.Close()
+			rw.ioep.Destroy()
+			rw.closeWithoutEndpoint()
+			return nil, fmt.Errorf("dup wake FD: %w", derr)
+		}
+		wakeFile.Close()
 		if !installWakePair(&rw.ioep.Endpoint, wakeFD, int(pwFD)) {
-			resp.FilePayload.Files[1].Close()
+			hostunix.Close(wakeFD)
 			rw.ioep.Destroy()
 			rw.closeWithoutEndpoint()
 			return nil, fmt.Errorf("invalid wake FD %d in Open response", wakeFD)
 		}
-		runtime.SetFinalizer(resp.FilePayload.Files[1], nil)
 	}
 	rw.connectorWG.Add(1)
 	go func() {

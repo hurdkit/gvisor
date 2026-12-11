@@ -288,16 +288,21 @@ func IoctlGetTermios(fd int, req uint) (*Termios, error) {
 
 // IoctlSetTermios stores terminal attributes via libc
 // tcsetattr. req selects NOW/DRAIN ordering mirroring the
-// Linux TCSETS/TCSETSW/TCSETSF family.
+// Linux TCSETS/TCSETSW/TCSETSF and TCSETS2/TCSETSW2/TCSETSF2
+// families.
 func IoctlSetTermios(fd int, req uint, t *Termios) error {
-	// Linux req values (abi/linux): TCSETS=0x5402, TCSETSW=0x5403,
-	// TCSETSF=0x5404. Hurd tcsetattr actions: TCSANOW=0,
-	// TCSADRAIN=1, TCSAFLUSH=2.
+	// Linux req values (abi/linux): TCSETS=0x5402,
+	// TCSETS2=0x402c542b, TCSETSW=0x5403, TCSETSW2=0x402c542c,
+	// TCSETSF=0x5404, TCSETSF2=0x402c542d. Hurd tcsetattr
+	// actions: TCSANOW=0, TCSADRAIN=1, TCSAFLUSH=2. The *2
+	// requests carry speeds in the termios struct, which the
+	// Hurd field-wise conversion preserves; only the drain/
+	// flush action differs between the families.
 	action := C.int(0)
 	switch req {
-	case 0x5403:
+	case 0x5403, 0x402c542c:
 		action = 1
-	case 0x5404:
+	case 0x5404, 0x402c542d:
 		action = 2
 	}
 	if e := C.hu_tcsetattr(C.int(fd), action, (*C.struct_termios)(unsafe.Pointer(t))); e != 0 {
