@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2732,6 +2733,21 @@ func modifySpecForDirectfs(conf *config.Config, spec *specs.Spec) error {
 // e.g. to open mounts that it cannot open itself (which need capabilities in
 // the initial user namespace, or different permissions).
 func goferWillNeedHostRPC(spec *specs.Spec) (bool, error) {
+	if runtime.GOOS == "hurd" {
+		// The host RPC setup thread joins the gofer's mount
+		// namespace (unshare CLONE_FS + setns CLONE_NEWNS),
+		// neither of which exists on Hurd. Fail here with the
+		// real reason instead of letting every OpenMount fail
+		// later with a bare ENOSYS from the stub.
+		for _, m := range spec.Mounts {
+			if specutils.IsIDMappedMount(m) {
+				return false, fmt.Errorf("idmapped mounts are not supported on GNU/Hurd")
+			}
+			if strings.HasPrefix(m.Source, "/proc/") {
+				return false, fmt.Errorf("mounts from /proc are not supported on GNU/Hurd")
+			}
+		}
+	}
 	if slices.ContainsFunc(spec.Mounts, func(m specs.Mount) bool {
 		return specutils.IsIDMappedMount(m) || strings.HasPrefix(m.Source, "/proc/")
 	}) {

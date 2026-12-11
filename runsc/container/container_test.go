@@ -904,6 +904,14 @@ func TestGoferWillNeedHostRPC(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := goferWillNeedHostRPC(tc.spec)
+			if runtime.GOOS == "hurd" && (tc.name == "id-mapped mount" || tc.name == "host procfs mount") {
+				// Hurd has no mount namespaces for the host RPC
+				// setup thread; these specs fail loudly here.
+				if err == nil {
+					t.Fatalf("goferWillNeedHostRPC(%q) succeeded, want Hurd unsupported error", tc.name)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("goferWillNeedHostRPC failed: %v", err)
 			}
