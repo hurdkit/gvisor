@@ -1459,23 +1459,18 @@ func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
 		if dirfd != AT_FDCWD {
 			return 0, EINVAL
 		}
-		flags := int(how.Flags)
-		wantPath := flags&O_PATH != 0
-		_ = wantPath
-		flags = stripOPathSentinel(flags)
-		return Open(path, flags, uint32(how.Mode))
+		return Open(path, int(how.Flags), uint32(how.Mode))
 	}
 	for _, elem := range stringsSplitPath(path) {
 		if elem == ".." {
 			return 0, EXDEV
 		}
 	}
-	flags := int(how.Flags)
-	// O_PATH sentinel handling matches Openat.
-	wantPath := flags&O_PATH != 0
-	_ = wantPath
-	flags = stripOPathSentinel(flags)
-	return syscall.Openat(dirfd, path, flags, uint32(how.Mode))
+	// Route through Openat so O_PATH virtual-FD handling
+	// (symlink/socket placeholders, FIFO retry) matches the
+	// absolute arm above; a bare syscall.Openat here would
+	// return ELOOP/EACCES for paths Openat virtualizes.
+	return Openat(dirfd, path, int(how.Flags), uint32(how.Mode))
 }
 
 // checkNoSymlinkComponents implements RESOLVE_NO_SYMLINKS for the
