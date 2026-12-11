@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -52,7 +52,7 @@ func makePerfFIFOs(t *testing.T) (ctlPath, ackPath string) {
 	ctlPath = filepath.Join(dir, "perf.ctl")
 	ackPath = filepath.Join(dir, "perf.ack")
 	for _, p := range []string{ctlPath, ackPath} {
-		if err := unix.Mkfifo(p, 0600); err != nil {
+		if err := hostunix.Mkfifo(p, 0600); err != nil {
 			t.Fatalf("Mkfifo(%q): %v", p, err)
 		}
 	}
@@ -255,7 +255,7 @@ func TestWithPerf(t *testing.T) {
 			t.Fatalf("WriteFile: %v", err)
 		}
 		attachedFIFO, _ := makePerfFIFOs(t)
-		attachedReader, err := os.OpenFile(attachedFIFO, os.O_RDONLY|unix.O_NONBLOCK, 0)
+		attachedReader, err := os.OpenFile(attachedFIFO, os.O_RDONLY|hostunix.O_NONBLOCK, 0)
 		if err != nil {
 			t.Fatalf("OpenFile: %v", err)
 		}
@@ -274,9 +274,9 @@ func TestWithPerf(t *testing.T) {
 		}{
 			{name: "missing_ack", ctl: unattachedCtl, ack: "", wantErr: "set without PERF_ACK_FIFO"},
 			{name: "missing_ctl", ctl: "", ack: unattachedAck, wantErr: "set without PERF_CTL_FIFO"},
-			{name: "unattached_ctl", ctl: unattachedCtl, ack: unattachedAck, wantErr: "open PERF_CTL_FIFO", wantIs: unix.ENXIO},
+			{name: "unattached_ctl", ctl: unattachedCtl, ack: unattachedAck, wantErr: "open PERF_CTL_FIFO", wantIs: hostunix.ENXIO},
 			{name: "regular_file_ctl", ctl: regularFile, ack: unattachedAck, wantErr: "not a FIFO"},
-			{name: "symlink_ctl", ctl: symlinkCtl, ack: unattachedAck, wantErr: "open PERF_CTL_FIFO", wantIs: unix.ELOOP},
+			{name: "symlink_ctl", ctl: symlinkCtl, ack: unattachedAck, wantErr: "open PERF_CTL_FIFO", wantIs: hostunix.ELOOP},
 			{name: "regular_file_ack", ctl: attachedFIFO, ack: regularFile, wantErr: "not a FIFO"},
 			{name: "same_fifo", ctl: attachedFIFO, ack: attachedFIFO, wantErr: "refer to the same FIFO"},
 		}

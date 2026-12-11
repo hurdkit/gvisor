@@ -23,7 +23,7 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
@@ -127,14 +127,14 @@ func TestSafeSetupAndMoveMountDanglingSymlink(t *testing.T) {
 	if err := os.WriteFile(src, nil, 0644); err != nil {
 		t.Fatalf("os.WriteFile(%q) failed: %v", src, err)
 	}
-	srcFD, err := unix.OpenTree(unix.AT_FDCWD, src, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	srcFD, err := hostunix.OpenTree(hostunix.AT_FDCWD, src, hostunix.OPEN_TREE_CLONE|hostunix.OPEN_TREE_CLOEXEC)
 	if err != nil {
-		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
+		if errors.Is(err, hostunix.ENOSYS) || errors.Is(err, hostunix.EPERM) {
 			t.Skipf("open_tree unavailable: %v", err)
 		}
-		t.Fatalf("unix.OpenTree(%q) failed: %v", src, err)
+		t.Fatalf("hostunix.OpenTree(%q) failed: %v", src, err)
 	}
-	defer unix.Close(srcFD)
+	defer hostunix.Close(srcFD)
 
 	missing := filepath.Join(dir, "missing")
 	dst := filepath.Join(dir, "dst-dangling")
@@ -143,7 +143,7 @@ func TestSafeSetupAndMoveMountDanglingSymlink(t *testing.T) {
 	}
 	if err := safeSetupAndMoveMount(srcFD, src, dst, ""); err == nil {
 		t.Errorf("safeSetupAndMoveMount(%q -> %q) unexpectedly succeeded", dst, missing)
-	} else if errors.Is(err, unix.ENOSYS) || errors.Is(err, os.ErrPermission) {
+	} else if errors.Is(err, hostunix.ENOSYS) || errors.Is(err, os.ErrPermission) {
 		t.Fatalf("safeSetupAndMoveMount(%q -> %q) failed unexpectedly: %v", dst, missing, err)
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
@@ -166,8 +166,8 @@ func TestResolveMountsNonDir(t *testing.T) {
 		t.Fatalf("os.WriteFile(%q) failed: %v", erofsDst, err)
 	}
 	fifoDst := filepath.Join(root, "fifo")
-	if err := unix.Mkfifo(fifoDst, 0644); err != nil {
-		t.Fatalf("unix.Mkfifo(%q) failed: %v", fifoDst, err)
+	if err := hostunix.Mkfifo(fifoDst, 0644); err != nil {
+		t.Fatalf("hostunix.Mkfifo(%q) failed: %v", fifoDst, err)
 	}
 	if err := os.Symlink("/file", filepath.Join(root, "file-link")); err != nil {
 		t.Fatalf("os.Symlink failed: %v", err)
@@ -220,8 +220,8 @@ func TestResolveMountsNonDir(t *testing.T) {
 
 func TestWriteReadMounts(t *testing.T) {
 	var fds [2]int
-	if err := unix.Pipe(fds[:]); err != nil {
-		t.Fatalf("unix.Pipe() failed: %v", err)
+	if err := hostunix.Pipe(fds[:]); err != nil {
+		t.Fatalf("hostunix.Pipe() failed: %v", err)
 	}
 	r := os.NewFile(uintptr(fds[0]), "mounts read")
 	defer r.Close()
@@ -249,7 +249,7 @@ func TestWriteReadMounts(t *testing.T) {
 }
 
 func TestLockedMountFlags(t *testing.T) {
-	const atimeMask = unix.MS_NOATIME | unix.MS_RELATIME | unix.MS_STRICTATIME
+	const atimeMask = hostunix.MS_NOATIME | hostunix.MS_RELATIME | hostunix.MS_STRICTATIME
 	for _, tc := range []struct {
 		name        string
 		flags       uint32
@@ -259,68 +259,68 @@ func TestLockedMountFlags(t *testing.T) {
 	}{
 		{
 			name:     "strictatime mount kept",
-			want:     unix.MS_STRICTATIME,
-			wantAttr: unix.MOUNT_ATTR_STRICTATIME,
+			want:     hostunix.MS_STRICTATIME,
+			wantAttr: hostunix.MOUNT_ATTR_STRICTATIME,
 		},
 		{
 			name:        "relatime mount kept",
-			statfsFlags: unix.ST_RELATIME,
-			want:        unix.MS_RELATIME,
-			wantAttr:    unix.MOUNT_ATTR_RELATIME,
+			statfsFlags: hostunix.ST_RELATIME,
+			want:        hostunix.MS_RELATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_RELATIME,
 		},
 		{
 			name:        "noatime mount kept",
-			statfsFlags: unix.ST_NOATIME,
-			want:        unix.MS_NOATIME,
-			wantAttr:    unix.MOUNT_ATTR_NOATIME,
+			statfsFlags: hostunix.ST_NOATIME,
+			want:        hostunix.MS_NOATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_NOATIME,
 		},
 		{
 			name:        "nodiratime without atime flag keeps noatime",
-			flags:       unix.MS_BIND | unix.MS_REC | unix.MS_NOSUID | unix.MS_NODIRATIME,
-			statfsFlags: unix.ST_NOATIME,
-			want:        unix.MS_NOATIME,
-			wantAttr:    unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NOATIME | unix.MOUNT_ATTR_NODIRATIME,
+			flags:       hostunix.MS_BIND | hostunix.MS_REC | hostunix.MS_NOSUID | hostunix.MS_NODIRATIME,
+			statfsFlags: hostunix.ST_NOATIME,
+			want:        hostunix.MS_NOATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_NOSUID | hostunix.MOUNT_ATTR_NOATIME | hostunix.MOUNT_ATTR_NODIRATIME,
 		},
 		{
 			name:        "strictatime replaces relatime",
-			flags:       unix.MS_STRICTATIME,
-			statfsFlags: unix.ST_RELATIME,
+			flags:       hostunix.MS_STRICTATIME,
+			statfsFlags: hostunix.ST_RELATIME,
 			want:        0,
-			wantAttr:    unix.MOUNT_ATTR_STRICTATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_STRICTATIME,
 		},
 		{
 			name:        "strictatime replaces noatime",
-			flags:       unix.MS_STRICTATIME,
-			statfsFlags: unix.ST_NOATIME,
+			flags:       hostunix.MS_STRICTATIME,
+			statfsFlags: hostunix.ST_NOATIME,
 			want:        0,
-			wantAttr:    unix.MOUNT_ATTR_STRICTATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_STRICTATIME,
 		},
 		{
 			name:        "relatime replaces noatime",
-			flags:       unix.MS_RELATIME,
-			statfsFlags: unix.ST_NOATIME,
+			flags:       hostunix.MS_RELATIME,
+			statfsFlags: hostunix.ST_NOATIME,
 			want:        0,
-			wantAttr:    unix.MOUNT_ATTR_RELATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_RELATIME,
 		},
 		{
 			name:        "noatime replaces relatime",
-			flags:       unix.MS_NOATIME,
-			statfsFlags: unix.ST_RELATIME,
+			flags:       hostunix.MS_NOATIME,
+			statfsFlags: hostunix.ST_RELATIME,
 			want:        0,
-			wantAttr:    unix.MOUNT_ATTR_NOATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_NOATIME,
 		},
 		{
 			name:        "other flags kept with explicit atime",
-			flags:       unix.MS_STRICTATIME,
-			statfsFlags: unix.ST_RDONLY | unix.ST_NOEXEC | unix.ST_NODEV | unix.ST_NODIRATIME | unix.ST_RELATIME,
-			want:        unix.MS_RDONLY | unix.MS_NOEXEC | unix.MS_NODEV | unix.MS_NODIRATIME,
-			wantAttr:    unix.MOUNT_ATTR_RDONLY | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NODIRATIME | unix.MOUNT_ATTR_STRICTATIME,
+			flags:       hostunix.MS_STRICTATIME,
+			statfsFlags: hostunix.ST_RDONLY | hostunix.ST_NOEXEC | hostunix.ST_NODEV | hostunix.ST_NODIRATIME | hostunix.ST_RELATIME,
+			want:        hostunix.MS_RDONLY | hostunix.MS_NOEXEC | hostunix.MS_NODEV | hostunix.MS_NODIRATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_RDONLY | hostunix.MOUNT_ATTR_NOEXEC | hostunix.MOUNT_ATTR_NODEV | hostunix.MOUNT_ATTR_NODIRATIME | hostunix.MOUNT_ATTR_STRICTATIME,
 		},
 		{
 			name:        "ST_NOSUID not kept",
-			statfsFlags: unix.ST_NOSUID,
-			want:        unix.MS_STRICTATIME,
-			wantAttr:    unix.MOUNT_ATTR_STRICTATIME,
+			statfsFlags: hostunix.ST_NOSUID,
+			want:        hostunix.MS_STRICTATIME,
+			wantAttr:    hostunix.MOUNT_ATTR_STRICTATIME,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,8 +335,8 @@ func TestLockedMountFlags(t *testing.T) {
 			if attrSet != tc.wantAttr {
 				t.Errorf("msFlagsToMountAttr(%#x) attrSet = %#x, want %#x", tc.flags|got, attrSet, tc.wantAttr)
 			}
-			if attrClr != unix.MOUNT_ATTR__ATIME {
-				t.Errorf("msFlagsToMountAttr(%#x) attrClr = %#x, want %#x", tc.flags|got, attrClr, unix.MOUNT_ATTR__ATIME)
+			if attrClr != hostunix.MOUNT_ATTR__ATIME {
+				t.Errorf("msFlagsToMountAttr(%#x) attrClr = %#x, want %#x", tc.flags|got, attrClr, hostunix.MOUNT_ATTR__ATIME)
 			}
 		})
 	}

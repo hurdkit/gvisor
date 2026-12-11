@@ -10,7 +10,8 @@ go_library(
     testonly = 1,
     srcs = [
         "perf.go",
-        "sh.go",
+        "sh_hurd.go",
+        "sh_linux.go",
         "testutil.go",
         "testutil_runfiles.go",
         "tree.go",
@@ -18,6 +19,7 @@ go_library(
     importpath = "gvisor.dev/gvisor/pkg/test/testutil",
     visibility = ["//:sandbox"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/rand",
         "//pkg/sync",
         "//runsc/config",
@@ -40,6 +42,6 @@ go_test(
     embed = [":testutil"],
     deps = [
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

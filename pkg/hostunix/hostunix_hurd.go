@@ -805,6 +805,22 @@ func Open(path string, mode int, perm uint32) (int, error) {
 	wantPath := mode&O_PATH != 0
 	flags := stripOPathSentinel(mode)
 	fd, err := syscall.Open(path, flags, perm)
+	if err != nil && !wantPath && flags&syscall.O_NOFOLLOW != 0 {
+		// Plain (non-O_PATH) opens: Hurd rejects O_NOFOLLOW opens of
+		// FIFOs with EACCES. Retry without NOFOLLOW only when Lstat
+		// proves the final component is a FIFO (never a symlink),
+		// preserving the caller's symlink rejection.
+		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
+			var nst Stat_t
+			if syscall.Lstat(path, &nst) == nil && nst.Mode&S_IFIFO != 0 {
+				// Return the retry's result verbatim: with no reader
+				// attached it fails ENXIO, which is the error a plain
+				// Linux WRONLY|NONBLOCK open reports. Surfacing the
+				// original EACCES would misreport the FIFO state.
+				return syscall.Open(path, flags&^syscall.O_NOFOLLOW, perm)
+			}
+		}
+	}
 	if err != nil && wantPath {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
 			return openVirtualSymlinkFD(func(st *Stat_t) error {
@@ -1772,19 +1788,25 @@ const (
 	SOL_PACKET               = 0x107
 	SO_RCVBUFFORCE           = 0x21
 	SO_SNDBUFFORCE           = 0x20
-	ST_NOATIME               = 0x0800
-	ST_NODEV                 = 0x0004
-	ST_NODIRATIME            = 0x1000
-	ST_NOEXEC                = 0x0008
-	ST_RDONLY                = 0x0001
-	ST_RELATIME              = 0x2000
-	SYS_PREADV2              = 327
-	SYS_PWRITEV2             = 328
-	SYS_SETGID               = 106
-	SYS_SETUID               = 105
-	SizeofUcred              = 12
-	WEXITED                  = 0x4
-	WNOWAIT                  = 0x1000000
+	// Linux statfs flag ring values (shared with the Linux twin):
+	// callers compare these against Statfs_t flags, and Hurd's
+	// StatfsFlags always returns 0, so no Hurd-native value leaks.
+	ST_MANDLOCK    = 0x0040
+	ST_NOATIME     = 0x0400
+	ST_NODEV       = 0x0004
+	ST_NODIRATIME  = 0x0800
+	ST_NOEXEC      = 0x0008
+	ST_NOSUID      = 0x0002
+	ST_RDONLY      = 0x0001
+	ST_RELATIME    = 0x1000
+	ST_SYNCHRONOUS = 0x0010
+	SYS_PREADV2    = 327
+	SYS_PWRITEV2   = 328
+	SYS_SETGID     = 106
+	SYS_SETUID     = 105
+	SizeofUcred    = 12
+	WEXITED        = 0x4
+	WNOWAIT        = 0x1000000
 )
 
 // --- Stub functions/types for Linux-only operations ---

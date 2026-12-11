@@ -1532,6 +1532,9 @@ const (
 	ST_NODEV                = unix.ST_NODEV
 	ST_NODIRATIME           = unix.ST_NODIRATIME
 	ST_NOEXEC               = unix.ST_NOEXEC
+	ST_NOSUID               = unix.ST_NOSUID
+	ST_MANDLOCK             = unix.ST_MANDLOCK
+	ST_SYNCHRONOUS          = unix.ST_SYNCHRONOUS
 	ST_RDONLY               = unix.ST_RDONLY
 	ST_RELATIME             = unix.ST_RELATIME
 	SizeofUcred             = unix.SizeofUcred

@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -86,11 +86,16 @@ func (p *perfControl) failLocked(err error) error {
 func openPerfFIFO(envVar, path string, flag int) (*os.File, os.FileInfo, error) {
 	// Use O_NONBLOCK so open never blocks (O_WRONLY fails immediately if perf is
 	// not listening), O_NOFOLLOW to reject symlinks, and O_NOCTTY so terminal
-	// devices cannot become this process's controlling terminal.
-	f, err := os.OpenFile(path, flag|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_NOCTTY, 0)
+	// devices cannot become this process's controlling terminal. Route
+	// through hostunix.Open: Hurd rejects O_NOFOLLOW opens of FIFOs with
+	// EACCES, and its fallback (retry without NOFOLLOW once Lstat proves
+	// the final component is a FIFO, not a symlink) preserves the
+	// symlink rejection the flag exists for while letting FIFOs open.
+	rawFD, err := hostunix.Open(path, flag|hostunix.O_NONBLOCK|hostunix.O_NOFOLLOW|hostunix.O_NOCTTY, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", envVar, err)
 	}
+	f := os.NewFile(uintptr(rawFD), path)
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()

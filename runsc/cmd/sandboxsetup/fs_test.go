@@ -18,17 +18,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
 
 func TestMain(m *testing.M) {
 	// Mounting an overlayfs requires root; re-execute in a user namespace
-	// where that is available, as the container tests do.
+	// where that is available, as the container tests do. Hurd has no
+	// namespaces and mounts are ENOSYS stubs, so the whole suite skips
+	// there (mountOverlay would skip per-test anyway as root).
+	if runtime.GOOS == "hurd" {
+		fmt.Fprintf(os.Stderr, "skipping sandboxsetup tests on Hurd (no mount substrate)\n")
+		os.Exit(0)
+	}
 	if err := specutils.MaybeRunAsRoot(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
 		os.Exit(123)
@@ -50,15 +57,15 @@ func mountOverlay(t *testing.T, dir string) string {
 		}
 	}
 	data := "lowerdir=" + lower + ",upperdir=" + upper + ",workdir=" + work
-	if err := unix.Mount("overlay", merged, "overlay", 0, data); err != nil {
+	if err := hostunix.Mount("overlay", merged, "overlay", 0, data); err != nil {
 		t.Skipf("cannot mount overlayfs: %v", err)
 	}
-	t.Cleanup(func() { unix.Unmount(merged, unix.MNT_DETACH) })
-	var statfs unix.Statfs_t
-	if err := unix.Statfs(merged, &statfs); err != nil {
+	t.Cleanup(func() { hostunix.Unmount(merged, hostunix.MNT_DETACH) })
+	var statfs hostunix.Statfs_t
+	if err := hostunix.Statfs(merged, &statfs); err != nil {
 		t.Fatalf("Statfs(%q): %v", merged, err)
 	}
-	if statfs.Type != unix.OVERLAYFS_SUPER_MAGIC {
+	if statfs.Type != hostunix.OVERLAYFS_SUPER_MAGIC {
 		t.Skipf("overlayfs at %q reports filesystem type %#x, want OVERLAYFS_SUPER_MAGIC", merged, statfs.Type)
 	}
 	return merged

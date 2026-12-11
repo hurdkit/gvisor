@@ -20,10 +20,10 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/sentry"
 	"gvisor.dev/gvisor/pkg/bpf"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -82,7 +82,7 @@ var (
 				DefaultAction: specs.ActErrno,
 			},
 			input:    testInput(nativeArchAuditNo, "read", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "deny_arch",
@@ -126,7 +126,7 @@ var (
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "getcwd", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "match_name_trace",
@@ -149,7 +149,7 @@ var (
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "write", nil),
-			expected: uint32(linux.SECCOMP_RET_TRACE.WithReturnCode(uint16(unix.EPERM))),
+			expected: uint32(linux.SECCOMP_RET_TRACE.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "match_name_log",
@@ -259,7 +259,7 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index: 0,
-								Value: unix.CLONE_FS,
+								Value: linux.CLONE_FS,
 								Op:    specs.OpEqualTo,
 							},
 						},
@@ -267,8 +267,8 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{unix.CLONE_FS}),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{linux.CLONE_FS}),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "match_args_or",
@@ -282,12 +282,12 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index: 0,
-								Value: unix.CLONE_FS,
+								Value: linux.CLONE_FS,
 								Op:    specs.OpEqualTo,
 							},
 							{
 								Index: 0,
-								Value: unix.CLONE_VM,
+								Value: linux.CLONE_VM,
 								Op:    specs.OpEqualTo,
 							},
 						},
@@ -295,8 +295,8 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{unix.CLONE_FS}),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{linux.CLONE_FS}),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "match_args_and",
@@ -310,12 +310,12 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index: 1,
-								Value: unix.SOL_SOCKET,
+								Value: linux.SOL_SOCKET,
 								Op:    specs.OpEqualTo,
 							},
 							{
 								Index: 2,
-								Value: unix.SO_PEERCRED,
+								Value: linux.SO_PEERCRED,
 								Op:    specs.OpEqualTo,
 							},
 						},
@@ -323,8 +323,8 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "getsockopt", &[6]uint64{0, unix.SOL_SOCKET, unix.SO_PEERCRED}),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			input:    testInput(nativeArchAuditNo, "getsockopt", &[6]uint64{0, linux.SOL_SOCKET, linux.SO_PEERCRED}),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "no_match_args_and",
@@ -338,12 +338,12 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index: 1,
-								Value: unix.SOL_SOCKET,
+								Value: linux.SOL_SOCKET,
 								Op:    specs.OpEqualTo,
 							},
 							{
 								Index: 2,
-								Value: unix.SO_PEERCRED,
+								Value: linux.SO_PEERCRED,
 								Op:    specs.OpEqualTo,
 							},
 						},
@@ -351,7 +351,7 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "getsockopt", &[6]uint64{0, unix.SOL_SOCKET}),
+			input:    testInput(nativeArchAuditNo, "getsockopt", &[6]uint64{0, linux.SOL_SOCKET}),
 			expected: uint32(linux.SECCOMP_RET_ALLOW),
 		},
 		{
@@ -366,7 +366,7 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index: 0,
-								Value: unix.CLONE_FS,
+								Value: linux.CLONE_FS,
 								Op:    specs.OpEqualTo,
 							},
 						},
@@ -374,7 +374,7 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{unix.CLONE_VM}),
+			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{linux.CLONE_VM}),
 			expected: uint32(linux.SECCOMP_RET_ALLOW),
 		},
 		{
@@ -389,8 +389,8 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index:    0,
-								Value:    unix.CLONE_FS,
-								ValueTwo: unix.CLONE_FS,
+								Value:    linux.CLONE_FS,
+								ValueTwo: linux.CLONE_FS,
 								Op:       specs.OpMaskedEqual,
 							},
 						},
@@ -398,8 +398,8 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{unix.CLONE_FS | unix.CLONE_VM}),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{linux.CLONE_FS | linux.CLONE_VM}),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "OpMaskedEqual (no match)",
@@ -413,8 +413,8 @@ var (
 						Args: []specs.LinuxSeccompArg{
 							{
 								Index:    0,
-								Value:    unix.CLONE_FS | unix.CLONE_VM,
-								ValueTwo: unix.CLONE_FS | unix.CLONE_VM,
+								Value:    linux.CLONE_FS | linux.CLONE_VM,
+								ValueTwo: linux.CLONE_FS | linux.CLONE_VM,
 								Op:       specs.OpMaskedEqual,
 							},
 						},
@@ -422,7 +422,7 @@ var (
 					},
 				},
 			},
-			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{unix.CLONE_FS}),
+			input:    testInput(nativeArchAuditNo, "clone", &[6]uint64{linux.CLONE_FS}),
 			expected: uint32(linux.SECCOMP_RET_ALLOW),
 		},
 		{
@@ -455,10 +455,10 @@ var (
 			name: "default_errno_ret",
 			config: specs.LinuxSeccomp{
 				DefaultAction:   specs.ActErrno,
-				DefaultErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+				DefaultErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 			},
 			input:    testInput(nativeArchAuditNo, "read", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.ENOSYS))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.ENOSYS.Errno()))),
 		},
 		{
 			// errnoRet: 0 is distinct from an unset errnoRet: it means
@@ -477,7 +477,7 @@ var (
 			name: "default_errno_ret_ignored_for_allow",
 			config: specs.LinuxSeccomp{
 				DefaultAction:   specs.ActAllow,
-				DefaultErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+				DefaultErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 			},
 			input:    testInput(nativeArchAuditNo, "read", nil),
 			expected: uint32(linux.SECCOMP_RET_ALLOW),
@@ -487,7 +487,7 @@ var (
 			name: "default_errno_ret_ignored_for_kill",
 			config: specs.LinuxSeccomp{
 				DefaultAction:   specs.ActKill,
-				DefaultErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+				DefaultErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 			},
 			input:    testInput(nativeArchAuditNo, "read", nil),
 			expected: uint32(linux.SECCOMP_RET_KILL_THREAD),
@@ -503,7 +503,7 @@ var (
 					{
 						Names:    []string{"clone3"},
 						Action:   specs.ActErrno,
-						ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+						ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 					},
 					{
 						// No ErrnoRet: must fall back to EPERM, not
@@ -514,7 +514,7 @@ var (
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "clone3", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.ENOSYS))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.ENOSYS.Errno()))),
 		},
 		{
 			// Same profile as match_name_errno_ret: proves errnoRet is
@@ -526,7 +526,7 @@ var (
 					{
 						Names:    []string{"clone3"},
 						Action:   specs.ActErrno,
-						ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+						ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 					},
 					{
 						Names:  []string{"getcwd"},
@@ -535,7 +535,7 @@ var (
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "getcwd", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 		{
 			name: "match_name_errno_ret_zero",
@@ -560,12 +560,12 @@ var (
 					{
 						Names:    []string{"write"},
 						Action:   specs.ActTrace,
-						ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+						ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 					},
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "write", nil),
-			expected: uint32(linux.SECCOMP_RET_TRACE.WithReturnCode(uint16(unix.ENOSYS))),
+			expected: uint32(linux.SECCOMP_RET_TRACE.WithReturnCode(uint16(linuxerr.ENOSYS.Errno()))),
 		},
 		{
 			// errnoRet is meaningless for SCMP_ACT_ALLOW; applying it anyway
@@ -577,7 +577,7 @@ var (
 					{
 						Names:    []string{"getcwd"},
 						Action:   specs.ActAllow,
-						ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+						ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 					},
 				},
 			},
@@ -593,7 +593,7 @@ var (
 					{
 						Names:    []string{"getcwd"},
 						Action:   specs.ActTrap,
-						ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+						ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 					},
 				},
 			},
@@ -642,7 +642,7 @@ var (
 			name: "default_errno_ret_does_not_leak_to_rules",
 			config: specs.LinuxSeccomp{
 				DefaultAction:   specs.ActAllow,
-				DefaultErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+				DefaultErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 				Syscalls: []specs.LinuxSyscall{
 					{
 						Names:  []string{"getcwd"},
@@ -651,7 +651,7 @@ var (
 				},
 			},
 			input:    testInput(nativeArchAuditNo, "getcwd", nil),
-			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(unix.EPERM))),
+			expected: uint32(linux.SECCOMP_RET_ERRNO.WithReturnCode(uint16(linuxerr.EPERM.Errno()))),
 		},
 	}
 )
@@ -795,7 +795,7 @@ var orderingTests = []struct {
 		name: "args_only_other_action",
 		config: specs.LinuxSeccomp{
 			DefaultAction:   specs.ActErrno,
-			DefaultErrnoRet: errnoRetPtr(uint(unix.ENOSYS)),
+			DefaultErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())),
 			Syscalls: []specs.LinuxSyscall{
 				{Names: []string{"clone"}, Action: specs.ActAllow, Args: []specs.LinuxSeccompArg{{Index: 0, Value: 0x7e020000, Op: specs.OpMaskedEqual}}},
 				{Names: []string{"socket"}, Action: specs.ActLog, Args: []specs.LinuxSeccompArg{{Index: 0, Value: 16, Op: specs.OpNotEqual}, {Index: 2, Value: 9, Op: specs.OpLessThan}}},
@@ -852,7 +852,7 @@ var orderingTests = []struct {
 		config: specs.LinuxSeccomp{
 			DefaultAction: specs.ActErrno,
 			Syscalls: []specs.LinuxSyscall{
-				{Names: []string{"personality"}, Action: specs.ActErrno, ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)), Args: []specs.LinuxSeccompArg{{Index: 0, Value: 8, Op: specs.OpEqualTo}}},
+				{Names: []string{"personality"}, Action: specs.ActErrno, ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())), Args: []specs.LinuxSeccompArg{{Index: 0, Value: 8, Op: specs.OpEqualTo}}},
 			},
 		},
 		argDependent: []string{"personality"},
@@ -862,7 +862,7 @@ var orderingTests = []struct {
 		config: specs.LinuxSeccomp{
 			DefaultAction: specs.ActErrno,
 			Syscalls: []specs.LinuxSyscall{
-				{Names: []string{"personality"}, Action: specs.ActErrno, ErrnoRet: errnoRetPtr(uint(unix.ENOSYS)), Args: []specs.LinuxSeccompArg{{Index: 0, Value: 8, Op: specs.OpEqualTo}}},
+				{Names: []string{"personality"}, Action: specs.ActErrno, ErrnoRet: errnoRetPtr(uint(linuxerr.ENOSYS.Errno())), Args: []specs.LinuxSeccompArg{{Index: 0, Value: 8, Op: specs.OpEqualTo}}},
 				// A name that is present twice has the same result as a name
 				// that is present once.
 				{Names: []string{"personality", "personality"}, Action: specs.ActErrno},
@@ -1014,7 +1014,7 @@ func TestRandomFilterMatchesFullProgram(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	names := []string{"read", "write", "personality", "clone", "not_a_syscall"}
 	actions := []specs.LinuxSeccompAction{specs.ActKill, specs.ActKillProcess, specs.ActTrap, specs.ActErrno, specs.ActTrace, specs.ActLog, specs.ActAllow}
-	errnoRets := []*uint{nil, errnoRetPtr(0), errnoRetPtr(uint(unix.EPERM)), errnoRetPtr(uint(unix.ENOSYS))}
+	errnoRets := []*uint{nil, errnoRetPtr(0), errnoRetPtr(uint(linuxerr.EPERM.Errno())), errnoRetPtr(uint(linuxerr.ENOSYS.Errno()))}
 	ops := []specs.LinuxSeccompOperator{specs.OpEqualTo, specs.OpNotEqual, specs.OpGreaterThan, specs.OpGreaterEqual, specs.OpLessThan, specs.OpLessEqual, specs.OpMaskedEqual}
 	values := []uint64{0, 1, 2, 3}
 	sysnos := []int32{-1, sentry.MaxSyscallNum + 1}

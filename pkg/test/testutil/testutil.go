@@ -40,7 +40,7 @@ import (
 
 	"github.com/cenkalti/backoff"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -291,11 +291,11 @@ func TestConfig(t *testing.T) *config.Config {
 }
 
 func isCgroupV2() bool {
-	var st unix.Statfs_t
-	if err := unix.Statfs("/sys/fs/cgroup", &st); err != nil {
+	var st hostunix.Statfs_t
+	if err := hostunix.Statfs("/sys/fs/cgroup", &st); err != nil {
 		return false
 	}
-	return st.Type == unix.CGROUP2_SUPER_MAGIC
+	return st.Type == hostunix.CGROUP2_SUPER_MAGIC
 }
 
 // ConfigForBenchmark returns the default configuration to use in benchmarks.
@@ -646,7 +646,7 @@ func (r *Reaper) Start() {
 	}
 
 	r.ch = make(chan os.Signal, 1)
-	signal.Notify(r.ch, unix.SIGCHLD)
+	signal.Notify(r.ch, hostunix.SIGCHLD)
 
 	go func() {
 		for {
@@ -674,7 +674,7 @@ func reapChildren() {
 
 	if len(owned) == 0 {
 		for {
-			cpid, _ := unix.Wait4(-1, nil, unix.WNOHANG, nil)
+			cpid, _ := hostunix.Wait4(-1, nil, hostunix.WNOHANG, nil)
 			if cpid < 1 {
 				return
 			}
@@ -684,7 +684,7 @@ func reapChildren() {
 	// Reap the others one at a time.
 	for _, pid := range childPIDs() {
 		if _, ok := owned[pid]; !ok {
-			unix.Wait4(pid, nil, unix.WNOHANG, nil)
+			hostunix.Wait4(pid, nil, hostunix.WNOHANG, nil)
 		}
 	}
 }

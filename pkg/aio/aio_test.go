@@ -21,9 +21,9 @@ import (
 	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/bitmap"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/rand"
 )
 
@@ -114,7 +114,7 @@ func testReadv(t *testing.T, newQueue func(cap int) (Queue, error)) {
 	}
 	defer q.Destroy()
 	qavail := q.Cap()
-	iovecsData := make([][2]unix.Iovec, qavail)
+	iovecsData := make([][2]hostunix.Iovec, qavail)
 	iovecsBusy := bitmap.New(uint32(qavail))
 	off := int64(0)
 	fd := int32(testFile.Fd())
@@ -242,7 +242,7 @@ func testWritev(t *testing.T, newQueue func(cap int) (Queue, error)) {
 	}
 	defer q.Destroy()
 	qavail := q.Cap()
-	iovecsData := make([][2]unix.Iovec, qavail)
+	iovecsData := make([][2]hostunix.Iovec, qavail)
 	iovecsBusy := bitmap.New(uint32(qavail))
 	off := int64(0)
 	fd := int32(testFile.Fd())

@@ -35,6 +35,7 @@ go_test(
         "//pkg/bitmap",
         "//pkg/gomaxprocs",
         "//pkg/rand",
+        "//pkg/hostunix:hostunix",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )
