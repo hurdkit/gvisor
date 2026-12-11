@@ -80,6 +80,9 @@ func IgnoreChildStop() error {
 // ABI, not SA_SIGINFO, because glibc-hurd sigreturn ignores
 // ucontext_t modifications (see hurd_replace_handler).
 func ReplaceSignalHandler(sig hostunix.Signal, handler uintptr, previous *uintptr) error {
+	if previous == nil {
+		return errors.New("previous handler pointer is nil")
+	}
 	var prev unsafe.Pointer
 	r := C.hurd_replace_handler(C.int(sig), unsafe.Pointer(handler), &prev)
 	if r != 0 {
