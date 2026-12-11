@@ -34,7 +34,7 @@ go_test(
     deps = [
         "//pkg/abi/linux",
         "//pkg/hostarch",
+        "//pkg/hostunix:hostunix",
         "//pkg/sentry/arch",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

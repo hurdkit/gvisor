@@ -22,11 +22,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	controlserver "gvisor.dev/gvisor/pkg/control/server"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/urpc"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/cgroup"
@@ -487,9 +488,9 @@ func TestRootfsUpperTarFlags(t *testing.T) {
 
 	if f, err := os.OpenFile(symlinkPath, rootfsUpperTarFlags(symlinkPath), 0644); err == nil {
 		f.Close()
-		t.Fatalf("os.OpenFile(%q, rootfsUpperTarFlags) error = nil, want %v", symlinkPath, unix.ELOOP)
-	} else if !errors.Is(err, unix.ELOOP) {
-		t.Errorf("os.OpenFile(%q, rootfsUpperTarFlags) error = %v, want %v", symlinkPath, err, unix.ELOOP)
+		t.Fatalf("os.OpenFile(%q, rootfsUpperTarFlags) error = nil, want %v", symlinkPath, hostunix.ELOOP)
+	} else if !errors.Is(err, hostunix.ELOOP) && !errors.Is(err, syscall.ELOOP) {
+		t.Errorf("os.OpenFile(%q, rootfsUpperTarFlags) error = %v, want %v", symlinkPath, err, hostunix.ELOOP)
 	}
 
 	f, err := os.OpenFile(targetPath, rootfsUpperTarFlags(targetPath), 0644)
@@ -498,12 +499,16 @@ func TestRootfsUpperTarFlags(t *testing.T) {
 	}
 	defer f.Close()
 
-	procFDPath := fmt.Sprintf("/proc/self/fd/%d", f.Fd())
-	dupFile, err := os.OpenFile(procFDPath, rootfsUpperTarFlags(procFDPath), 0644)
-	if err != nil {
-		t.Fatalf("os.OpenFile(%q, rootfsUpperTarFlags) error = %v, want nil", procFDPath, err)
+	// Hurd has no /proc/self/fd, so the magical-FD reopen cannot be
+	// exercised there; the flag logic itself is covered below.
+	if runtime.GOOS != "hurd" {
+		procFDPath := fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+		dupFile, err := os.OpenFile(procFDPath, rootfsUpperTarFlags(procFDPath), 0644)
+		if err != nil {
+			t.Fatalf("os.OpenFile(%q, rootfsUpperTarFlags) error = %v, want nil", procFDPath, err)
+		}
+		dupFile.Close()
 	}
-	dupFile.Close()
 
 	for _, tc := range []struct {
 		path string
@@ -530,14 +535,14 @@ func TestOpenReadOnlyTree(t *testing.T) {
 		t.Fatalf("os.WriteFile failed: %v", err)
 	}
 	treeFD, err := openReadOnlyTree(dir)
-	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOSYS) {
+	if errors.Is(err, hostunix.EPERM) || errors.Is(err, hostunix.ENOSYS) {
 		t.Skipf("openReadOnlyTree needs CAP_SYS_ADMIN and Linux 5.12: %v", err)
 	}
 	if err != nil {
 		t.Fatalf("openReadOnlyTree failed: %v", err)
 	}
-	defer unix.Close(treeFD)
-	f, err := openCheckpointFile(treeFD, dir, name, unix.O_RDONLY)
+	defer hostunix.Close(treeFD)
+	f, err := openCheckpointFile(treeFD, dir, name, hostunix.O_RDONLY)
 	if err != nil {
 		t.Fatalf("open through the read-only tree failed: %v", err)
 	}
@@ -548,20 +553,20 @@ func TestOpenReadOnlyTree(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..", filepath.Base(dir), name), filepath.Join(dir, "escape")); err != nil {
 		t.Fatalf("os.Symlink failed: %v", err)
 	}
-	if ef, err := openCheckpointFile(treeFD, dir, "escape", unix.O_RDONLY); err == nil {
+	if ef, err := openCheckpointFile(treeFD, dir, "escape", hostunix.O_RDONLY); err == nil {
 		ef.Close()
 		t.Errorf("open through a symlink leaving the directory succeeded, want EXDEV")
-	} else if !errors.Is(err, unix.EXDEV) {
+	} else if !errors.Is(err, hostunix.EXDEV) {
 		t.Errorf("open through a symlink leaving the directory failed with %v, want EXDEV", err)
 	}
 
 	// The file can not be reopened for writing through any path.
-	for _, flags := range []int{unix.O_WRONLY, unix.O_RDWR} {
-		wfd, err := unix.Open(fmt.Sprintf("/proc/self/fd/%d", fd), flags|unix.O_CLOEXEC, 0)
+	for _, flags := range []int{hostunix.O_WRONLY, hostunix.O_RDWR} {
+		wfd, err := hostunix.Open(fmt.Sprintf("/proc/self/fd/%d", fd), flags|hostunix.O_CLOEXEC, 0)
 		if err == nil {
-			unix.Close(wfd)
+			hostunix.Close(wfd)
 			t.Errorf("reopening with flags %#x succeeded, want EROFS", flags)
-		} else if !errors.Is(err, unix.EROFS) {
+		} else if !errors.Is(err, hostunix.EROFS) {
 			t.Errorf("reopening with flags %#x failed with %v, want EROFS", flags, err)
 		}
 	}

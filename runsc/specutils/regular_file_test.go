@@ -110,9 +110,9 @@ func TestOpenAndTruncateRegularFile(t *testing.T) {
 				t.Fatalf("OpenAndTruncateRegularFile(%q) failed: %v", path, err)
 			}
 			defer func() { _ = f.Close() }()
-			flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0)
+			flags, err := hostunix.FcntlInt(f.Fd(), hostunix.F_GETFL, 0)
 			if err != nil {
-				t.Fatalf("unix.FcntlInt(F_GETFL) failed: %v", err)
+				t.Fatalf("hostunix.FcntlInt(F_GETFL) failed: %v", err)
 			}
 			if flags&hostunix.O_NONBLOCK != 0 {
 				t.Errorf("file status flags = %#x, want O_NONBLOCK cleared", flags)

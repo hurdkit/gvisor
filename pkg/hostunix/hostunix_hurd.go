@@ -215,7 +215,7 @@ const (
 	O_DIRECTORY    = syscall.O_DIRECTORY
 	O_NOFOLLOW_ANY = syscall.O_NOFOLLOW // Hurd has no NOFOLLOW_ANY; approximate loudly via flag value
 	O_PATH         = 1 << 30            // Hurd shim sentinel: no O_PATH in Hurd; Open/Openat strip it and add O_NOFOLLOW|O_RDONLY (path-only semantics approximated, see Open)
-	O_TMPFILE      = 0                  // Hurd has no O_TMPFILE
+	O_TMPFILE      = 1 << 29            // Hurd shim sentinel: no O_TMPFILE in Hurd; Open/Openat strip it (see stripOPathSentinel)
 	O_NOCTTY       = syscall.O_NOCTTY
 	O_LARGEFILE    = 0 // Hurd: no largefile split; always 64-bit off_t
 	O_DIRECT       = 0 // Hurd: no O_DIRECT flag (treated as unset)
@@ -849,6 +849,10 @@ func Open(path string, mode int, perm uint32) (int, error) {
 }
 
 func stripOPathSentinel(flags int) int {
+	// O_TMPFILE has no Hurd substrate; strip the sentinel so it never
+	// reaches the syscall (the open degrades to a plain named open;
+	// no production caller passes O_TMPFILE to Open today).
+	flags &^= O_TMPFILE
 	if flags&O_PATH == 0 {
 		return flags
 	}
@@ -1949,38 +1953,42 @@ const (
 	SYS_EXIT_GROUP          = 2130756804 // Hurd stub (unique)
 	SYS_FALLOCATE           = 2130757061 // Hurd stub (unique)
 	SYS_FCHMODAT            = 2130757318 // Hurd stub (unique)
-	SYS_FGETXATTR           = 2130757575 // Hurd stub (unique)
-	SYS_FLISTXATTR          = 2130757832 // Hurd stub (unique)
-	SYS_FREMOVEXATTR        = 2130758089 // Hurd stub (unique)
-	SYS_FSETXATTR           = 7
-	SYS_FSTATAT             = 2130758603 // Hurd stub (unique)
-	SYS_FSTATFS             = 2130758860 // Hurd stub (unique)
-	SYS_GETRANDOM           = 2130759117 // Hurd stub (unique)
-	SYS_LGETXATTR           = 2130759374 // Hurd stub (unique)
-	SYS_LLISTXATTR          = 12
-	SYS_LREMOVEXATTR        = 2130759888 // Hurd stub (unique)
-	SYS_LSETXATTR           = 2130760145 // Hurd stub (unique)
-	SYS_OPEN                = 2130760402 // Hurd stub (unique)
-	SYS_PREAD64             = 67
-	SYS_PWRITE64            = 68
-	SYS_RESTART_SYSCALL     = 2130761173 // Hurd stub (unique)
-	SYS_SETGROUPS           = 159
-	SYS_SETITIMER           = 103
-	SYS_SETREGID            = 143
-	SYS_SETREUID            = 145
-	SYS_SIGALTSTACK         = 2130762458 // Hurd stub (unique)
-	SYS_STATX               = 2130762715 // Hurd stub (unique)
-	SYS_TIME                = 2130762972 // Hurd stub (unique)
-	SYS_TIMER_CREATE        = 2130763229 // Hurd stub (unique)
-	SYS_TIMER_DELETE        = 111
-	SYS_TIMER_SETTIME       = 2130763743 // Hurd stub (unique)
-	SizeofOpenHow           = 24
-	TCP_KEEPCNT             = 0x6
-	TCP_KEEPIDLE            = 0x4
-	TCP_KEEPINTVL           = 0x5
-	TCP_NODELAY             = 0x1
-	TIOCINQ                 = 0x541b
-	TIOCOUTQ                = 0x5411
+	// fchmodat2 has no Hurd trap; the value only needs to be distinct
+	// within seccomp rule maps that never install on Hurd. It sits
+	// halfway to the next stub value to preserve uniqueness.
+	SYS_FCHMODAT2       = 2130757446 // Hurd stub (unique)
+	SYS_FGETXATTR       = 2130757575 // Hurd stub (unique)
+	SYS_FLISTXATTR      = 2130757832 // Hurd stub (unique)
+	SYS_FREMOVEXATTR    = 2130758089 // Hurd stub (unique)
+	SYS_FSETXATTR       = 7
+	SYS_FSTATAT         = 2130758603 // Hurd stub (unique)
+	SYS_FSTATFS         = 2130758860 // Hurd stub (unique)
+	SYS_GETRANDOM       = 2130759117 // Hurd stub (unique)
+	SYS_LGETXATTR       = 2130759374 // Hurd stub (unique)
+	SYS_LLISTXATTR      = 12
+	SYS_LREMOVEXATTR    = 2130759888 // Hurd stub (unique)
+	SYS_LSETXATTR       = 2130760145 // Hurd stub (unique)
+	SYS_OPEN            = 2130760402 // Hurd stub (unique)
+	SYS_PREAD64         = 67
+	SYS_PWRITE64        = 68
+	SYS_RESTART_SYSCALL = 2130761173 // Hurd stub (unique)
+	SYS_SETGROUPS       = 159
+	SYS_SETITIMER       = 103
+	SYS_SETREGID        = 143
+	SYS_SETREUID        = 145
+	SYS_SIGALTSTACK     = 2130762458 // Hurd stub (unique)
+	SYS_STATX           = 2130762715 // Hurd stub (unique)
+	SYS_TIME            = 2130762972 // Hurd stub (unique)
+	SYS_TIMER_CREATE    = 2130763229 // Hurd stub (unique)
+	SYS_TIMER_DELETE    = 111
+	SYS_TIMER_SETTIME   = 2130763743 // Hurd stub (unique)
+	SizeofOpenHow       = 24
+	TCP_KEEPCNT         = 0x6
+	TCP_KEEPIDLE        = 0x4
+	TCP_KEEPINTVL       = 0x5
+	TCP_NODELAY         = 0x1
+	TIOCINQ             = 0x541b
+	TIOCOUTQ            = 0x5411
 )
 
 const UTIME_OMIT = 0x3fffffff
@@ -2185,7 +2193,7 @@ const (
 	EPOLL_CTL_ADD   = 1
 	EPOLL_CTL_DEL   = 2
 	EPOLL_CTL_MOD   = 3
-	O_DSYNC         = 0x10000 // Hurd: approximated; Open strips unknown? Hurd oflags: O_DSYNC bit may collide; defined for compile, Open passes through (glibc ignores unknown high bits? verify: Hurd open validates flags?).
+	O_DSYNC         = syscall.O_DSYNC
 )
 
 func GetsockoptString(fd int, level int, optname int) (string, error) {
@@ -2250,6 +2258,7 @@ func Tgkill(tgid int, tid int, sig Signal) error { return ENOSYS }
 
 // Ptrace/netlink constants (Linux values; operations ENOSYS on Hurd).
 const (
+	IFA_F_NODAD           = 0x2
 	IFLA_ADDRESS          = 13
 	IFLA_IFNAME           = 3
 	IFLA_LINK             = 5

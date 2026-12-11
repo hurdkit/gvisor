@@ -20,21 +20,21 @@ package config
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func TestCgoThreadClone(t *testing.T) {
 	// musl pthread_create supplies TID and TLS pointers in both supported ABIs.
-	const pthreadFlags = unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES |
-		unix.CLONE_SIGHAND | unix.CLONE_THREAD | unix.CLONE_SYSVSEM |
-		unix.CLONE_SETTLS | unix.CLONE_PARENT_SETTID |
-		unix.CLONE_CHILD_CLEARTID | unix.CLONE_DETACHED
-	goFlags := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES |
-		unix.CLONE_SIGHAND | unix.CLONE_THREAD | unix.CLONE_SYSVSEM)
+	const pthreadFlags = hostunix.CLONE_VM | hostunix.CLONE_FS | hostunix.CLONE_FILES |
+		hostunix.CLONE_SIGHAND | hostunix.CLONE_THREAD | hostunix.CLONE_SYSVSEM |
+		hostunix.CLONE_SETTLS | hostunix.CLONE_PARENT_SETTID |
+		hostunix.CLONE_CHILD_CLEARTID | hostunix.CLONE_DETACHED
+	goFlags := uint64(hostunix.CLONE_VM | hostunix.CLONE_FS | hostunix.CLONE_FILES |
+		hostunix.CLONE_SIGHAND | hostunix.CLONE_THREAD | hostunix.CLONE_SYSVSEM)
 	if seccomp.LINUX_AUDIT_ARCH == linux.AUDIT_ARCH_X86_64 {
-		goFlags |= unix.CLONE_SETTLS
+		goFlags |= hostunix.CLONE_SETTLS
 	}
 	for _, cgo := range []bool{false, true} {
 		compiled := compileFilter(t, Options{CgoEnabled: cgo})
@@ -45,11 +45,11 @@ func TestCgoThreadClone(t *testing.T) {
 		}{
 			{"Go thread", [6]uint64{goFlags, 0x1000}, true},
 			{"pthread", [6]uint64{pthreadFlags, 0x1000, 0x2000, 0x3000, 0x4000}, cgo},
-			{"process", [6]uint64{pthreadFlags &^ unix.CLONE_THREAD, 0x1000, 0x2000, 0x3000, 0x4000}, false},
-			{"namespace", [6]uint64{pthreadFlags | unix.CLONE_NEWUSER, 0x1000, 0x2000, 0x3000, 0x4000}, false},
-			{"exit signal", [6]uint64{pthreadFlags | uint64(unix.SIGCHLD), 0x1000, 0x2000, 0x3000, 0x4000}, false},
+			{"process", [6]uint64{pthreadFlags &^ hostunix.CLONE_THREAD, 0x1000, 0x2000, 0x3000, 0x4000}, false},
+			{"namespace", [6]uint64{pthreadFlags | hostunix.CLONE_NEWUSER, 0x1000, 0x2000, 0x3000, 0x4000}, false},
+			{"exit signal", [6]uint64{pthreadFlags | uint64(hostunix.SIGCHLD), 0x1000, 0x2000, 0x3000, 0x4000}, false},
 		} {
-			if allowed := filterAllows(t, compiled, unix.SYS_CLONE, tc.args); allowed != tc.allowed {
+			if allowed := filterAllows(t, compiled, hostunix.SYS_CLONE, tc.args); allowed != tc.allowed {
 				t.Errorf("cgo=%t %s: allowed=%t, want %t", cgo, tc.name, allowed, tc.allowed)
 			}
 		}

@@ -20,8 +20,9 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/runsc/config"
@@ -49,10 +50,10 @@ func runFilter(t *testing.T, f *kernel.SyscallFilter, sysno uintptr) uint32 {
 
 func TestOCISeccompFilterCache(t *testing.T) {
 	conf := &config.Config{OCISeccomp: true}
-	const (
-		allow = uint32(linux.SECCOMP_RET_ALLOW)
-		eperm = uint32(linux.SECCOMP_RET_ERRNO) | uint32(unix.EPERM)
-	)
+	const allow = uint32(linux.SECCOMP_RET_ALLOW)
+	// The filter returns the guest (Linux) errno number, not the
+	// host errno; on Hurd hostunix.EPERM is Mach-coded.
+	eperm := uint32(linux.SECCOMP_RET_ERRNO) | uint32(linuxerr.EPERM.Errno())
 
 	getpid1, err := buildOCISeccompFilter(conf, allowOnlySpec("getpid"))
 	if err != nil {
@@ -76,10 +77,10 @@ func TestOCISeccompFilterCache(t *testing.T) {
 		sysno uintptr
 		want  uint32
 	}{
-		{"getpid profile, getpid", getpid2, unix.SYS_GETPID, allow},
-		{"getpid profile, getppid", getpid2, unix.SYS_GETPPID, eperm},
-		{"getppid profile, getpid", getppid, unix.SYS_GETPID, eperm},
-		{"getppid profile, getppid", getppid, unix.SYS_GETPPID, allow},
+		{"getpid profile, getpid", getpid2, hostunix.SYS_GETPID, allow},
+		{"getpid profile, getppid", getpid2, hostunix.SYS_GETPPID, eperm},
+		{"getppid profile, getpid", getppid, hostunix.SYS_GETPID, eperm},
+		{"getppid profile, getppid", getppid, hostunix.SYS_GETPPID, allow},
 	} {
 		if got := runFilter(t, tc.f, tc.sysno); got != tc.want {
 			t.Errorf("%s: got %#x, want %#x", tc.name, got, tc.want)

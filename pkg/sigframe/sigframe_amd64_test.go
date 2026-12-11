@@ -20,21 +20,28 @@ package sigframe
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"runtime"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
 
 func TestUserSignalHandler(t *testing.T) {
-	addr, _, errno := unix.Syscall6(unix.SYS_MMAP, 0, hostarch.PageSize*4, uintptr(unix.PROT_READ|unix.PROT_WRITE),
-		uintptr(unix.MAP_PRIVATE|unix.MAP_ANONYMOUS),
+	if runtime.GOOS == "hurd" {
+		// CallWithSignalFrame needs rt_sigprocmask/sigreturn, which
+		// have no Hurd substrate; the Hurd twin returns ENOSYS.
+		t.Skip("signal frames unsupported on Hurd")
+	}
+	addr, _, errno := hostunix.Syscall6(hostunix.SYS_MMAP, 0, hostarch.PageSize*4, uintptr(hostunix.PROT_READ|hostunix.PROT_WRITE),
+		uintptr(hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS),
 		0, 0)
 	if errno != 0 {
 		t.Fatalf("mmap failed: %v", errno)
 	}
 	t.Cleanup(func() {
-		if _, _, errno := unix.Syscall(unix.SYS_MUNMAP, addr, hostarch.PageSize*4, 0); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_MUNMAP, addr, hostarch.PageSize*4, 0); errno != 0 {
 			t.Errorf("munmap failed: %v", errno)
 		}
 	})
@@ -49,14 +56,17 @@ func TestUserSignalHandler(t *testing.T) {
 }
 
 func BenchmarkUserSigHandler(b *testing.B) {
-	addr, _, errno := unix.Syscall6(unix.SYS_MMAP, 0, hostarch.PageSize*4, uintptr(unix.PROT_READ|unix.PROT_WRITE),
-		uintptr(unix.MAP_PRIVATE|unix.MAP_ANONYMOUS),
+	if runtime.GOOS == "hurd" {
+		b.Skip("signal frames unsupported on Hurd")
+	}
+	addr, _, errno := hostunix.Syscall6(hostunix.SYS_MMAP, 0, hostarch.PageSize*4, uintptr(hostunix.PROT_READ|hostunix.PROT_WRITE),
+		uintptr(hostunix.MAP_PRIVATE|hostunix.MAP_ANONYMOUS),
 		0, 0)
 	if errno != 0 {
 		b.Fatalf("mmap failed: %v", errno)
 	}
 	b.Cleanup(func() {
-		if _, _, errno := unix.Syscall(unix.SYS_MUNMAP, addr, hostarch.PageSize*4, 0); errno != 0 {
+		if _, _, errno := hostunix.Syscall(hostunix.SYS_MUNMAP, addr, hostarch.PageSize*4, 0); errno != 0 {
 			b.Errorf("munmap failed: %v", errno)
 		}
 	})

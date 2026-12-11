@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+// +build linux
+
 package sandbox
 
 import (
@@ -27,7 +30,7 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/config"
@@ -164,6 +167,11 @@ func requireRoot(t *testing.T) {
 
 func setupTestNamespace(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS == "hurd" {
+		// Hurd has no network namespaces: /proc/thread-self/ns/net is
+		// absent and Unshare/Setns are ENOSYS stubs.
+		t.Skip("network namespaces unsupported on Hurd")
+	}
 
 	// Network namespaces are per-thread. Pin before saving or changing one.
 	runtime.LockOSThread()
@@ -173,19 +181,19 @@ func setupTestNamespace(t *testing.T) {
 			runtime.UnlockOSThread()
 		}
 	})
-	origNs, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY, 0)
+	origNs, err := hostunix.Open("/proc/thread-self/ns/net", hostunix.O_RDONLY, 0)
 	if err != nil {
 		t.Fatalf("Failed to get current netns: %v", err)
 	}
 
-	t.Cleanup(func() { unix.Close(origNs) })
+	t.Cleanup(func() { hostunix.Close(origNs) })
 
-	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+	if err := hostunix.Unshare(hostunix.CLONE_NEWNET); err != nil {
 		t.Fatalf("Failed to unshare netns: %v", err)
 	}
 
 	t.Cleanup(func() {
-		if err := unix.Setns(origNs, unix.CLONE_NEWNET); err != nil {
+		if err := hostunix.Setns(origNs, hostunix.CLONE_NEWNET); err != nil {
 			// Let the test goroutine exit with the thread locked rather than
 			// returning a thread in the wrong namespace to the runtime.
 			restoreFailed = true
@@ -289,7 +297,7 @@ func setupLoopback(t *testing.T) {
 	err = netlink.AddrAdd(loLink, &netlink.Addr{
 		IPNet: &net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
 	})
-	if err != nil && err != unix.EEXIST {
+	if err != nil && err != hostunix.EEXIST {
 		t.Fatalf("Failed to add address to lo: %v", err)
 	}
 }
@@ -471,7 +479,7 @@ func TestCollectLinksAndRoutes_RDMAExclusion(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parsing %s: %v", cidr, err)
 			}
-			addr.Flags = unix.IFA_F_NODAD
+			addr.Flags = hostunix.IFA_F_NODAD
 			if err := netlink.AddrAdd(link, addr); err != nil {
 				t.Fatalf("adding %s to %s: %v", cidr, iface.name, err)
 			}
@@ -480,10 +488,10 @@ func TestCollectLinksAndRoutes_RDMAExclusion(t *testing.T) {
 
 	rdmaDevice := fmt.Sprintf("rxe_%x", time.Now().UnixNano())
 	if err := netlink.RdmaLinkAdd(rdmaDevice, "rxe", "rdmatest0"); err != nil {
-		if errors.Is(err, unix.EPROTONOSUPPORT) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOENT) {
+		if errors.Is(err, hostunix.EPROTONOSUPPORT) || errors.Is(err, hostunix.EOPNOTSUPP) || errors.Is(err, hostunix.ENOENT) {
 			t.Skipf("RXE is unavailable: %v", err)
 		}
-		if errors.Is(err, unix.EINVAL) {
+		if errors.Is(err, hostunix.EINVAL) {
 			if _, statErr := os.Stat("/sys/module/rdma_rxe"); os.IsNotExist(statErr) {
 				t.Skipf("RXE is unavailable: %v", err)
 			}
@@ -978,8 +986,8 @@ func TestStopNetgoferChildExitsWithinGracePeriod(t *testing.T) {
 	if got := s.NetgoferPid.Load(); got != 0 {
 		t.Errorf("s.NetgoferPid.Load() = %d, want 0", got)
 	}
-	if err := unix.Kill(pid, 0); err != unix.ESRCH {
-		t.Errorf("unix.Kill(%d, 0) = %v, want ESRCH (process should be reaped)", pid, err)
+	if err := hostunix.Kill(pid, 0); err != hostunix.ESRCH {
+		t.Errorf("hostunix.Kill(%d, 0) = %v, want ESRCH (process should be reaped)", pid, err)
 	}
 }
 
@@ -994,8 +1002,8 @@ func TestStopNetgoferChildKilledAfterGracePeriod(t *testing.T) {
 	if got := s.NetgoferPid.Load(); got != 0 {
 		t.Errorf("s.NetgoferPid.Load() = %d, want 0", got)
 	}
-	if err := unix.Kill(pid, 0); err != unix.ESRCH {
-		t.Errorf("unix.Kill(%d, 0) = %v, want ESRCH (process should have been killed and reaped)", pid, err)
+	if err := hostunix.Kill(pid, 0); err != hostunix.ESRCH {
+		t.Errorf("hostunix.Kill(%d, 0) = %v, want ESRCH (process should have been killed and reaped)", pid, err)
 	}
 }
 
@@ -1025,8 +1033,8 @@ func TestDialExternalUDS(t *testing.T) {
 	}
 	defer f.Close()
 
-	for _, opt := range []int{unix.SO_RCVBUF, unix.SO_SNDBUF} {
-		sz, err := unix.GetsockoptInt(int(f.Fd()), unix.SOL_SOCKET, opt)
+	for _, opt := range []int{hostunix.SO_RCVBUF, hostunix.SO_SNDBUF} {
+		sz, err := hostunix.GetsockoptInt(int(f.Fd()), hostunix.SOL_SOCKET, opt)
 		if err != nil {
 			t.Fatalf("GetsockoptInt(%d) failed: %v", opt, err)
 		}
@@ -1112,7 +1120,7 @@ func TestDialExternalUDSRejectsStreamPeer(t *testing.T) {
 		_ = f.Close()
 		t.Fatalf("dialExternalUDS(%q) succeeded against a SOCK_STREAM listener, want error", path)
 	}
-	if !errors.Is(err, unix.EPROTOTYPE) {
+	if !errors.Is(err, hostunix.EPROTOTYPE) {
 		t.Errorf("dialExternalUDS(%q) = %v, want EPROTOTYPE", path, err)
 	}
 }
@@ -1124,7 +1132,7 @@ func TestDialExternalUDSMissingPath(t *testing.T) {
 		_ = f.Close()
 		t.Fatalf("dialExternalUDS(%q) succeeded for a nonexistent socket, want error", path)
 	}
-	if !errors.Is(err, unix.ENOENT) {
+	if !errors.Is(err, hostunix.ENOENT) {
 		t.Errorf("dialExternalUDS(%q) = %v, want ENOENT", path, err)
 	}
 }

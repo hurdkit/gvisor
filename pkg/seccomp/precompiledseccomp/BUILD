@@ -55,6 +55,6 @@ go_test(
         "//pkg/abi/linux",
         "//pkg/bpf",
         "//pkg/seccomp",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

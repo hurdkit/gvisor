@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	goferfilter "gvisor.dev/gvisor/runsc/gofer/filter"
 )
@@ -159,15 +159,15 @@ func TestRules(t *testing.T) {
 
 	// Check some allowed syscalls
 	allowed := []uintptr{
-		unix.SYS_READ,
-		unix.SYS_WRITE,
-		unix.SYS_RECVMMSG,
-		unix.SYS_SENDMMSG,
-		unix.SYS_CONNECT,
-		unix.SYS_EPOLL_CTL,
-		unix.SYS_MMAP,
-		unix.SYS_PREAD64,
-		unix.SYS_TGKILL,
+		hostunix.SYS_READ,
+		hostunix.SYS_WRITE,
+		hostunix.SYS_RECVMMSG,
+		hostunix.SYS_SENDMMSG,
+		hostunix.SYS_CONNECT,
+		hostunix.SYS_EPOLL_CTL,
+		hostunix.SYS_MMAP,
+		hostunix.SYS_PREAD64,
+		hostunix.SYS_TGKILL,
 	}
 	for _, sys := range allowed {
 		if !rules.Has(sys) {
@@ -180,15 +180,15 @@ func TestRules(t *testing.T) {
 	// goferfilter.InstrumentationFilters(), so skip any that it permits.
 	instrumentation := goferfilter.InstrumentationFilters()
 	denied := []uintptr{
-		unix.SYS_OPENAT,
-		unix.SYS_EXECVE,
-		unix.SYS_BIND,
-		unix.SYS_LISTEN,
-		unix.SYS_ACCEPT,
-		unix.SYS_RECVMSG,
-		unix.SYS_SENDMSG,
-		unix.SYS_PTRACE,
-		unix.SYS_MOUNT,
+		hostunix.SYS_OPENAT,
+		hostunix.SYS_EXECVE,
+		hostunix.SYS_BIND,
+		hostunix.SYS_LISTEN,
+		hostunix.SYS_ACCEPT,
+		hostunix.SYS_RECVMSG,
+		hostunix.SYS_SENDMSG,
+		hostunix.SYS_PTRACE,
+		hostunix.SYS_MOUNT,
 	}
 	for _, sys := range denied {
 		if instrumentation.Has(sys) {
@@ -202,18 +202,18 @@ func TestRules(t *testing.T) {
 	// Only proxy mode opens and configures sockets, and uses the fdbased
 	// endpoint for I/O.
 	proxyOnly := []uintptr{
-		unix.SYS_SOCKET,
-		unix.SYS_CONNECT,
-		unix.SYS_GETSOCKOPT,
-		unix.SYS_SETSOCKOPT,
-		unix.SYS_GETPEERNAME,
-		unix.SYS_GETSOCKNAME,
-		unix.SYS_SHUTDOWN,
-		unix.SYS_PPOLL,
-		unix.SYS_READV,
-		unix.SYS_WRITEV,
-		unix.SYS_RECVMMSG,
-		unix.SYS_SENDMMSG,
+		hostunix.SYS_SOCKET,
+		hostunix.SYS_CONNECT,
+		hostunix.SYS_GETSOCKOPT,
+		hostunix.SYS_SETSOCKOPT,
+		hostunix.SYS_GETPEERNAME,
+		hostunix.SYS_GETSOCKNAME,
+		hostunix.SYS_SHUTDOWN,
+		hostunix.SYS_PPOLL,
+		hostunix.SYS_READV,
+		hostunix.SYS_WRITEV,
+		hostunix.SYS_RECVMMSG,
+		hostunix.SYS_SENDMMSG,
 	}
 	for _, sys := range proxyOnly {
 		if !rules.Has(sys) {
@@ -222,8 +222,8 @@ func TestRules(t *testing.T) {
 	}
 	passtRules, _ := Rules(Options{Mode: PasstMode})
 	for _, sys := range []uintptr{
-		unix.SYS_READ,
-		unix.SYS_WRITE,
+		hostunix.SYS_READ,
+		hostunix.SYS_WRITE,
 	} {
 		if !passtRules.Has(sys) {
 			t.Errorf("Rules(Mode: PasstMode).Has(%d) = false, want true", sys)

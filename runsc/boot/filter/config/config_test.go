@@ -20,59 +20,57 @@ import (
 	"runtime"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/bpf"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
-	"gvisor.dev/gvisor/pkg/sentry/platform/kvm"
-	"gvisor.dev/gvisor/pkg/sentry/platform/systrap"
 )
 
 func TestIoctlFirstArgumentIsNonNegativeFD(t *testing.T) {
 	for name, options := range map[string]Options{
 		"default systrap": {
-			Platform: (&systrap.Systrap{}).SeccompInfo(),
+			Platform: testPlatformInfo(),
 		},
 		"default kvm": {
-			Platform: (&kvm.KVM{}).SeccompInfo(),
+			Platform: altPlatformInfo(),
 		},
 		"nvproxy default": {
-			Platform:    (&systrap.Systrap{}).SeccompInfo(),
+			Platform:    testPlatformInfo(),
 			NVProxy:     true,
 			NVProxyCaps: nvconf.DefaultDriverCaps,
 		},
 		"nvproxy all": {
-			Platform:    (&systrap.Systrap{}).SeccompInfo(),
+			Platform:    testPlatformInfo(),
 			NVProxy:     true,
 			NVProxyCaps: nvconf.ValidCapabilities,
 		},
 		"tpuproxy": {
-			Platform: (&systrap.Systrap{}).SeccompInfo(),
+			Platform: testPlatformInfo(),
 			TPUProxy: true,
 		},
 		"host network": {
-			Platform:    (&systrap.Systrap{}).SeccompInfo(),
+			Platform:    testPlatformInfo(),
 			HostNetwork: true,
 		},
 		"host network with raw sockets": {
-			Platform:              (&systrap.Systrap{}).SeccompInfo(),
+			Platform:              testPlatformInfo(),
 			HostNetwork:           true,
 			HostNetworkRawSockets: true,
 		},
 		"profiling": {
-			Platform:      (&systrap.Systrap{}).SeccompInfo(),
+			Platform:      testPlatformInfo(),
 			ProfileEnable: true,
 		},
 		"host filesystem": {
-			Platform: (&systrap.Systrap{}).SeccompInfo(),
+			Platform: testPlatformInfo(),
 			HostFS:   HostFSReadWrite,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rules, _ := Rules(options)
-			if err := rules.ForSingleArgument(unix.SYS_IOCTL, 0, func(v seccomp.ValueMatcher) error {
+			if err := rules.ForSingleArgument(hostunix.SYS_IOCTL, 0, func(v seccomp.ValueMatcher) error {
 				if v == nil {
 					return fmt.Errorf("nil first argument")
 				}
@@ -93,7 +91,7 @@ func TestOptionsConfigKey(t *testing.T) {
 	type mutateFn func(opt *Options)
 
 	defaultOpt := Options{
-		Platform:       (&systrap.Systrap{}).SeccompInfo(),
+		Platform:       testPlatformInfo(),
 		VendorSyscalls: precompiledseccomp.VarSyscallNumbers{"test": 1000},
 	}
 
@@ -104,9 +102,9 @@ func TestOptionsConfigKey(t *testing.T) {
 	configFields := map[string]mutateFn{
 		"Platform": func(opt *Options) {
 			if defaultOpt.Platform.ConfigKey() == opt.Platform.ConfigKey() {
-				opt.Platform = (&kvm.KVM{}).SeccompInfo()
+				opt.Platform = altPlatformInfo()
 			} else {
-				opt.Platform = (&systrap.Systrap{}).SeccompInfo()
+				opt.Platform = testPlatformInfo()
 			}
 		},
 		"HostNetwork":           func(opt *Options) { opt.HostNetwork = !opt.HostNetwork },
@@ -257,7 +255,7 @@ func TestMknodat(t *testing.T) {
 	for _, hostFS := range []HostFSAccess{HostFSNone, HostFSReadOnly, HostFSReadWriteExistingFiles, HostFSReadWrite} {
 		compiled := compileFilter(t, Options{
 			HostFS:   hostFS,
-			Platform: (&systrap.Systrap{}).SeccompInfo(),
+			Platform: testPlatformInfo(),
 		})
 		canCreate := hostFS == HostFSReadWrite
 		for _, tc := range []struct {
@@ -265,24 +263,24 @@ func TestMknodat(t *testing.T) {
 			args    [6]uint64
 			allowed bool
 		}{
-			{"regular file", [6]uint64{10, 0x1000, unix.S_IFREG | 0o644, 0}, canCreate},
-			{"regular file setuid sticky", [6]uint64{0, 0x1000, unix.S_IFREG | 0o7777, 0}, canCreate},
-			{"whiteout char device", [6]uint64{10, 0x1000, unix.S_IFCHR, 0}, canCreate},
-			{"whiteout char device with perms", [6]uint64{10, 0x1000, unix.S_IFCHR | 0o644, 0}, canCreate},
-			{"non-whiteout char device", [6]uint64{10, 0x1000, unix.S_IFCHR | 0o666, 0x0103}, false},
-			{"regular file nonzero dev", [6]uint64{10, 0x1000, unix.S_IFREG | 0o644, 1}, false},
-			{"dev high bits set", [6]uint64{10, 0x1000, unix.S_IFCHR, 1 << 32}, false},
+			{"regular file", [6]uint64{10, 0x1000, hostunix.S_IFREG | 0o644, 0}, canCreate},
+			{"regular file setuid sticky", [6]uint64{0, 0x1000, hostunix.S_IFREG | 0o7777, 0}, canCreate},
+			{"whiteout char device", [6]uint64{10, 0x1000, hostunix.S_IFCHR, 0}, canCreate},
+			{"whiteout char device with perms", [6]uint64{10, 0x1000, hostunix.S_IFCHR | 0o644, 0}, canCreate},
+			{"non-whiteout char device", [6]uint64{10, 0x1000, hostunix.S_IFCHR | 0o666, 0x0103}, false},
+			{"regular file nonzero dev", [6]uint64{10, 0x1000, hostunix.S_IFREG | 0o644, 1}, false},
+			{"dev high bits set", [6]uint64{10, 0x1000, hostunix.S_IFCHR, 1 << 32}, false},
 			{"zero file type", [6]uint64{10, 0x1000, 0o644, 0}, false},
-			{"fifo", [6]uint64{10, 0x1000, unix.S_IFIFO | 0o644, 0}, false},
-			{"socket", [6]uint64{10, 0x1000, unix.S_IFSOCK | 0o644, 0}, false},
-			{"block device", [6]uint64{10, 0x1000, unix.S_IFBLK | 0o644, 0}, false},
-			{"directory", [6]uint64{10, 0x1000, unix.S_IFDIR | 0o755, 0}, false},
-			{"symlink", [6]uint64{10, 0x1000, unix.S_IFLNK | 0o777, 0}, false},
-			{"AT_FDCWD 32-bit", [6]uint64{uint64(uint32(atFDCWD32)), 0x1000, unix.S_IFREG | 0o644, 0}, false},
-			{"AT_FDCWD 64-bit", [6]uint64{uint64(atFDCWD64), 0x1000, unix.S_IFREG | 0o644, 0}, false},
-			{"negative FD", [6]uint64{^uint64(0), 0x1000, unix.S_IFREG | 0o644, 0}, false},
+			{"fifo", [6]uint64{10, 0x1000, hostunix.S_IFIFO | 0o644, 0}, false},
+			{"socket", [6]uint64{10, 0x1000, hostunix.S_IFSOCK | 0o644, 0}, false},
+			{"block device", [6]uint64{10, 0x1000, hostunix.S_IFBLK | 0o644, 0}, false},
+			{"directory", [6]uint64{10, 0x1000, hostunix.S_IFDIR | 0o755, 0}, false},
+			{"symlink", [6]uint64{10, 0x1000, hostunix.S_IFLNK | 0o777, 0}, false},
+			{"AT_FDCWD 32-bit", [6]uint64{uint64(uint32(atFDCWD32)), 0x1000, hostunix.S_IFREG | 0o644, 0}, false},
+			{"AT_FDCWD 64-bit", [6]uint64{uint64(atFDCWD64), 0x1000, hostunix.S_IFREG | 0o644, 0}, false},
+			{"negative FD", [6]uint64{^uint64(0), 0x1000, hostunix.S_IFREG | 0o644, 0}, false},
 		} {
-			if allowed := filterAllows(t, compiled, unix.SYS_MKNODAT, tc.args); allowed != tc.allowed {
+			if allowed := filterAllows(t, compiled, hostunix.SYS_MKNODAT, tc.args); allowed != tc.allowed {
 				t.Errorf("HostFS=%v %s: allowed=%t, want %t", hostFS, tc.name, allowed, tc.allowed)
 			}
 		}
@@ -299,9 +297,9 @@ func TestHostFSAccess(t *testing.T) {
 		// never is higher than every level.
 		never = HostFSReadWrite + 1
 		// openFlags are the flags that every open by directfs has.
-		openFlags = unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NOCTTY
+		openFlags = hostunix.O_NOFOLLOW | hostunix.O_CLOEXEC | hostunix.O_NOCTTY
 		// reopenFlags are the flags that every reopen by directfs has.
-		reopenFlags = unix.O_CLOEXEC | unix.O_NOCTTY
+		reopenFlags = hostunix.O_CLOEXEC | hostunix.O_NOCTTY
 	)
 	atFDCWD := int64(linux.AT_FDCWD)
 	compiled := make(map[HostFSAccess]bpf.Program)
@@ -309,7 +307,7 @@ func TestHostFSAccess(t *testing.T) {
 		compiled[hostFS] = compileFilter(t, Options{
 			HostFS:     hostFS,
 			ProcSelfFD: procSelfFD,
-			Platform:   (&systrap.Systrap{}).SeccompInfo(),
+			Platform:   testPlatformInfo(),
 		})
 	}
 	instrumentation := instrumentationFilters()
@@ -320,41 +318,41 @@ func TestHostFSAccess(t *testing.T) {
 		// from is the lowest level that allows the syscall.
 		from HostFSAccess
 	}{
-		{"look up", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_RDONLY | unix.O_NONBLOCK | openFlags}, HostFSReadOnly},
-		{"look up with O_PATH", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_PATH | openFlags}, HostFSReadOnly},
-		{"look up directory", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_RDONLY | unix.O_NONBLOCK | unix.O_DIRECTORY | openFlags}, HostFSReadOnly},
-		{"look up and follow symlink", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_RDONLY | unix.O_CLOEXEC}, never},
-		{"look up from AT_FDCWD", unix.SYS_OPENAT, [6]uint64{uint64(atFDCWD), ptr, unix.O_RDONLY | openFlags}, never},
-		{"open child write-only", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_WRONLY | openFlags}, HostFSReadWrite},
-		{"open child read-write", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_RDWR | openFlags}, HostFSReadWrite},
-		{"open child and truncate", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_RDONLY | unix.O_TRUNC | openFlags}, HostFSReadWrite},
-		{"create child", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_CREAT | unix.O_EXCL | unix.O_RDWR | openFlags, 0o644}, HostFSReadWrite},
-		{"create unnamed child", unix.SYS_OPENAT, [6]uint64{dirFD, ptr, unix.O_TMPFILE | unix.O_RDWR | openFlags, 0o644}, HostFSReadWrite},
-		{"reopen read-only", unix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, unix.O_RDONLY | reopenFlags}, HostFSReadOnly},
-		{"reopen read-write", unix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, unix.O_RDWR | reopenFlags}, HostFSReadOnly},
-		{"reopen and truncate", unix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, unix.O_WRONLY | unix.O_TRUNC | reopenFlags}, HostFSReadOnly},
-		{"reopen and create", unix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, unix.O_RDWR | unix.O_CREAT | reopenFlags, 0o644}, never},
-		{"reopen as unnamed file", unix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, unix.O_RDWR | unix.O_TMPFILE | reopenFlags, 0o644}, never},
-		{"getdents64", unix.SYS_GETDENTS64, [6]uint64{dirFD, ptr, 4096}, HostFSReadOnly},
-		{"readlinkat", unix.SYS_READLINKAT, [6]uint64{dirFD, ptr, ptr, 128}, HostFSReadOnly},
-		{"statx by name", unix.SYS_STATX, [6]uint64{dirFD, ptr, unix.AT_SYMLINK_NOFOLLOW | unix.AT_NO_AUTOMOUNT, unix.STATX_BASIC_STATS, ptr}, HostFSReadOnly},
-		{"fstatat", archFstatAtSysNo(), [6]uint64{dirFD, ptr, ptr, unix.AT_SYMLINK_NOFOLLOW}, HostFSReadOnly},
-		{"fgetxattr", unix.SYS_FGETXATTR, [6]uint64{dirFD, ptr, ptr, 128}, HostFSReadOnly},
-		{"flistxattr", unix.SYS_FLISTXATTR, [6]uint64{dirFD, ptr, 128}, HostFSReadOnly},
-		{"fsetxattr", unix.SYS_FSETXATTR, [6]uint64{dirFD, ptr, ptr, 8, 0}, HostFSReadOnly},
-		{"fremovexattr", unix.SYS_FREMOVEXATTR, [6]uint64{dirFD, ptr}, HostFSReadOnly},
-		{"fchmod", unix.SYS_FCHMOD, [6]uint64{dirFD, 0o644}, HostFSReadWriteExistingFiles},
-		{"fchmodat", unix.SYS_FCHMODAT, [6]uint64{procSelfFD, ptr, 0o644}, HostFSReadWriteExistingFiles},
-		{"fchmodat outside procSelfFD", unix.SYS_FCHMODAT, [6]uint64{dirFD, ptr, 0o644}, never},
-		{"fchownat", unix.SYS_FCHOWNAT, [6]uint64{dirFD, ptr, 1, 1, unix.AT_EMPTY_PATH | unix.AT_SYMLINK_NOFOLLOW}, HostFSReadWriteExistingFiles},
-		{"utimensat by name", unix.SYS_UTIMENSAT, [6]uint64{procSelfFD, ptr, ptr, 0}, HostFSReadWrite},
-		{"utimensat by name outside procSelfFD", unix.SYS_UTIMENSAT, [6]uint64{dirFD, ptr, ptr, 0}, never},
-		{"mkdirat", unix.SYS_MKDIRAT, [6]uint64{dirFD, ptr, 0o755}, HostFSReadWrite},
-		{"mknodat", unix.SYS_MKNODAT, [6]uint64{dirFD, ptr, unix.S_IFREG | 0o644, 0}, HostFSReadWrite},
-		{"symlinkat", unix.SYS_SYMLINKAT, [6]uint64{ptr, dirFD, ptr}, HostFSReadWrite},
-		{"linkat", unix.SYS_LINKAT, [6]uint64{procSelfFD, ptr, dirFD, ptr, unix.AT_SYMLINK_FOLLOW}, HostFSReadWrite},
-		{"renameat2", unix.SYS_RENAMEAT2, [6]uint64{dirFD, ptr, dirFD, ptr, 0}, HostFSReadWrite},
-		{"unlinkat", unix.SYS_UNLINKAT, [6]uint64{dirFD, ptr, 0}, HostFSReadWrite},
+		{"look up", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_RDONLY | hostunix.O_NONBLOCK | openFlags}, HostFSReadOnly},
+		{"look up with O_PATH", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_PATH | hostunix.O_RDONLY | openFlags}, HostFSReadOnly},
+		{"look up directory", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_RDONLY | hostunix.O_NONBLOCK | hostunix.O_DIRECTORY | openFlags}, HostFSReadOnly},
+		{"look up and follow symlink", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_RDONLY | hostunix.O_CLOEXEC}, never},
+		{"look up from AT_FDCWD", hostunix.SYS_OPENAT, [6]uint64{uint64(atFDCWD), ptr, hostunix.O_RDONLY | openFlags}, never},
+		{"open child write-only", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_WRONLY | openFlags}, HostFSReadWrite},
+		{"open child read-write", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_RDWR | openFlags}, HostFSReadWrite},
+		{"open child and truncate", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_RDONLY | hostunix.O_TRUNC | openFlags}, HostFSReadWrite},
+		{"create child", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_CREAT | hostunix.O_EXCL | hostunix.O_RDWR | openFlags, 0o644}, HostFSReadWrite},
+		{"create unnamed child", hostunix.SYS_OPENAT, [6]uint64{dirFD, ptr, hostunix.O_TMPFILE | hostunix.O_RDWR | openFlags, 0o644}, HostFSReadWrite},
+		{"reopen read-only", hostunix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, hostunix.O_RDONLY | reopenFlags}, HostFSReadOnly},
+		{"reopen read-write", hostunix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, hostunix.O_RDWR | reopenFlags}, HostFSReadOnly},
+		{"reopen and truncate", hostunix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, hostunix.O_WRONLY | hostunix.O_TRUNC | reopenFlags}, HostFSReadOnly},
+		{"reopen and create", hostunix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, hostunix.O_RDWR | hostunix.O_CREAT | reopenFlags, 0o644}, never},
+		{"reopen as unnamed file", hostunix.SYS_OPENAT, [6]uint64{procSelfFD, ptr, hostunix.O_RDWR | hostunix.O_TMPFILE | reopenFlags, 0o644}, never},
+		{"getdents64", hostunix.SYS_GETDENTS64, [6]uint64{dirFD, ptr, 4096}, HostFSReadOnly},
+		{"readlinkat", hostunix.SYS_READLINKAT, [6]uint64{dirFD, ptr, ptr, 128}, HostFSReadOnly},
+		{"statx by name", hostunix.SYS_STATX, [6]uint64{dirFD, ptr, hostunix.AT_SYMLINK_NOFOLLOW | hostunix.AT_NO_AUTOMOUNT, hostunix.STATX_BASIC_STATS, ptr}, HostFSReadOnly},
+		{"fstatat", archFstatAtSysNo(), [6]uint64{dirFD, ptr, ptr, hostunix.AT_SYMLINK_NOFOLLOW}, HostFSReadOnly},
+		{"fgetxattr", hostunix.SYS_FGETXATTR, [6]uint64{dirFD, ptr, ptr, 128}, HostFSReadOnly},
+		{"flistxattr", hostunix.SYS_FLISTXATTR, [6]uint64{dirFD, ptr, 128}, HostFSReadOnly},
+		{"fsetxattr", hostunix.SYS_FSETXATTR, [6]uint64{dirFD, ptr, ptr, 8, 0}, HostFSReadOnly},
+		{"fremovexattr", hostunix.SYS_FREMOVEXATTR, [6]uint64{dirFD, ptr}, HostFSReadOnly},
+		{"fchmod", hostunix.SYS_FCHMOD, [6]uint64{dirFD, 0o644}, HostFSReadWriteExistingFiles},
+		{"fchmodat", hostunix.SYS_FCHMODAT, [6]uint64{procSelfFD, ptr, 0o644}, HostFSReadWriteExistingFiles},
+		{"fchmodat outside procSelfFD", hostunix.SYS_FCHMODAT, [6]uint64{dirFD, ptr, 0o644}, never},
+		{"fchownat", hostunix.SYS_FCHOWNAT, [6]uint64{dirFD, ptr, 1, 1, hostunix.AT_EMPTY_PATH | hostunix.AT_SYMLINK_NOFOLLOW}, HostFSReadWriteExistingFiles},
+		{"utimensat by name", hostunix.SYS_UTIMENSAT, [6]uint64{procSelfFD, ptr, ptr, 0}, HostFSReadWrite},
+		{"utimensat by name outside procSelfFD", hostunix.SYS_UTIMENSAT, [6]uint64{dirFD, ptr, ptr, 0}, never},
+		{"mkdirat", hostunix.SYS_MKDIRAT, [6]uint64{dirFD, ptr, 0o755}, HostFSReadWrite},
+		{"mknodat", hostunix.SYS_MKNODAT, [6]uint64{dirFD, ptr, hostunix.S_IFREG | 0o644, 0}, HostFSReadWrite},
+		{"symlinkat", hostunix.SYS_SYMLINKAT, [6]uint64{ptr, dirFD, ptr}, HostFSReadWrite},
+		{"linkat", hostunix.SYS_LINKAT, [6]uint64{procSelfFD, ptr, dirFD, ptr, hostunix.AT_SYMLINK_FOLLOW}, HostFSReadWrite},
+		{"renameat2", hostunix.SYS_RENAMEAT2, [6]uint64{dirFD, ptr, dirFD, ptr, 0}, HostFSReadWrite},
+		{"unlinkat", hostunix.SYS_UNLINKAT, [6]uint64{dirFD, ptr, 0}, HostFSReadWrite},
 	} {
 		// Instrumentation such as -race can allow a syscall for every
 		// configuration.

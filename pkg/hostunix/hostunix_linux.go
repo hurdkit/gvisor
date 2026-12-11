@@ -1401,6 +1401,7 @@ const (
 	SYS_EXIT_GROUP           = 231
 	SYS_FALLOCATE            = 285
 	SYS_FCHMODAT             = 268
+	SYS_FCHMODAT2            = unix.SYS_FCHMODAT2
 	SYS_FGETXATTR            = 193
 	SYS_FLISTXATTR           = 196
 	SYS_FREMOVEXATTR         = 199
@@ -1647,6 +1648,7 @@ const (
 func Tgkill(tgid int, tid int, sig Signal) error { return unix.Tgkill(tgid, tid, sig) }
 
 const (
+	IFA_F_NODAD           = unix.IFA_F_NODAD
 	IFLA_ADDRESS          = unix.IFLA_ADDRESS
 	IFLA_IFNAME           = unix.IFLA_IFNAME
 	IFLA_LINK             = unix.IFLA_LINK

@@ -22,20 +22,20 @@ import (
 	"testing"
 
 	"github.com/google/subcommands"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/state/statefile"
 	"gvisor.dev/gvisor/runsc/flag"
 )
 
 func TestCheckStickyDirOwnership(t *testing.T) {
-	stickyWorld := &unix.Stat_t{Mode: unix.S_IFDIR | unix.S_ISVTX | 0777, Uid: 0}
-	stickyNotWorld := &unix.Stat_t{Mode: unix.S_IFDIR | unix.S_ISVTX | 0775, Uid: 0}
-	nonStickyWorld := &unix.Stat_t{Mode: unix.S_IFDIR | 0777, Uid: 0}
+	stickyWorld := &hostunix.Stat_t{Mode: hostunix.S_IFDIR | hostunix.S_ISVTX | 0777, Uid: 0}
+	stickyNotWorld := &hostunix.Stat_t{Mode: hostunix.S_IFDIR | hostunix.S_ISVTX | 0775, Uid: 0}
+	nonStickyWorld := &hostunix.Stat_t{Mode: hostunix.S_IFDIR | 0777, Uid: 0}
 
-	if err := checkStickyDirOwnership(stickyWorld, 1000, 0); !errors.Is(err, unix.EACCES) {
+	if err := checkStickyDirOwnership(stickyWorld, 1000, 0); !errors.Is(err, hostunix.EACCES) {
 		t.Errorf("root following uid=1000 entry in root-owned 1777 dir: got %v, want EACCES", err)
 	}
-	if err := checkStickyDirOwnership(stickyWorld, 1000, 2000); !errors.Is(err, unix.EACCES) {
+	if err := checkStickyDirOwnership(stickyWorld, 1000, 2000); !errors.Is(err, hostunix.EACCES) {
 		t.Errorf("uid=2000 following uid=1000 entry in root-owned 1777 dir: got %v, want EACCES", err)
 	}
 	if err := checkStickyDirOwnership(stickyWorld, 1000, 1000); err != nil {
@@ -102,8 +102,8 @@ func TestWriteOutputFileSymlinkDotDotTraversal(t *testing.T) {
 		t.Fatalf("Open(input): %v", err)
 	}
 	defer inFile.Close()
-	var inStat unix.Stat_t
-	if err := unix.Fstat(int(inFile.Fd()), &inStat); err != nil {
+	var inStat hostunix.Stat_t
+	if err := hostunix.Fstat(int(inFile.Fd()), &inStat); err != nil {
 		t.Fatalf("Fstat(input): %v", err)
 	}
 

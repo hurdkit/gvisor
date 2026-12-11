@@ -17,11 +17,12 @@ package boot
 import (
 	"net"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netstack"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/checksum"
@@ -107,6 +108,10 @@ func waitForStatIncrement(t *testing.T, name string, stat *tcpip.StatCounter, ba
 }
 
 func TestCreateLinksAndRoutesExternalLoopback(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		// fdbased links need AF_PACKET, unavailable on Hurd.
+		t.Skip("fdbased links unsupported on Hurd (no AF_PACKET)")
+	}
 	proxyIPv4 := net.IPv4(10, 0, 0, 2).To4()
 	proxyIPv6 := net.ParseIP("fd00::2").To16()
 	ethIPv4 := net.IPv4(192, 168, 1, 2).To4()
@@ -139,7 +144,7 @@ func TestCreateLinksAndRoutesExternalLoopback(t *testing.T) {
 			s := inetStack.(*netstack.Stack).Stack
 			defer s.Destroy()
 
-			proxyFDs, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+			proxyFDs, err := socketpairFDs(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
 			if err != nil {
 				t.Fatalf("Socketpair(proxy): %v", err)
 			}
@@ -148,7 +153,7 @@ func TestCreateLinksAndRoutesExternalLoopback(t *testing.T) {
 			defer proxyEPFile.Close()
 			defer proxyPeerFile.Close()
 
-			ethFDs, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+			ethFDs, err := socketpairFDs(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
 			if err != nil {
 				t.Fatalf("Socketpair(eth0): %v", err)
 			}

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 )
@@ -370,7 +370,7 @@ func TestFilterCapabilities(t *testing.T) {
 				return
 			}
 			// Check that the total adds up too.
-			ioctlRules := Filters(caps).Get(unix.SYS_IOCTL)
+			ioctlRules := Filters(caps).Get(hostunix.SYS_IOCTL)
 			if ioctlRules == nil {
 				t.Fatalf("Filters(%q) returned no SYS_IOCTL rules", caps.String())
 			}

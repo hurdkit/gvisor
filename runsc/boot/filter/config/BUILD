@@ -53,16 +53,19 @@ go_test(
     srcs = [
         "clone_test.go",
         "config_test.go",
+        "platforminfo_test_hurd.go",
+        "platforminfo_test_linux.go",
     ],
     embed = [":config"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
         "//pkg/bpf",
         "//pkg/seccomp",
         "//pkg/seccomp/precompiledseccomp",
         "//pkg/sentry/devices/nvproxy/nvconf",
+        "//pkg/sentry/platform",
         "//pkg/sentry/platform/kvm",
         "//pkg/sentry/platform/systrap",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

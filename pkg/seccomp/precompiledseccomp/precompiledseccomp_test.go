@@ -19,7 +19,7 @@ import (
 	"math"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
@@ -42,7 +42,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.MatchAll{},
 						),
 						Action: seccomp.Allow,
@@ -57,7 +57,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.PerArg{
 								seccomp.EqualTo(values["var1"]),
 							},
@@ -82,13 +82,13 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.Or{
 								seccomp.PerArg{seccomp.EqualTo(values["var1"])},
 								seccomp.PerArg{seccomp.EqualTo(values["var2"])},
 							},
 						).Add(
-							unix.SYS_WRITE,
+							hostunix.SYS_WRITE,
 							seccomp.PerArg{seccomp.EqualTo(values["var1"])},
 						),
 						Action: seccomp.Allow,
@@ -103,7 +103,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.MatchAll{},
 						),
 						Action: seccomp.Allow,
@@ -119,7 +119,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.Or{
 								seccomp.PerArg{
 									seccomp.EqualTo(values["var1"]),
@@ -139,7 +139,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							seccomp.PerArg{
 								seccomp.EqualTo(values.GetUint64("var1")),
 							},
@@ -165,7 +165,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							pa,
 						),
 						Action: seccomp.Allow,
@@ -186,7 +186,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							pa,
 						),
 						Action: seccomp.Allow,
@@ -210,7 +210,7 @@ func TestPrecompile(t *testing.T) {
 				return &seccomp.Program{
 					RuleSets: []seccomp.RuleSet{{
 						Rules: seccomp.NewSyscallRules().Add(
-							unix.SYS_READ,
+							hostunix.SYS_READ,
 							pa,
 						),
 						Action: seccomp.Allow,

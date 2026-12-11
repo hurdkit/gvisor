@@ -107,10 +107,10 @@ go_test(
     srcs = ["nvproxy_test.go"],
     embed = [":nvproxy"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/abi/nvgpu",
         "//pkg/seccomp",
         "//pkg/sentry/devices/nvproxy/nvconf",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )
 

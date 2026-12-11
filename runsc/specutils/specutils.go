@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -682,7 +683,21 @@ func OpenRegularFile(path string) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fmt.Errorf("not a regular file (mode: %#o)", st.Mode)}
 	}
 	// Reopening through the O_PATH FD opens the file that was checked, even if
-	// path now names another file.
+	// path now names another file. Hurd has no /proc/self/fd, and its O_PATH
+	// approximation is already a readable fd, so dup it directly.
+	if runtime.GOOS == "hurd" {
+		fd, err := hostunix.Dup(int(p.Fd()))
+		if err != nil {
+			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		// Dup clears O_CLOEXEC; restore it so the fd does not leak
+		// across exec into gofer/sentry children.
+		if _, err := hostunix.FcntlInt(uintptr(fd), hostunix.F_SETFD, hostunix.FD_CLOEXEC); err != nil {
+			hostunix.Close(fd)
+			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		return os.NewFile(uintptr(fd), path), nil
+	}
 	f, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", p.Fd()))
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: errors.Unwrap(err)}
