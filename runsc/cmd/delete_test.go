@@ -31,6 +31,7 @@ import (
 	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/control/server"
+	"gvisor.dev/gvisor/pkg/test/testutil"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/container"
@@ -133,6 +134,15 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "Error running as root: %v", err)
 			os.Exit(123)
 		}
+	}
+	// Point specutils.ExePath at the real runsc binary. The capability
+	// test's init() used to do this, but that file is Linux-only; without
+	// it the default /proc/self/exe makes gofer/sandbox spawns re-exec
+	// this test binary, which exits on the unknown runsc flags before
+	// writing mounts.
+	if err := testutil.ConfigureExePath(); err != nil {
+		fmt.Fprintf(os.Stderr, "ConfigureExePath: %v\n", err)
+		os.Exit(1)
 	}
 	ownNetNS = runInOwnNetNS()
 	os.Exit(m.Run())
