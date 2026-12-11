@@ -21,10 +21,10 @@
 package main
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func arch_syscalls(syscalls seccomp.SyscallRules) {
-	syscalls.Set(unix.SYS_FSTATAT, seccomp.MatchAll{})
+	syscalls.Set(hostunix.SYS_FSTATAT, seccomp.MatchAll{})
 }

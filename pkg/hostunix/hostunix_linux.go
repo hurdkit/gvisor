@@ -795,6 +795,9 @@ func Getppid() int { return unix.Getppid() }
 
 func Gettid() int { return unix.Gettid() }
 
+// Pause suspends the calling process until a signal arrives.
+func Pause() error { return unix.Pause() }
+
 func Kill(pid int, sig Signal) error { return unix.Kill(pid, sig) }
 
 func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (int, error) {
@@ -1402,6 +1405,11 @@ const (
 	SYS_FALLOCATE            = 285
 	SYS_FCHMODAT             = 268
 	SYS_FCHMODAT2            = unix.SYS_FCHMODAT2
+	SYS_FLOCK                = unix.SYS_FLOCK
+	SYS_FSTATAT              = unix.SYS_NEWFSTATAT
+	SYS_PSELECT6             = unix.SYS_PSELECT6
+	SYS_SYNC_FILE_RANGE      = unix.SYS_SYNC_FILE_RANGE
+	SYS_UMASK                = unix.SYS_UMASK
 	SYS_FGETXATTR            = 193
 	SYS_FLISTXATTR           = 196
 	SYS_FREMOVEXATTR         = 199

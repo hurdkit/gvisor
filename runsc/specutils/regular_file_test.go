@@ -15,8 +15,11 @@
 package specutils
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/hostunix"
@@ -79,7 +82,23 @@ func TestOpenAndTruncateRegularFile(t *testing.T) {
 				}
 				t.Cleanup(func() {
 					var buf [1]byte
-					if n, err := hostunix.Read(rfd, buf[:]); n != 0 || err != nil {
+					n, err := hostunix.Read(rfd, buf[:])
+					// Linux: read on a FIFO with O_NONBLOCK and no
+					// writer returns EOF (0, nil) once the writer
+					// side has been opened and closed. Hurd returns
+					// EAGAIN here (no writer ever attached durably);
+					// both prove no data was consumed.
+					if runtime.GOOS == "hurd" {
+						// Hurd stdlib Read returns (-1, EAGAIN-Mach-coded)
+						// on a non-blocking FIFO with no writer, unlike
+						// Linux (0, nil) EOF. Accept either spelling of
+						// EAGAIN, including the raw Mach-coded value the
+						// stdlib surfaces in the count slot on error.
+						isEAgain := errors.Is(err, hostunix.EAGAIN) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, hostunix.EWOULDBLOCK) || n == int(hostunix.EAGAIN)
+						if (n != 0 && !isEAgain) || (err != nil && !isEAgain) {
+							t.Errorf("hostunix.Read() from FIFO = (%d, %v), want (0, nil/EAGAIN)", n, err)
+						}
+					} else if n != 0 || err != nil {
 						t.Errorf("hostunix.Read() from FIFO = (%d, %v), want (0, nil)", n, err)
 					}
 					_ = hostunix.Close(rfd)

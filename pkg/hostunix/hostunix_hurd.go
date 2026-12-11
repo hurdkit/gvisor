@@ -996,6 +996,8 @@ func Gettid() int {
 	return machThreadSelfName()
 }
 
+// Pause is implemented in hostunix_hurd_cgo.go via libc pause().
+
 func Kill(pid int, sig Signal) error { return syscall.Kill(pid, sig) }
 
 func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (int, error) {
@@ -1405,15 +1407,15 @@ func LandlockCreateRuleset(flags int) (int, error) { return 0, ENOSYS }
 
 func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
 	// Hurd has no openat2(2); emulate over openat(2). RESOLVE_BENEATH
-	// is approximated by rejecting absolute paths and ".." components
-	// (the kernel still resolves symlinks in intermediate components —
-	// Hurd has no RESOLVE_NO_SYMLINKS either, so callers that require
-	// symlink-freedom get O_NOFOLLOW on the final component only via
-	// their Flags). RESOLVE_IN_ROOT/NO_XDEV/NO_MAGICLINKS degrade to
-	// the same openat. This is a containment approximation, not a
-	// security boundary: dirfd-relative opens on Hurd cannot escape
-	// via ".." once rejected syntactically, and intermediate symlinks
-	// are the caller's responsibility on this OS.
+	// is approximated by rejecting absolute paths and ".." components.
+	// RESOLVE_NO_SYMLINKS is enforced by an Lstat walk over every
+	// component (intermediate and final) before the open, mirroring
+	// the kernel check; the walk is TOCTOU-approximate like all
+	// user-space checks, but closes the plain-confusion case callers
+	// rely on (e.g. CreateMountPointFile). RESOLVE_IN_ROOT/NO_XDEV/
+	// NO_MAGICLINKS degrade to the same openat. This is a containment
+	// approximation, not a security boundary: dirfd-relative opens on
+	// Hurd cannot escape via ".." once rejected syntactically.
 	if how.Resolve&(RESOLVE_IN_ROOT) != 0 {
 		return 0, ENOSYS
 	}
@@ -1422,6 +1424,20 @@ func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
 	// final component via O_NOFOLLOW, same as the relative case.
 	if path == "" {
 		return 0, EINVAL
+	}
+	if how.Resolve&(RESOLVE_NO_SYMLINKS) != 0 {
+		// openat2 rejects symlinks in every component, but callers
+		// combining RESOLVE_NO_SYMLINKS with O_NOFOLLOW|O_CREAT rely
+		// on the final component being allowed to be a dangling
+		// symlink (the open then fails EEXIST/ELOOP itself, which
+		// CreateMountPointFile maps to success/nil). Linux kernel
+		// resolution checks intermediates strictly and lets the
+		// final-component flags decide; mirror that: check all but
+		// the final component when O_NOFOLLOW is set, all when not.
+		skipFinal := how.Flags&O_NOFOLLOW != 0
+		if err := checkNoSymlinkComponents(dirfd, path, skipFinal); err != nil {
+			return 0, err
+		}
 	}
 	if path[0] == '/' {
 		if dirfd != AT_FDCWD {
@@ -1444,6 +1460,55 @@ func Openat2(dirfd int, path string, how *OpenHow) (int, error) {
 	_ = wantPath
 	flags = stripOPathSentinel(flags)
 	return syscall.Openat(dirfd, path, flags, uint32(how.Mode))
+}
+
+// checkNoSymlinkComponents implements RESOLVE_NO_SYMLINKS for the
+// Hurd Openat2 emulation: every component of path (relative to dirfd,
+// or from "/" when absolute) must not be a symlink. Missing trailing
+// components (O_CREAT target) stop the walk silently; the subsequent
+// open reports the real error. A symlink anywhere yields ELOOP,
+// matching openat2.
+func checkNoSymlinkComponents(dirfd int, path string, skipFinal bool) error {
+	abs := len(path) > 0 && path[0] == '/'
+	prefix := ""
+	if abs {
+		prefix = "/"
+	}
+	elems := stringsSplitPath(path)
+	for i, elem := range elems {
+		if elem == "." {
+			continue
+		}
+		if skipFinal && i == len(elems)-1 {
+			break
+		}
+		var cur string
+		switch {
+		case abs && prefix == "/":
+			cur = "/" + elem
+		case abs:
+			cur = prefix + "/" + elem
+		case prefix == "":
+			cur = elem
+		default:
+			cur = prefix + "/" + elem
+		}
+		fd := dirfd
+		if abs {
+			fd = AT_FDCWD
+		}
+		var st Stat_t
+		if err := Fstatat(fd, cur, &st, AT_SYMLINK_NOFOLLOW); err != nil {
+			// Missing component (e.g. O_CREAT target): stop the
+			// walk; the open below reports the real error.
+			return nil
+		}
+		if st.Mode&S_IFMT == S_IFLNK {
+			return ELOOP
+		}
+		prefix = cur
+	}
+	return nil
 }
 
 // stringsSplitPath splits a slash-separated path without importing
@@ -1957,6 +2022,10 @@ const (
 	// within seccomp rule maps that never install on Hurd. It sits
 	// halfway to the next stub value to preserve uniqueness.
 	SYS_FCHMODAT2       = 2130757446 // Hurd stub (unique)
+	SYS_FLOCK           = 2130757320 // Hurd stub (unique)
+	SYS_PSELECT6        = 2130757450 // Hurd stub (unique)
+	SYS_SYNC_FILE_RANGE = 2130757700 // Hurd stub (unique)
+	SYS_UMASK           = 2130757960 // Hurd stub (unique)
 	SYS_FGETXATTR       = 2130757575 // Hurd stub (unique)
 	SYS_FLISTXATTR      = 2130757832 // Hurd stub (unique)
 	SYS_FREMOVEXATTR    = 2130758089 // Hurd stub (unique)

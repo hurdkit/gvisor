@@ -163,6 +163,10 @@ static int hu_nanosleep(const struct timespec *req, struct timespec *rem) {
 	if (nanosleep(req, rem) != 0) return errno;
 	return 0;
 }
+static int hu_pause(void) {
+	if (pause() != 0) return errno;
+	return 0;
+}
 static int hu_mknod(const char *path, mode_t mode, dev_t dev) {
 	if (mknod(path, mode, dev) != 0) return errno;
 	return 0;
@@ -390,6 +394,14 @@ func Nanosleep(ns *Timespec, rem *Timespec) error {
 	return nil
 }
 
+// Pause wraps libc pause().
+func Pause() error {
+	if e := C.hu_pause(); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
+}
+
 // Mknod wraps libc mknod().
 func Mknod(path string, mode uint32, dev uint64) error {
 	cpath := C.CString(path)
@@ -439,6 +451,12 @@ func Waitid(idtype int, id int, infop *Siginfo, options int, rusage *Rusage) err
 	if peek {
 		// Hurd ignores WNOWAIT; poll without consuming.
 		hurdOpts = (hurdOpts | WNOHANG) &^ hurdWNOWAIT
+	}
+	// Hurd libc waitid dereferences infop unconditionally (EFAULT on
+	// nil, unlike Linux which accepts NULL). Substitute a scratch
+	// siginfo when the caller does not want the details.
+	if infop == nil {
+		infop = new(Siginfo)
 	}
 	deadline := time.Now().Add(waitidPeekBudget)
 	for {

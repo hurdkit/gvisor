@@ -21,13 +21,13 @@
 package main
 
 import (
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/seccomp"
 )
 
 func arch_syscalls(syscalls seccomp.SyscallRules) {
-	syscalls.Set(unix.SYS_ARCH_PRCTL, seccomp.MatchAll{})
-	syscalls.Set(unix.SYS_EPOLL_WAIT, seccomp.MatchAll{})
-	syscalls.Set(unix.SYS_NEWFSTATAT, seccomp.MatchAll{})
-	syscalls.Set(unix.SYS_OPEN, seccomp.MatchAll{})
+	syscalls.Set(hostunix.SYS_ARCH_PRCTL, seccomp.MatchAll{})
+	syscalls.Set(hostunix.SYS_EPOLL_WAIT, seccomp.MatchAll{})
+	syscalls.Set(hostunix.SYS_NEWFSTATAT, seccomp.MatchAll{})
+	syscalls.Set(hostunix.SYS_OPEN, seccomp.MatchAll{})
 }

@@ -668,7 +668,16 @@ func IsErofsMount(m specs.Mount) bool {
 // file's type through an O_PATH FD first, so a FIFO can't block the open and a
 // device node's driver never runs.
 func OpenRegularFile(path string) (*os.File, error) {
-	p, err := os.OpenFile(path, hostunix.O_PATH|hostunix.O_CLOEXEC, 0)
+	// Hurd has no O_PATH: hostunix strips the sentinel and the
+	// approximation opens O_RDONLY, which blocks on a FIFO with no
+	// writer. Add O_NONBLOCK there so the type check below can
+	// reject non-regular files without blocking; regular files are
+	// unaffected (Dup branch clears nothing, reads still work).
+	openFlags := hostunix.O_PATH | hostunix.O_CLOEXEC
+	if runtime.GOOS == "hurd" {
+		openFlags |= hostunix.O_NONBLOCK
+	}
+	p, err := os.OpenFile(path, openFlags, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -693,6 +702,11 @@ func OpenRegularFile(path string) (*os.File, error) {
 		// Dup clears O_CLOEXEC; restore it so the fd does not leak
 		// across exec into gofer/sentry children.
 		if _, err := hostunix.FcntlInt(uintptr(fd), hostunix.F_SETFD, hostunix.FD_CLOEXEC); err != nil {
+			hostunix.Close(fd)
+			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		// Restore blocking mode (the check open used O_NONBLOCK).
+		if err := hostunix.SetNonblock(fd, false); err != nil {
 			hostunix.Close(fd)
 			return nil, &os.PathError{Op: "open", Path: path, Err: err}
 		}

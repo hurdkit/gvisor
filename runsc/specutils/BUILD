@@ -50,6 +50,8 @@ go_test(
     srcs = [
         "gofer_conf_test.go",
         "regular_file_test.go",
+        "specutils_ns_hurd_test.go",
+        "specutils_ns_linux_test.go",
         "specutils_test.go",
     ],
     embed = [":specutils"],

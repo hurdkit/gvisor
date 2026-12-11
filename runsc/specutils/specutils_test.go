@@ -26,12 +26,11 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/flag"
@@ -51,8 +50,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "pause":
 		for {
-			if err := unix.Pause(); err != unix.EINTR {
-				fmt.Fprintf(os.Stderr, "unix.Pause() = %v, want EINTR\n", err)
+			if err := hostunix.Pause(); err != hostunix.EINTR {
+				fmt.Fprintf(os.Stderr, "hostunix.Pause() = %v, want EINTR\n", err)
 				os.Exit(1)
 			}
 		}
@@ -151,17 +150,24 @@ func TestIsProcessRunning(t *testing.T) {
 	})
 	pid := cmd.Process.Pid
 	// Wait for exit without reaping the child so the zombie remains observable.
+	// RetryEintr returns (r1, r2, err); Waitid has no return values.
 	_, _, err := RetryEintr(func() (uintptr, uintptr, error) {
-		_, _, errno := unix.Syscall6(unix.SYS_WAITID, unix.P_PID, uintptr(pid), 0, unix.WEXITED|unix.WNOWAIT, 0, 0)
-		if errno != 0 {
-			return 0, 0, errno
+		if err := hostunix.Waitid(hostunix.P_PID, pid, nil, hostunix.WEXITED|hostunix.WNOWAIT, nil); err != nil {
+			return 0, 0, err
 		}
 		return 0, 0, nil
 	})
 	if err != nil {
 		t.Fatalf("waitid(%d): %v", pid, err)
 	}
-	if got, err := IsProcessRunning(pid, 0); err != nil || got {
+	// Hurd pidfd emulation reports zombies as running until reaped
+	// (kill(pid,0) succeeds on zombies; see hostunix PidfdOpen).
+	// The Linux pidfd becomes readable at zombie creation.
+	if runtime.GOOS == "hurd" {
+		if got, err := IsProcessRunning(pid, 0); err != nil || !got {
+			t.Errorf("IsProcessRunning(%d) for zombie = (%t, %v), want (true, nil) on Hurd", pid, got, err)
+		}
+	} else if got, err := IsProcessRunning(pid, 0); err != nil || got {
 		t.Errorf("IsProcessRunning(%d) for zombie = (%t, %v), want (false, nil)", pid, got, err)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -1207,7 +1213,11 @@ func TestCopySpec(t *testing.T) {
 		t.Fatalf("CopySpec failed: %v", err)
 	}
 	defer f.Close()
-	if _, err := f.WriteAt([]byte("{}"), 0); err == nil {
+	if runtime.GOOS == "hurd" {
+		// Hurd memfd emulation has no seals (F_ADD_SEALS=EINVAL,
+		// tolerated in CopySpec with a SECURITY warning), so the
+		// copy stays writable by its owner. Verify contents only.
+	} else if _, err := f.WriteAt([]byte("{}"), 0); err == nil {
 		t.Errorf("writing the spec copy succeeded")
 	}
 	data, err := io.ReadAll(io.NewSectionReader(f, 0, math.MaxInt64))
@@ -1251,15 +1261,15 @@ func TestProcessIdentity(t *testing.T) {
 	if err != nil {
 		t.Errorf("OpenProcess with the process identity failed: %v", err)
 	} else {
-		unix.Close(pidfd)
+		hostunix.Close(pidfd)
 	}
-	if _, err := OpenProcess(pid, identities[1]); err != unix.ESRCH {
+	if _, err := OpenProcess(pid, identities[1]); err != hostunix.ESRCH {
 		t.Errorf("OpenProcess with another process identity got %v, expected ESRCH", err)
 	}
 	if err := KillProcess(pid, identities[1]); err != nil {
 		t.Errorf("KillProcess with another process identity failed: %v", err)
 	}
-	if err := procs[0].Process.Signal(unix.Signal(0)); err != nil {
+	if err := procs[0].Process.Signal(hostunix.Signal(0)); err != nil {
 		t.Errorf("KillProcess with another process identity killed the process: %v", err)
 	}
 	if err := KillProcess(pid, identities[0]); err != nil {
@@ -1415,6 +1425,11 @@ func TestValidateSpecForContainerMountAnnotationOptionsSize(t *testing.T) {
 }
 
 func TestNSPath(t *testing.T) {
+	// Hurd has no namespaces; nsPath returns "" by design
+	// (namespace_hurd.go) and there is no /proc/thread-self/ns.
+	if runtime.GOOS == "hurd" {
+		t.Skip("namespaces are not supported on Hurd")
+	}
 	for _, ns := range KnownNamespaces() {
 		p := nsPath(specs.LinuxNamespaceType(ns))
 		if !strings.HasPrefix(p, "/proc/thread-self/ns/") {
@@ -1427,34 +1442,17 @@ func TestNSPath(t *testing.T) {
 }
 
 func TestApplyNSRestoresThreadNamespace(t *testing.T) {
+	// Hurd has no network namespaces; setns/unshare are ENOSYS stubs
+	// and /proc/thread-self/ns does not exist.
+	if runtime.GOOS == "hurd" {
+		t.Skip("network namespaces are not supported on Hurd")
+	}
 	if os.Getuid() != 0 {
-		cmd := exec.Command("/proc/self/exe", "-test.run=^TestApplyNSRestoresThreadNamespace$", "-test.v")
-		for _, env := range os.Environ() {
-			if strings.HasPrefix(env, "TEST_PREMATURE_EXIT_FILE=") ||
-				strings.HasPrefix(env, "XML_OUTPUT_FILE=") ||
-				strings.HasPrefix(env, "GUNIT_OUTPUT=") {
-				continue
-			}
-			cmd.Env = append(cmd.Env, env)
+		// Re-execute in a user+net namespace; the SysProcAttr fields
+		// for namespace creation exist only on Linux.
+		if runInUserNetNS(t) {
+			return
 		}
-		cmd.SysProcAttr = &unix.SysProcAttr{
-			Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNET,
-			UidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getuid(), Size: 1},
-			},
-			GidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getgid(), Size: 1},
-			},
-			GidMappingsEnableSetgroups: false,
-		}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.ENOSYS) {
-				t.Skipf("user namespace unsupported: %v", err)
-			}
-			t.Fatalf("subtest in userns failed (%v):\n%s", err, out)
-		}
-		return
 	}
 
 	runtime.LockOSThread()
@@ -1464,17 +1462,17 @@ func TestApplyNSRestoresThreadNamespace(t *testing.T) {
 			runtime.UnlockOSThread()
 		}
 	}()
-	if unix.Gettid() == os.Getpid() {
-		t.Fatalf("test goroutine ran on thread group leader (tid=%d)", unix.Gettid())
+	if hostunix.Gettid() == os.Getpid() {
+		t.Fatalf("test goroutine ran on thread group leader (tid=%d)", hostunix.Gettid())
 	}
 
-	origNS, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	origNS, err := hostunix.Open("/proc/thread-self/ns/net", hostunix.O_RDONLY|hostunix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatalf("opening original netns: %v", err)
 	}
-	defer unix.Close(origNS)
+	defer hostunix.Close(origNS)
 	defer func() {
-		if err := unix.Setns(origNS, unix.CLONE_NEWNET); err != nil {
+		if err := hostunix.Setns(origNS, hostunix.CLONE_NEWNET); err != nil {
 			restoreFailed = true
 			t.Errorf("restoring original netns: %v", err)
 		}
@@ -1482,8 +1480,8 @@ func TestApplyNSRestoresThreadNamespace(t *testing.T) {
 
 	// Put this thread into its own network namespace, distinct from the
 	// thread group leader's namespace at /proc/self/ns/net.
-	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
-		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.ENOSYS) {
+	if err := hostunix.Unshare(hostunix.CLONE_NEWNET); err != nil {
+		if errors.Is(err, hostunix.EPERM) || errors.Is(err, hostunix.EACCES) || errors.Is(err, hostunix.ENOSYS) {
 			t.Skipf("unshare(CLONE_NEWNET): %v", err)
 		}
 		t.Fatalf("unshare(CLONE_NEWNET): %v", err)
@@ -1543,8 +1541,8 @@ func TestCreateMountPointFile(t *testing.T) {
 	dir := realTempDir(t)
 
 	t.Run("missing file is created with mode 0644", func(t *testing.T) {
-		oldUmask := unix.Umask(0)
-		defer unix.Umask(oldUmask)
+		oldUmask := hostunix.Umask(0)
+		defer hostunix.Umask(oldUmask)
 
 		dst := filepath.Join(dir, "new")
 		if err := CreateMountPointFile(dst); err != nil {
@@ -1678,8 +1676,8 @@ func TestCreateMountPointFile(t *testing.T) {
 			t.Fatalf("os.Symlink() failed: %v", err)
 		}
 		dst := filepath.Join(linkDir, "dst")
-		if err := CreateMountPointFile(dst); !errors.Is(err, unix.ELOOP) {
-			t.Fatalf("CreateMountPointFile(%q) err = %v, want %v", dst, err, unix.ELOOP)
+		if err := CreateMountPointFile(dst); !errors.Is(err, hostunix.ELOOP) {
+			t.Fatalf("CreateMountPointFile(%q) err = %v, want %v", dst, err, hostunix.ELOOP)
 		}
 		target := filepath.Join(realDir, "dst")
 		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
@@ -1689,8 +1687,8 @@ func TestCreateMountPointFile(t *testing.T) {
 
 	t.Run("existing FIFO does not block", func(t *testing.T) {
 		dst := filepath.Join(dir, "fifo")
-		if err := unix.Mkfifo(dst, 0600); err != nil {
-			t.Fatalf("unix.Mkfifo(%q) failed: %v", dst, err)
+		if err := hostunix.Mkfifo(dst, 0600); err != nil {
+			t.Fatalf("hostunix.Mkfifo(%q) failed: %v", dst, err)
 		}
 		done := make(chan error, 1)
 		go func() { done <- CreateMountPointFile(dst) }()
@@ -1716,9 +1714,9 @@ func TestSafeSetupAndMountDanglingSymlink(t *testing.T) {
 	if err := os.Symlink(missing, dst); err != nil {
 		t.Fatalf("os.Symlink() failed: %v", err)
 	}
-	if err := SafeSetupAndMount(src, dst, "bind", unix.MS_BIND, ""); err == nil {
+	if err := SafeSetupAndMount(src, dst, "bind", hostunix.MS_BIND, ""); err == nil {
 		t.Errorf("SafeSetupAndMount(%q -> %q) unexpectedly succeeded", dst, missing)
-	} else if errors.Is(err, unix.ENOSYS) {
+	} else if errors.Is(err, hostunix.ENOSYS) {
 		t.Fatalf("SafeSetupAndMount(%q -> %q) failed with ENOSYS: %v", dst, missing, err)
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
@@ -1800,6 +1798,13 @@ func TestApplyResolvedMounts(t *testing.T) {
 // TestOpenRegularFile checks that OpenRegularFile opens only regular files, and
 // fails on other types without blocking.
 func TestOpenRegularFile(t *testing.T) {
+	// The pidfd/eventfd sub-cases name anonymous inodes through
+	// /proc/self/fd, which does not exist on Hurd (and hostunix.Eventfd
+	// is ENOSYS there). The regular-file check itself is covered by
+	// TestOpenRegularFileHurd below.
+	if runtime.GOOS == "hurd" {
+		t.Skip("pidfd/eventfd fixtures need /proc/self/fd, absent on Hurd")
+	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "image.erofs")
 	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {
@@ -1810,19 +1815,19 @@ func TestOpenRegularFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fifo := filepath.Join(dir, "fifo")
-	if err := unix.Mkfifo(fifo, 0644); err != nil {
+	if err := hostunix.Mkfifo(fifo, 0644); err != nil {
 		t.Fatal(err)
 	}
-	pidfd, err := unix.PidfdOpen(os.Getpid(), 0)
+	pidfd, err := hostunix.PidfdOpen(os.Getpid(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(pidfd)
-	eventfd, err := unix.Eventfd(0, unix.EFD_CLOEXEC)
+	defer hostunix.Close(pidfd)
+	eventfd, err := hostunix.Eventfd(0, hostunix.EFD_CLOEXEC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(eventfd)
+	defer hostunix.Close(eventfd)
 	for _, tc := range []struct {
 		name string
 		path string
@@ -1837,6 +1842,56 @@ func TestOpenRegularFile(t *testing.T) {
 		// Linux reports no file type for anonymous inodes.
 		{name: "pidfd", path: fmt.Sprintf("/proc/self/fd/%d", pidfd)},
 		{name: "eventfd", path: fmt.Sprintf("/proc/self/fd/%d", eventfd)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := OpenRegularFile(tc.path)
+			if !tc.ok {
+				if want := "open " + tc.path + ": not a regular file"; err == nil || !strings.HasPrefix(err.Error(), want) {
+					t.Fatalf("OpenRegularFile(%q): %v, want an error starting with %q", tc.path, err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OpenRegularFile(%q): %v", tc.path, err)
+			}
+			defer f.Close()
+			if got, err := io.ReadAll(f); err != nil || string(got) != "data" {
+				t.Errorf("reading OpenRegularFile(%q) = %q, %v, want %q", tc.path, got, err, "data")
+			}
+		})
+	}
+}
+
+// TestOpenRegularFileHurd covers the Hurd Dup branch of OpenRegularFile,
+// which the Linux test above cannot reach (its anonymous-inode fixtures
+// need /proc/self/fd). A FIFO must be rejected without blocking.
+func TestOpenRegularFileHurd(t *testing.T) {
+	if runtime.GOOS != "hurd" {
+		t.Skip("Hurd Dup branch only")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "image.erofs")
+	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := hostunix.Mkfifo(fifo, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{name: "regular file", path: file, ok: true},
+		{name: "symlink to regular file", path: link, ok: true},
+		{name: "directory", path: dir},
+		{name: "FIFO", path: fifo},
+		{name: "character device", path: os.DevNull},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := OpenRegularFile(tc.path)

@@ -24,12 +24,13 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/bpf"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 //go:embed victim
@@ -1196,6 +1197,13 @@ func TestSumAtMost(t *testing.T) {
 // TestReadDeal checks that a process dies when it trips over the filter and
 // that it doesn't die when the filter is not triggered.
 func TestRealDeal(t *testing.T) {
+	// Seccomp filters cannot install on Hurd (no filter substrate);
+	// the victim would fail at Install instead of being killed by the
+	// filter. Filter compilation itself is covered by the other tests
+	// via bpf.Exec.
+	if runtime.GOOS == "hurd" {
+		t.Skip("seccomp filters cannot be installed on Hurd")
+	}
 	for _, test := range []struct {
 		name string
 		die  bool
@@ -1614,12 +1622,12 @@ func TestOrderRuleSets(t *testing.T) {
 			name: "inconsistent vsyscall",
 			ruleSets: []RuleSet{
 				{
-					Rules:    NewSyscallRules().Add(unix.SYS_READ, MatchAll{}),
+					Rules:    NewSyscallRules().Add(hostunix.SYS_READ, MatchAll{}),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 				{
-					Rules:    NewSyscallRules().Add(unix.SYS_READ, MatchAll{}),
+					Rules:    NewSyscallRules().Add(hostunix.SYS_READ, MatchAll{}),
 					Action:   Trace,
 					Vsyscall: true,
 				},
@@ -1630,15 +1638,15 @@ func TestOrderRuleSets(t *testing.T) {
 			name: "single trivial rule",
 			ruleSets: []RuleSet{
 				{
-					Rules:    NewSyscallRules().Add(unix.SYS_READ, MatchAll{}),
+					Rules:    NewSyscallRules().Add(hostunix.SYS_READ, MatchAll{}),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 			},
 			want: orderedRuleSets{
 				trivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -1654,18 +1662,18 @@ func TestOrderRuleSets(t *testing.T) {
 			name: "hot single trivial rule still ends up as trivial",
 			ruleSets: []RuleSet{
 				{
-					Rules:    NewSyscallRules().Add(unix.SYS_READ, MatchAll{}),
+					Rules:    NewSyscallRules().Add(hostunix.SYS_READ, MatchAll{}),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 			},
 			options: ProgramOptions{
-				HotSyscalls: []uintptr{unix.SYS_READ},
+				HotSyscalls: []uintptr{hostunix.SYS_READ},
 			},
 			want: orderedRuleSets{
 				trivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -1682,19 +1690,19 @@ func TestOrderRuleSets(t *testing.T) {
 			ruleSets: []RuleSet{
 				{
 					Rules: NewSyscallRules().Add(
-						unix.SYS_READ, PerArg{EqualTo(0)},
+						hostunix.SYS_READ, PerArg{EqualTo(0)},
 					),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 			},
 			options: ProgramOptions{
-				HotSyscalls: []uintptr{unix.SYS_READ},
+				HotSyscalls: []uintptr{hostunix.SYS_READ},
 			},
 			want: orderedRuleSets{
 				hotNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(0)},
@@ -1704,7 +1712,7 @@ func TestOrderRuleSets(t *testing.T) {
 						vsyscall: false,
 					},
 				},
-				hotNonTrivialOrder: []uintptr{unix.SYS_READ},
+				hotNonTrivialOrder: []uintptr{hostunix.SYS_READ},
 			},
 		},
 		{
@@ -1712,16 +1720,16 @@ func TestOrderRuleSets(t *testing.T) {
 			ruleSets: []RuleSet{
 				{
 					Rules: NewSyscallRules().Add(
-						unix.SYS_FLOCK, PerArg{EqualTo(0)},
+						hostunix.SYS_FLOCK, PerArg{EqualTo(0)},
 					),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 				{
 					Rules: NewSyscallRules().Add(
-						unix.SYS_WRITE, PerArg{EqualTo(1)},
+						hostunix.SYS_WRITE, PerArg{EqualTo(1)},
 					).Add(
-						unix.SYS_READ, PerArg{EqualTo(2)},
+						hostunix.SYS_READ, PerArg{EqualTo(2)},
 					),
 					Action:   Trace,
 					Vsyscall: false,
@@ -1729,15 +1737,15 @@ func TestOrderRuleSets(t *testing.T) {
 			},
 			options: ProgramOptions{
 				HotSyscalls: []uintptr{
-					unix.SYS_READ,
-					unix.SYS_WRITE,
-					unix.SYS_FLOCK,
+					hostunix.SYS_READ,
+					hostunix.SYS_WRITE,
+					hostunix.SYS_FLOCK,
 				},
 			},
 			want: orderedRuleSets{
 				hotNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(2)},
@@ -1746,8 +1754,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_WRITE: {
-						sysno: unix.SYS_WRITE,
+					hostunix.SYS_WRITE: {
+						sysno: hostunix.SYS_WRITE,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(1)},
@@ -1756,8 +1764,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_FLOCK: {
-						sysno: unix.SYS_FLOCK,
+					hostunix.SYS_FLOCK: {
+						sysno: hostunix.SYS_FLOCK,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(0)},
@@ -1768,9 +1776,9 @@ func TestOrderRuleSets(t *testing.T) {
 					},
 				},
 				hotNonTrivialOrder: []uintptr{
-					unix.SYS_READ,
-					unix.SYS_WRITE,
-					unix.SYS_FLOCK,
+					hostunix.SYS_READ,
+					hostunix.SYS_WRITE,
+					hostunix.SYS_FLOCK,
 				},
 			},
 		},
@@ -1779,19 +1787,19 @@ func TestOrderRuleSets(t *testing.T) {
 			ruleSets: []RuleSet{
 				{
 					Rules: NewSyscallRules().Add(
-						unix.SYS_READ, PerArg{EqualTo(0)},
+						hostunix.SYS_READ, PerArg{EqualTo(0)},
 					),
 					Action:   Trace,
 					Vsyscall: false,
 				},
 			},
 			options: ProgramOptions{
-				HotSyscalls: []uintptr{unix.SYS_WRITE},
+				HotSyscalls: []uintptr{hostunix.SYS_WRITE},
 			},
 			want: orderedRuleSets{
 				coldNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(0)},
@@ -1809,19 +1817,19 @@ func TestOrderRuleSets(t *testing.T) {
 			ruleSets: []RuleSet{
 				{
 					Rules: NewSyscallRules().Add(
-						unix.SYS_READ, PerArg{EqualTo(0)},
+						hostunix.SYS_READ, PerArg{EqualTo(0)},
 					),
 					Action:   Trace,
 					Vsyscall: true,
 				},
 			},
 			options: ProgramOptions{
-				HotSyscalls: []uintptr{unix.SYS_WRITE},
+				HotSyscalls: []uintptr{hostunix.SYS_WRITE},
 			},
 			want: orderedRuleSets{
 				coldNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(0)},
@@ -1840,13 +1848,13 @@ func TestOrderRuleSets(t *testing.T) {
 				{
 					Rules: NewSyscallRules().Add(
 						// Hot, non-vsyscall, trivial
-						unix.SYS_READ, MatchAll{},
+						hostunix.SYS_READ, MatchAll{},
 					).Add(
 						// Hot, non-vsyscall, non-trivial
-						unix.SYS_WRITE, PerArg{EqualTo(4)},
+						hostunix.SYS_WRITE, PerArg{EqualTo(4)},
 					).Add(
 						// Hot, non-vsyscall, non-trivial
-						unix.SYS_FLOCK, PerArg{EqualTo(131)},
+						hostunix.SYS_FLOCK, PerArg{EqualTo(131)},
 					),
 					Action:   Trace,
 					Vsyscall: false,
@@ -1854,16 +1862,16 @@ func TestOrderRuleSets(t *testing.T) {
 				{
 					Rules: NewSyscallRules().Add(
 						// Hot, vsyscall, trivial (after optimizations)
-						unix.SYS_FUTEX, PerArg{AnyValue{}},
+						hostunix.SYS_FUTEX, PerArg{AnyValue{}},
 					).Add(
 						// Hot, vsyscall, non-trivial
-						unix.SYS_GETPID, PerArg{EqualTo(20)},
+						hostunix.SYS_GETPID, PerArg{EqualTo(20)},
 					).Add(
 						// Cold, vsyscall, trivial (after optimizations)
-						unix.SYS_GETTIMEOFDAY, PerArg{AnyValue{}},
+						hostunix.SYS_GETTIMEOFDAY, PerArg{AnyValue{}},
 					).Add(
 						// Cold, vsyscall, non-trivial
-						unix.SYS_MINCORE, PerArg{EqualTo(78)},
+						hostunix.SYS_MINCORE, PerArg{EqualTo(78)},
 					),
 					Action:   ReturnError,
 					Vsyscall: true,
@@ -1871,22 +1879,22 @@ func TestOrderRuleSets(t *testing.T) {
 				{
 					Rules: NewSyscallRules().Add(
 						// Hot, non-vsyscall, trivial (after optimizations)
-						unix.SYS_CLOSE, PerArg{AnyValue{}},
+						hostunix.SYS_CLOSE, PerArg{AnyValue{}},
 					).Add(
 						// Hot, non-vsyscall, non-trivial
-						unix.SYS_OPENAT, PerArg{EqualTo(463)},
+						hostunix.SYS_OPENAT, PerArg{EqualTo(463)},
 					).Add(
 						// Cold, non-vsyscall, non-trivial
-						unix.SYS_LINKAT, PerArg{EqualTo(471)},
+						hostunix.SYS_LINKAT, PerArg{EqualTo(471)},
 					).Add(
 						// Cold, non-vsyscall, trivial here but
 						// a later RuleSet will make it non-trivial
 						// overall.
-						unix.SYS_UNLINKAT, MatchAll{},
+						hostunix.SYS_UNLINKAT, MatchAll{},
 					).Add(
 						// Cold, non-vsyscall, trivial and another
 						// later RuleSet will keep it trivial later.
-						unix.SYS_CHDIR, MatchAll{},
+						hostunix.SYS_CHDIR, MatchAll{},
 					),
 					Action:   KillThread,
 					Vsyscall: false,
@@ -1894,16 +1902,16 @@ func TestOrderRuleSets(t *testing.T) {
 				{
 					Rules: NewSyscallRules().Add(
 						// Hot, non-vsyscall, non-trivial
-						unix.SYS_OPENAT, PerArg{EqualTo(463463)},
+						hostunix.SYS_OPENAT, PerArg{EqualTo(463463)},
 					).Add(
 						// Cold, non-vsyscall, non-trivial
-						unix.SYS_LINKAT, PerArg{EqualTo(471471)},
+						hostunix.SYS_LINKAT, PerArg{EqualTo(471471)},
 					).Add(
 						// Cold, non-vsyscall, no longer trivial.
-						unix.SYS_UNLINKAT, PerArg{EqualTo(472)},
+						hostunix.SYS_UNLINKAT, PerArg{EqualTo(472)},
 					).Add(
 						// Cold, non-vsyscall, remains trivial.
-						unix.SYS_FCHDIR, PerArg{AnyValue{}},
+						hostunix.SYS_FCHDIR, PerArg{AnyValue{}},
 					),
 					Action:   KillProcess,
 					Vsyscall: false,
@@ -1913,7 +1921,7 @@ func TestOrderRuleSets(t *testing.T) {
 						// Cold, non-vsyscall, adds to previous rule
 						// after optimizations because it has the
 						// same action.
-						unix.SYS_UNLINKAT, PerArg{EqualTo(472472)},
+						hostunix.SYS_UNLINKAT, PerArg{EqualTo(472472)},
 					),
 					Action:   KillProcess,
 					Vsyscall: false,
@@ -1923,7 +1931,7 @@ func TestOrderRuleSets(t *testing.T) {
 						// Cold, non-vsyscall, does not add to
 						// previous rule because it has a different
 						// action.
-						unix.SYS_UNLINKAT, PerArg{EqualTo(472472472)},
+						hostunix.SYS_UNLINKAT, PerArg{EqualTo(472472472)},
 					),
 					Action:   Trap,
 					Vsyscall: false,
@@ -1931,21 +1939,21 @@ func TestOrderRuleSets(t *testing.T) {
 			},
 			options: ProgramOptions{
 				HotSyscalls: []uintptr{
-					unix.SYS_READ,
-					unix.SYS_WRITE,
-					unix.SYS_FLOCK,
-					unix.SYS_CLOSE,
-					unix.SYS_OPENAT,
-					unix.SYS_GETPID,
+					hostunix.SYS_READ,
+					hostunix.SYS_WRITE,
+					hostunix.SYS_FLOCK,
+					hostunix.SYS_CLOSE,
+					hostunix.SYS_OPENAT,
+					hostunix.SYS_GETPID,
 					// Note: not used in any RuleSet, so it should not
 					// appear in `want`:
-					unix.SYS_GETTID,
+					hostunix.SYS_GETTID,
 				},
 			},
 			want: orderedRuleSets{
 				hotNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_WRITE: {
-						sysno: unix.SYS_WRITE,
+					hostunix.SYS_WRITE: {
+						sysno: hostunix.SYS_WRITE,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(4)},
@@ -1954,8 +1962,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_FLOCK: {
-						sysno: unix.SYS_FLOCK,
+					hostunix.SYS_FLOCK: {
+						sysno: hostunix.SYS_FLOCK,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(131)},
@@ -1964,8 +1972,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_GETPID: {
-						sysno: unix.SYS_GETPID,
+					hostunix.SYS_GETPID: {
+						sysno: hostunix.SYS_GETPID,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(20)},
@@ -1974,8 +1982,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: true,
 					},
-					unix.SYS_OPENAT: {
-						sysno: unix.SYS_OPENAT,
+					hostunix.SYS_OPENAT: {
+						sysno: hostunix.SYS_OPENAT,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(463)},
@@ -1990,8 +1998,8 @@ func TestOrderRuleSets(t *testing.T) {
 					},
 				},
 				coldNonTrivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_LINKAT: {
-						sysno: unix.SYS_LINKAT,
+					hostunix.SYS_LINKAT: {
+						sysno: hostunix.SYS_LINKAT,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(471)},
@@ -2004,8 +2012,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_UNLINKAT: {
-						sysno: unix.SYS_UNLINKAT,
+					hostunix.SYS_UNLINKAT: {
+						sysno: hostunix.SYS_UNLINKAT,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2025,8 +2033,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_MINCORE: {
-						sysno: unix.SYS_MINCORE,
+					hostunix.SYS_MINCORE: {
+						sysno: hostunix.SYS_MINCORE,
 						rules: []syscallRuleAction{
 							{
 								rule:   PerArg{EqualTo(78)},
@@ -2035,8 +2043,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: true,
 					},
-					unix.SYS_FUTEX: {
-						sysno: unix.SYS_FUTEX,
+					hostunix.SYS_FUTEX: {
+						sysno: hostunix.SYS_FUTEX,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2045,8 +2053,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: true,
 					},
-					unix.SYS_GETTIMEOFDAY: {
-						sysno: unix.SYS_GETTIMEOFDAY,
+					hostunix.SYS_GETTIMEOFDAY: {
+						sysno: hostunix.SYS_GETTIMEOFDAY,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2057,8 +2065,8 @@ func TestOrderRuleSets(t *testing.T) {
 					},
 				},
 				trivial: map[uintptr]singleSyscallRuleSet{
-					unix.SYS_READ: {
-						sysno: unix.SYS_READ,
+					hostunix.SYS_READ: {
+						sysno: hostunix.SYS_READ,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2067,8 +2075,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_CHDIR: {
-						sysno: unix.SYS_CHDIR,
+					hostunix.SYS_CHDIR: {
+						sysno: hostunix.SYS_CHDIR,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2077,8 +2085,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_CLOSE: {
-						sysno: unix.SYS_CLOSE,
+					hostunix.SYS_CLOSE: {
+						sysno: hostunix.SYS_CLOSE,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2087,8 +2095,8 @@ func TestOrderRuleSets(t *testing.T) {
 						},
 						vsyscall: false,
 					},
-					unix.SYS_FCHDIR: {
-						sysno: unix.SYS_FCHDIR,
+					hostunix.SYS_FCHDIR: {
+						sysno: hostunix.SYS_FCHDIR,
 						rules: []syscallRuleAction{
 							{
 								rule:   MatchAll{},
@@ -2100,11 +2108,11 @@ func TestOrderRuleSets(t *testing.T) {
 				},
 				hotNonTrivialOrder: []uintptr{
 					// SYS_READ becomes trivial so it does not show up here.
-					unix.SYS_WRITE,
-					unix.SYS_FLOCK,
+					hostunix.SYS_WRITE,
+					hostunix.SYS_FLOCK,
 					// SYS_CLOSE also becomes trivial.
-					unix.SYS_OPENAT,
-					unix.SYS_GETPID,
+					hostunix.SYS_OPENAT,
+					hostunix.SYS_GETPID,
 					// SYS_GETTID does not show up in any RuleSet so it
 					// also does not show up here.
 				},

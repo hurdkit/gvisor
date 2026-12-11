@@ -33,8 +33,8 @@ import (
 
 	"github.com/cenkalti/backoff"
 	"github.com/prometheus/common/expfmt"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/prometheus"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/test/testutil"
@@ -207,7 +207,7 @@ func (c *MetricClient) SpawnServer(ctx context.Context, baseConf *config.Config,
 		c.server = nil
 	})
 	defer cu.Clean()
-	c.server.SysProcAttr = &unix.SysProcAttr{
+	c.server.SysProcAttr = &hostunix.SysProcAttr{
 		// Detach from this session, otherwise cmd will get SIGHUP and SIGCONT
 		// when re-parented.
 		Setsid: true,
@@ -236,7 +236,7 @@ func (c *MetricClient) SpawnServer(ctx context.Context, baseConf *config.Config,
 		}
 		time.Sleep(nextBackoff)
 	}
-	if err := unix.Kill(c.server.Process.Pid, 0); err != nil {
+	if err := hostunix.Kill(c.server.Process.Pid, 0); err != nil {
 		return fmt.Errorf("metrics server crashed: %w", c.server.Wait())
 	}
 	if bindCtx.Err() != nil {

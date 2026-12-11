@@ -19,11 +19,12 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"runtime"
 	"strconv"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
@@ -39,17 +40,22 @@ func TestMain(m *testing.M) {
 
 func setup(t *testing.T) (string, string) {
 	t.Helper()
+	// Bind mounts need a mount substrate; Hurd has none (hostunix.Mount
+	// is an ENOSYS stub and production chroot setup never runs there).
+	if runtime.GOOS == "hurd" {
+		t.Skip("bind mounts are not supported on Hurd")
+	}
 	testDir := t.TempDir()
 	gvisorChroot := path.Join(testDir, "gvisor_chroot")
 	os.Mkdir(gvisorChroot, 0755)
 
 	// Mounting the gvisor chroot makes the submounts easier to cleanup at the
 	// end of the test.
-	if err := unix.Mount(gvisorChroot, gvisorChroot, "", unix.MS_BIND, ""); err != nil {
+	if err := hostunix.Mount(gvisorChroot, gvisorChroot, "", hostunix.MS_BIND, ""); err != nil {
 		t.Fatalf("failed to bind mount gvisor chroot: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := unix.Unmount(gvisorChroot, unix.MNT_DETACH); err != nil {
+		if err := hostunix.Unmount(gvisorChroot, hostunix.MNT_DETACH); err != nil {
 			t.Fatalf("failed to unmount gvisor chroot: %v", err)
 		}
 	})
@@ -154,50 +160,55 @@ func TestProcSelfFDBindMount(t *testing.T) {
 	if err := setupMinimalProcfs(gvisorChroot, true /* directfs */, nil /* timer */); err != nil {
 		t.Fatalf("setupMinimalProcfs failed: %v", err)
 	}
-	fdDir, err := unix.Open(path.Join(gvisorChroot, procSelfFDBindMount), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	fdDir, err := hostunix.Open(path.Join(gvisorChroot, procSelfFDBindMount), hostunix.O_RDONLY|hostunix.O_DIRECTORY, 0)
 	if err != nil {
 		t.Fatalf("failed to open %q: %v", procSelfFDBindMount, err)
 	}
-	defer unix.Close(fdDir)
+	defer hostunix.Close(fdDir)
 
 	f, err := os.CreateTemp(testDir, "file")
 	if err != nil {
 		t.Fatalf("failed to create file: %v", err)
 	}
 	defer f.Close()
-	var want, got unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &want); err != nil {
+	var want, got hostunix.Stat_t
+	if err := hostunix.Fstat(int(f.Fd()), &want); err != nil {
 		t.Fatalf("fstat failed: %v", err)
 	}
-	if err := unix.Fstatat(fdDir, strconv.Itoa(int(f.Fd())), &got, 0); err != nil {
+	if err := hostunix.Fstatat(fdDir, strconv.Itoa(int(f.Fd())), &got, 0); err != nil {
 		t.Fatalf("failed to stat the file through its magic link: %v", err)
 	}
-	if got.Dev != want.Dev || got.Ino != want.Ino {
-		t.Errorf("magic link resolved to (dev %d, ino %d), want (dev %d, ino %d)", got.Dev, got.Ino, want.Dev, want.Ino)
+	if statDevice(&got) != statDevice(&want) || got.Ino != want.Ino {
+		t.Errorf("magic link resolved to (dev %d, ino %d), want (dev %d, ino %d)", statDevice(&got), got.Ino, statDevice(&want), want.Ino)
 	}
 
-	parent, err := unix.Openat(fdDir, "..", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	parent, err := hostunix.Openat(fdDir, "..", hostunix.O_RDONLY|hostunix.O_DIRECTORY, 0)
 	if err != nil {
 		t.Fatalf("failed to open parent of the bind mount: %v", err)
 	}
-	defer unix.Close(parent)
-	var statfs unix.Statfs_t
-	if err := unix.Fstatfs(parent, &statfs); err != nil {
+	defer hostunix.Close(parent)
+	var statfs hostunix.Statfs_t
+	if err := hostunix.Fstatfs(parent, &statfs); err != nil {
 		t.Fatalf("fstatfs failed: %v", err)
 	}
-	if statfs.Type == unix.PROC_SUPER_MAGIC {
+	if statfs.Type == hostunix.PROC_SUPER_MAGIC {
 		t.Errorf("parent of the bind mount is in procfs")
 	}
-	var procRoot unix.Stat_t
-	if err := unix.Stat(path.Join(gvisorChroot, "proc"), &procRoot); err != nil {
+	var procRoot hostunix.Stat_t
+	if err := hostunix.Stat(path.Join(gvisorChroot, "proc"), &procRoot); err != nil {
 		t.Fatalf("stat failed: %v", err)
 	}
-	if err := unix.Fstat(parent, &got); err != nil {
+	if err := hostunix.Fstat(parent, &got); err != nil {
 		t.Fatalf("fstat failed: %v", err)
 	}
-	if got.Dev != procRoot.Dev || got.Ino != procRoot.Ino {
-		t.Errorf("parent of the bind mount is (dev %d, ino %d), want /proc in chroot (dev %d, ino %d)", got.Dev, got.Ino, procRoot.Dev, procRoot.Ino)
+	if statDevice(&got) != statDevice(&procRoot) || got.Ino != procRoot.Ino {
+		t.Errorf("parent of the bind mount is (dev %d, ino %d), want /proc in chroot (dev %d, ino %d)", statDevice(&got), got.Ino, statDevice(&procRoot), procRoot.Ino)
 	}
+}
+
+// statDevice returns the device identity of st on the host OS.
+func statDevice(st *hostunix.Stat_t) uint64 {
+	return hostunix.StatDev(st)
 }
 
 func writeFile(t *testing.T, fpath string, contents string) {
