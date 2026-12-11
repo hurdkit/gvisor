@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -116,6 +117,10 @@ func TestStatefile(t *testing.T) {
 
 			// Verify global debug flags do not pollute stdout across execSentry, and
 			// extra FDs (such as /proc/self/fd/3) survive execSentry.
+			// Hurd has no procfs fd symlinks; the /tmp dump checks above cover the dump.
+			if runtime.GOOS == "hurd" {
+				return
+			}
 			imgFile, err := os.Open(imgPath)
 			if err != nil {
 				t.Fatalf("os.Open(%s): %v", imgPath, err)
@@ -625,6 +630,9 @@ func TestStatefileOutputSymlinks(t *testing.T) {
 	})
 
 	t.Run("dev_stdout_with_unlinked_regular_file", func(t *testing.T) {
+		if runtime.GOOS == "hurd" {
+			t.Skip("/dev/stdout resolution unavailable on GNU/Hurd")
+		}
 		unlinked, err := os.CreateTemp(t.TempDir(), "unlinked-*")
 		if err != nil {
 			t.Fatalf("CreateTemp: %v", err)
@@ -654,6 +662,9 @@ func TestStatefileOutputSymlinks(t *testing.T) {
 	})
 
 	t.Run("proc_fd_symlink_in_writable_dir_not_clobbered", func(t *testing.T) {
+		if runtime.GOOS == "hurd" {
+			t.Skip("/proc/self/fd/1 unavailable on GNU/Hurd")
+		}
 		unlinked, err := os.CreateTemp(t.TempDir(), "unlinked-*")
 		if err != nil {
 			t.Fatalf("CreateTemp: %v", err)

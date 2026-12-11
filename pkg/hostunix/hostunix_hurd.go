@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -1871,9 +1872,10 @@ func OpenTree(dfd int, path string, flags uint) (int, error) { return 0, ENOSYS 
 // Poll on the read end then reports POLLIN/HUP like a real pidfd.
 // Limitation: PID reuse can cause a stale watcher to fire late or
 // never; identity checks via pidfdIdentity return 0 ("unknown") on
-// Hurd, so callers match on pid alone. Zombie children are reported
-// running until reaped (kill(pid,0) succeeds on zombies); the
-// container layer reaps its own children via Wait4.
+// Hurd, so callers match on pid alone. Zombies answer kill(pid,0)
+// but have no /proc/<pid> entry (verified in guest: running tasks
+// have one, zombies do not), so the watcher treats that combination
+// as exited, matching real pidfd readability for zombies.
 var pidfdMu sync.Mutex
 var pidfdMap = map[int]int{} // read-end fd -> pid
 
@@ -1917,6 +1919,23 @@ func PidfdOpen(pid int, flags uint) (int, error) {
 	return r, nil
 }
 
+// pidExited reports whether pid has exited, including the zombie
+// case: kill(pid,0) succeeds on zombies, but Hurd procfs has no
+// /proc/<pid> entry for them. A stat error other than ENOENT (for
+// example EACCES on a foreign-owned task) is not treated as exit.
+func pidExited(pid int) bool {
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	var st Stat_t
+	if err := Stat("/proc/"+strconv.Itoa(pid), &st); errors.Is(err, ENOENT) {
+		return true
+	} else if err != nil {
+		return false
+	}
+	return false
+}
+
 func watchPidExit(pid int, r, w int) {
 	defer func() {
 		// The caller owns r, which may be closed (via
@@ -1937,7 +1956,7 @@ func watchPidExit(pid int, r, w int) {
 	}()
 	for {
 		time.Sleep(50 * time.Millisecond)
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if pidExited(pid) {
 			return
 		}
 	}
