@@ -106,12 +106,16 @@ func (ep *Endpoint) recvFD(nonblock bool) (int, error) {
 		if oobn == 0 {
 			return -1, fmt.Errorf("received no control message")
 		}
-		cmsgs, err := syscall.ParseSocketControlMessage(oob[:oobn])
+		// Route through hostunix: Hurd recvmsg reports the full
+		// untruncated cmsg length, and stdlib parsing rejects a
+		// cmsg_len larger than the buffer; the hostunix clamp
+		// recovers the FDs that fit (see ParseSocketControlMessage).
+		cmsgs, err := hostunix.ParseSocketControlMessage(oob[:oobn])
 		if err != nil {
 			return -1, err
 		}
 		for i := range cmsgs {
-			fds, err := syscall.ParseUnixRights(&cmsgs[i])
+			fds, err := hostunix.ParseUnixRights(&cmsgs[i])
 			if err != nil || len(fds) == 0 {
 				continue
 			}
