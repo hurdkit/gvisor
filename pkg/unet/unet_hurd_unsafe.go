@@ -299,24 +299,47 @@ func sendMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, error) {
 		}
 		return n - 1, nil
 	}
-	if len(bufs) == 1 {
-		ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
-		if err := syscall.Sendmsg(fd, bufs[0], ctrl, nil, syscall.MSG_DONTWAIT); err != nil {
-			return 0, err
+	// Hurd pflocal rejects SEQPACKET datagrams larger than
+	// SO_SNDBUF (16384 by default, verified natively) with
+	// EAGAIN forever: the datagram can never fit the queue,
+	// so a blocking WriteVec of a large payload deadlocks
+	// (e.g. one urpc marshal of a metric registration).
+	// Linux queues such datagrams whole. Send at most one
+	// queue-sized datagram per call and report the short
+	// count; callers already retry the remainder without
+	// FDs (urpc marshal loop, lisafs UnpackFDs retry).
+	limit := total
+	if total > maxDatagram {
+		limit = maxDatagram
+		if sndbuf, err := hostunix.GetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF); err == nil && sndbuf > 0 && sndbuf < limit {
+			limit = sndbuf
 		}
-		return total, nil
-	}
-	gathered := make([]byte, 0, total)
-	for _, b := range bufs {
-		gathered = append(gathered, b...)
 	}
 	ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
+	if len(bufs) == 1 {
+		n, err := syscall.SendmsgN(fd, bufs[0][:limit], ctrl, nil, syscall.MSG_DONTWAIT)
+		if err != nil {
+			return 0, err
+		}
+		return n, nil
+	}
+	gathered := make([]byte, 0, limit)
+	for _, b := range bufs {
+		if len(gathered) >= limit {
+			break
+		}
+		gathered = append(gathered, b[:min(len(b), limit-len(gathered))]...)
+	}
 	n, err := syscall.SendmsgN(fd, gathered, ctrl, nil, syscall.MSG_DONTWAIT)
 	if err != nil {
 		return 0, err
 	}
 	return n, nil
 }
+
+// maxDatagram bounds one Hurd SEQPACKET datagram when SO_SNDBUF
+// cannot be queried smaller; see sendMsgVec.
+const maxDatagram = 16384
 
 // syntheticEmptyDatagram marks the single zero byte sendMsgVec
 // substitutes for a dropped empty datagram. It is the value

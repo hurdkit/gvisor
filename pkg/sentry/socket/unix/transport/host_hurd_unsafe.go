@@ -26,6 +26,10 @@ import (
 
 var usingRootCredsLogger = log.BasicRateLimitedLogger(time.Minute)
 
+// maxHostDatagram bounds one Hurd SEQPACKET datagram when
+// SO_SNDBUF cannot be queried smaller; see fdWriteVec.
+const maxHostDatagram = 16384
+
 // fdReadVec receives from fd to bufs (Hurd twin).
 //
 // The Linux twin is a single iovec recvmsg; Hurd stdlib is
@@ -197,6 +201,18 @@ func fdWriteVec(fd int, bufs [][]byte, maxlen int64, truncate bool, creds bool) 
 	}
 	if int64(len(gathered)) > length {
 		gathered = gathered[:length]
+	}
+	// Hurd pflocal rejects SEQPACKET datagrams larger than
+	// SO_SNDBUF with EAGAIN forever (verified natively);
+	// Linux queues them whole. Cap this send at the queue
+	// size and return the short count; the guest-visible
+	// writer retries the remainder.
+	if len(gathered) > maxHostDatagram {
+		limit := maxHostDatagram
+		if sndbuf, err := hostunix.GetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF); err == nil && sndbuf > 0 && sndbuf < limit {
+			limit = sndbuf
+		}
+		gathered = gathered[:limit]
 	}
 	if len(gathered) == 0 {
 		// Zero-length send still needs a sendmsg so the peer

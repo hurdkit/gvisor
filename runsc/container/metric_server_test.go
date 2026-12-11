@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -802,6 +803,14 @@ func TestMetricServerToleratesNoRootDirectory(t *testing.T) {
 }
 
 func TestMetricServerDoesNotExportZeroValueCounters(t *testing.T) {
+	// The spec runs the host /bin/sh inside the sandbox; on Hurd
+	// that is a Hurd-native binary whose Mach traps pollute the
+	// unimplemented-syscall metrics (sysno=-1 bucket), so the
+	// exact-count assertions cannot hold. Metric plumbing is
+	// covered by the non-exec MetricServer tests.
+	if runtime.GOOS == "hurd" {
+		t.Skip("in-sandbox shell is Hurd-native on Hurd (Mach trap sysnos pollute metrics)")
+	}
 	te, cleanup := setupMetrics(t, false /* forceTempUDS */)
 	defer cleanup()
 	app, err := testutil.FindFile("test/cmd/test_app/test_app")
@@ -915,6 +924,11 @@ func TestMetricServerDoesNotExportZeroValueCounters(t *testing.T) {
 }
 
 func TestContainerMetricsAfterRestore(t *testing.T) {
+	// Execs /bin/bash and ps inside the sandbox; on Hurd those
+	// are Hurd-native binaries and cannot run under machtrap.
+	if runtime.GOOS == "hurd" {
+		t.Skip("in-sandbox bash/ps are Hurd-native on Hurd")
+	}
 	te, cleanup := setupMetrics(t /* forceTempUDS= */, false)
 	defer cleanup()
 
