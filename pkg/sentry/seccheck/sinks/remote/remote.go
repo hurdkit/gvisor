@@ -38,6 +38,14 @@ import (
 
 const name = "remote"
 
+// maxEventSize matches the server receive buffer in
+// server/server.go handleClient. Events are sent as one
+// SEQPACKET datagram each, so the send buffer must hold a
+// whole event: Hurd pflocal caps datagrams at SO_SNDBUF
+// (16384 by default, verified natively) and larger events
+// would retry EAGAIN forever and be dropped.
+const maxEventSize = 1024 * 1024
+
 func init() {
 	seccheck.RegisterSink(seccheck.SinkDesc{
 		Name:  name,
@@ -89,6 +97,10 @@ func setup(path string) (*os.File, error) {
 		_ = f.Close()
 	})
 	defer cu.Clean()
+
+	if err := hostunix.SetsockoptInt(int(f.Fd()), hostunix.SOL_SOCKET, hostunix.SO_SNDBUF, maxEventSize); err != nil {
+		log.Debugf("cannot raise SO_SNDBUF on remote endpoint: %v", err)
+	}
 
 	addr := hostunix.SockaddrUnix{Name: path}
 	if err := hostunix.Connect(int(f.Fd()), &addr); err != nil {
