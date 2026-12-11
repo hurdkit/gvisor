@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -292,8 +293,11 @@ func (ex *Exec) execChildAndWait(waitStatus *hostunix.WaitStatus) subcommands.Ex
 		cmd.Stdout = tty
 		cmd.Stderr = tty
 		cmd.SysProcAttr = &hostunix.SysProcAttr{
-			Setsid:  true,
-			Setctty: true,
+			Setsid: true,
+			// On Hurd the stdlib spawn maps Setctty to tcsetpgrp,
+			// which fails EIO in a fresh session; the replica is
+			// still passed as stdio (see sandbox.go terminal path).
+			Setctty: runtime.GOOS != "hurd",
 			// The Ctty FD must be the FD in the child process's FD
 			// table. Since we set cmd.Stdin/Stdout/Stderr to the
 			// tty FD, we can use any of 0, 1, or 2 here.
