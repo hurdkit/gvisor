@@ -29,6 +29,6 @@ go_test(
     srcs = ["hostfd_test.go"],
     embed = [":hostfd"],
     deps = [
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

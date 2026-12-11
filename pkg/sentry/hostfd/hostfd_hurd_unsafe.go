@@ -110,13 +110,24 @@ func iovecsLoop(isRead bool, fd int32, iovs []hostunix.Iovec, offset int64, flag
 					curOff += int64(n)
 				}
 			}
-			cur += uintptr(n)
+			if n > 0 {
+				cur += uintptr(n)
+			}
 			if lastErr != nil || n < len(b) {
 				break
 			}
 		}
 		total += cur
 		if lastErr != nil {
+			// POSIX short-transfer rule, matching the Linux
+			// twin's batch semantics: bytes already copied in
+			// this call win over a later error (e.g. EAGAIN on
+			// a full pipe after partial writes). Only a
+			// zero-progress call reports the error. n is -1
+			// on error, so it must never be added above.
+			if total > 0 {
+				return total, 0
+			}
 			return total, errnoOf(lastErr)
 		}
 		if size == len(iovs)-start {

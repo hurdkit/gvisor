@@ -28,6 +28,6 @@ go_test(
     srcs = ["pinring_test.go"],
     embed = [":pinring"],
     deps = [
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )

@@ -24,13 +24,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // packetProbeEnv marks an invocation of this binary as an `AF_PACKET` probe
@@ -101,8 +102,8 @@ func htons(v uint16) uint16 {
 func packetProbe(deferRelease bool) {
 	fds := make([]int32, numSockets)
 	for i := range fds {
-		sock, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW, int(htons(unix.ETH_P_ALL)))
-		if err == unix.EPERM || err == unix.EACCES {
+		sock, err := hostunix.Socket(hostunix.AF_PACKET, hostunix.SOCK_RAW, int(htons(0x0003)))
+		if err == hostunix.EPERM || err == hostunix.EACCES {
 			fmt.Printf("SKIP: creating an AF_PACKET socket requires CAP_NET_RAW: %v\n", err)
 			return
 		}
@@ -120,8 +121,8 @@ func packetProbe(deferRelease bool) {
 
 // kvmProbe is the same idea, but for bare KVM VM fds.
 func kvmProbe(deferRelease bool) {
-	kvmFD, err := unix.Open("/dev/kvm", unix.O_RDWR, 0)
-	if err == unix.ENOENT || err == unix.EACCES || err == unix.EPERM {
+	kvmFD, err := hostunix.Open("/dev/kvm", hostunix.O_RDWR, 0)
+	if err == hostunix.ENOENT || err == hostunix.EACCES || err == hostunix.EPERM {
 		fmt.Printf("SKIP: cannot open /dev/kvm: %v\n", err)
 		return
 	}
@@ -133,15 +134,15 @@ func kvmProbe(deferRelease bool) {
 	for i := range fds {
 		var (
 			vm    uintptr
-			errno unix.Errno
+			errno hostunix.Errno
 		)
 		for {
-			vm, _, errno = unix.Syscall(unix.SYS_IOCTL, uintptr(kvmFD), kvmCreateVM, 0)
-			if errno != unix.EINTR {
+			vm, _, errno = hostunix.Syscall(hostunix.SYS_IOCTL, uintptr(kvmFD), kvmCreateVM, 0)
+			if errno != hostunix.EINTR {
 				break
 			}
 		}
-		if errno == unix.EPERM || errno == unix.EACCES {
+		if errno == hostunix.EPERM || errno == hostunix.EACCES {
 			fmt.Printf("SKIP: cannot create a KVM VM: %v\n", errno)
 			return
 		}
@@ -169,13 +170,13 @@ func pinToRing(fds []int32) {
 	ring, err := NewDisabledIOURing()
 	switch {
 	case err == nil:
-	case errors.Is(err, unix.ENOSYS):
+	case errors.Is(err, hostunix.ENOSYS):
 		fmt.Println("SKIP: kernel doesn't support io_uring (ENOSYS)")
 		return
-	case errors.Is(err, unix.EPERM):
+	case errors.Is(err, hostunix.EPERM):
 		fmt.Println("SKIP: kernel has io_uring disabled (EPERM)")
 		return
-	case errors.Is(err, unix.EINVAL):
+	case errors.Is(err, hostunix.EINVAL):
 		fmt.Println("SKIP: kernel doesn't understand IORING_SETUP_R_DISABLED (EINVAL)")
 		return
 	default:
@@ -203,6 +204,12 @@ func TestKVMVMDeferredRelease(t *testing.T) {
 // compareProbes runs the probe child and checks that we do gain time by
 // using the pinring hack to release FDs early.
 func compareProbes(t *testing.T, env, what string) {
+	// The probes measure RCU grace-period release latency of
+	// pinned FDs; Hurd has no RCU (and no sysfs file), so the
+	// timing premise does not exist there.
+	if runtime.GOOS == "hurd" {
+		t.Skip("RCU grace-period pinning unsupported on Hurd")
+	}
 	expedited, err := os.ReadFile("/sys/kernel/rcu_expedited")
 	if err != nil {
 		t.Fatalf("cannot read rcu_expedited: %v", err)

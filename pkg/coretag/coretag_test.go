@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // getAllCoreTags returns the core tag of all the threads in the thread group.
@@ -89,7 +89,7 @@ func TestEnable(t *testing.T) {
 	// https://github.com/torvalds/linux/blob/fd73f4a66/kernel/sys.c#L2806-L2810
 	// https://github.com/torvalds/linux/blob/fd73f4a66/kernel/sched/core_sched.c#L139-L140
 	_, err := getCoreTag(0)
-	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENODEV) {
+	if errors.Is(err, hostunix.EINVAL) || errors.Is(err, hostunix.ENODEV) || errors.Is(err, hostunix.ENOSYS) {
 		t.Skipf("Core tagging is unavailable: %v", err)
 	}
 	if err != nil {

@@ -30,7 +30,8 @@ import (
 	"time"
 
 	"github.com/google/subcommands"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -210,13 +211,15 @@ type passtTestPeers struct {
 // returns the netgofer FDs and the test peers.
 func newPasstSocketPairs(t *testing.T) (udsFD, passtFD int, peers passtTestPeers) {
 	t.Helper()
-	seq, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	seq0, seq1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
+	seq := [2]int{seq0, seq1}
 	if err != nil {
-		t.Fatalf("unix.Socketpair(SOCK_SEQPACKET) failed: %v", err)
+		t.Fatalf("hostunix.Socketpair(SOCK_SEQPACKET) failed: %v", err)
 	}
-	stream, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	stream0, stream1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
+	stream := [2]int{stream0, stream1}
 	if err != nil {
-		t.Fatalf("unix.Socketpair(SOCK_STREAM) failed: %v", err)
+		t.Fatalf("hostunix.Socketpair(SOCK_STREAM) failed: %v", err)
 	}
 	sentry, err := newNonblockingFile(seq[1], "test-sentry")
 	if err != nil {
@@ -475,11 +478,12 @@ func TestRunPasstModeIPv6BadPayloadLength(t *testing.T) {
 // TestCopyPasstToSentrySandboxClosed checks that a write to a closed sandbox
 // socket is reported as the sandbox exiting, not as a passt failure.
 func TestCopyPasstToSentrySandboxClosed(t *testing.T) {
-	seq, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	seq0, seq1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
+	seq := [2]int{seq0, seq1}
 	if err != nil {
-		t.Fatalf("unix.Socketpair(SOCK_SEQPACKET) failed: %v", err)
+		t.Fatalf("hostunix.Socketpair(SOCK_SEQPACKET) failed: %v", err)
 	}
-	_ = unix.Close(seq[1])
+	_ = hostunix.Close(seq[1])
 	sentry, err := newNonblockingFile(seq[0], "test-sentry")
 	if err != nil {
 		t.Fatalf("newNonblockingFile() failed: %v", err)
@@ -576,7 +580,7 @@ func runSeccompChild(role string) {
 	case seccompChildPasstSocket:
 		// The kernel writes a core dump when seccomp kills the process with
 		// SIGSYS. Make the process not dumpable to prevent it.
-		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		if err := hostunix.Prctl(linux.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
 			fmt.Fprintf(os.Stderr, "prctl(PR_SET_DUMPABLE, 0) failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -590,7 +594,7 @@ func runSeccompChild(role string) {
 			os.Exit(int(n.runPasstMode(&config.Config{})))
 		}()
 		<-ready
-		_, _, _ = unix.RawSyscall(unix.SYS_SOCKET, unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+		_, _, _ = hostunix.RawSyscall(hostunix.SYS_SOCKET, hostunix.AF_INET, hostunix.SOCK_STREAM|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, 0)
 		os.Exit(0)
 	case seccompChildProxySocket:
 		if err := netgoferfilter.Install(netgoferfilter.Options{
@@ -600,13 +604,13 @@ func runSeccompChild(role string) {
 			fmt.Fprintf(os.Stderr, "Install() failed: %v\n", err)
 			os.Exit(2)
 		}
-		fd, _, errno := unix.RawSyscall(unix.SYS_SOCKET, unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+		fd, _, errno := hostunix.RawSyscall(hostunix.SYS_SOCKET, hostunix.AF_INET, hostunix.SOCK_STREAM|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, 0)
 		if errno != 0 {
 			// The filter allows write(2).
 			fmt.Fprintf(os.Stderr, "socket() failed: %v\n", errno)
 			os.Exit(3)
 		}
-		_, _, _ = unix.RawSyscall(unix.SYS_CLOSE, fd, 0, 0)
+		_, _, _ = hostunix.RawSyscall(hostunix.SYS_CLOSE, fd, 0, 0)
 		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown %s value: %q\n", seccompChildEnv, role)
@@ -623,6 +627,12 @@ func seccompChildCommand(role string) *exec.Cmd {
 }
 
 func TestRunPasstModeWithSeccomp(t *testing.T) {
+	// Seccomp filters have no substrate on Hurd (see
+	// pkg/seccomp seccomp_hurd.go); the child exits before
+	// forwarding any frame.
+	if runtime.GOOS == "hurd" {
+		t.Skip("seccomp unsupported on Hurd")
+	}
 	udsFD, passtFD, peers := newPasstSocketPairs(t)
 	udsFile := os.NewFile(uintptr(udsFD), "uds")
 	passtFile := os.NewFile(uintptr(passtFD), "passt")

@@ -24,8 +24,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/control/api"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/unet"
 	"gvisor.dev/gvisor/pkg/urpc"
 )
@@ -185,18 +185,18 @@ func TestReadSocket(t *testing.T) {
 	srv := urpc.NewServer()
 	srv.Register(&Fs{content: []byte("socket test content")})
 
-	unixSock, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	unixSock, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
-		t.Fatalf("unix.Socket: %v", err)
+		t.Fatalf("hostunix.Socket: %v", err)
 	}
-	defer unix.Close(unixSock)
+	defer hostunix.Close(unixSock)
 
-	addr := &unix.SockaddrUnix{Name: sockPath}
-	if err := unix.Bind(unixSock, addr); err != nil {
-		t.Fatalf("unix.Bind: %v", err)
+	addr := &hostunix.SockaddrUnix{Name: sockPath}
+	if err := hostunix.Bind(unixSock, addr); err != nil {
+		t.Fatalf("hostunix.Bind: %v", err)
 	}
-	if err := unix.Listen(unixSock, 5); err != nil {
-		t.Fatalf("unix.Listen: %v", err)
+	if err := hostunix.Listen(unixSock, 5); err != nil {
+		t.Fatalf("hostunix.Listen: %v", err)
 	}
 
 	serverSock, err := unet.NewServerSocket(unixSock)

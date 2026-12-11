@@ -24,6 +24,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,7 +32,7 @@ import (
 	"time"
 
 	"github.com/google/subcommands"
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -313,9 +314,16 @@ func newTestClientStackWithOptions(t *testing.T, clientFD int, allowExternalLoop
 
 func startInProcessProxy(t *testing.T, n *Netgofer) *stack.Stack {
 	t.Helper()
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	// Proxy mode builds an fdbased (AF_PACKET) link endpoint,
+	// which does not exist on Hurd (see fdbased_hurd.go). The
+	// sandbox cannot run netgofer proxy mode there at all.
+	if runtime.GOOS == "hurd" {
+		t.Skip("netgofer proxy mode requires AF_PACKET (fdbased), unavailable on Hurd")
+	}
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
-		t.Fatalf("unix.Socketpair() failed: %v", err)
+		t.Fatalf("hostunix.Socketpair() failed: %v", err)
 	}
 	proxyFD, clientFD := fds[0], fds[1]
 
@@ -333,17 +341,17 @@ func startInProcessProxy(t *testing.T, n *Netgofer) *stack.Stack {
 	select {
 	case <-n.ready:
 	case status := <-proxyExit:
-		_ = unix.Close(clientFD)
+		_ = hostunix.Close(clientFD)
 		t.Fatalf("runProxyMode() exited early with status %v", status)
 	case <-time.After(5 * time.Second):
-		_ = unix.Close(clientFD)
+		_ = hostunix.Close(clientFD)
 		t.Fatal("timed out waiting for runProxyMode() to become ready")
 	}
 
 	clientStack := newTestClientStackWithOptions(t, clientFD, n.allowLoopback)
 	t.Cleanup(func() {
 		clientStack.Destroy()
-		_ = unix.Close(clientFD)
+		_ = hostunix.Close(clientFD)
 		select {
 		case status := <-proxyExit:
 			if status != subcommands.ExitSuccess {
@@ -548,6 +556,9 @@ func TestRunProxyModeAllowLoopback(t *testing.T) {
 }
 
 func TestRunProxyModeWithSeccomp(t *testing.T) {
+	if runtime.GOOS == "hurd" {
+		t.Skip("netgofer proxy mode requires AF_PACKET (fdbased), unavailable on Hurd")
+	}
 	if os.Getenv("NETGOFER_SECCOMP_CHILD") == "1" {
 		log.SetLevel(log.Info)
 		waitForStartupGoroutines()
@@ -574,12 +585,13 @@ func TestRunProxyModeWithSeccomp(t *testing.T) {
 	wantUDPResp6 := []byte("ipv6 udp pong from host UDP server")
 	udpTargetAddr6, udpServerErr6 := startUDPEchoServerOn(t, "udp6", "[::1]:0", testServerAddr6, wantUDPReq6, wantUDPResp6)
 
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
-		t.Fatalf("unix.Socketpair() failed: %v", err)
+		t.Fatalf("hostunix.Socketpair() failed: %v", err)
 	}
 	proxyFD, clientFD := fds[0], fds[1]
-	closeClientFD := sync.OnceFunc(func() { _ = unix.Close(clientFD) })
+	closeClientFD := sync.OnceFunc(func() { _ = hostunix.Close(clientFD) })
 	t.Cleanup(closeClientFD)
 
 	proxyFile := os.NewFile(uintptr(proxyFD), "uds")
@@ -1111,7 +1123,7 @@ func getSocketBroadcastOption(t *testing.T, conn net.Conn) int {
 		sockErr error
 	)
 	if err := rawConn.Control(func(fd uintptr) {
-		val, sockErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_BROADCAST)
+		val, sockErr = hostunix.GetsockoptInt(int(fd), hostunix.SOL_SOCKET, hostunix.SO_BROADCAST)
 	}); err != nil {
 		t.Fatalf("rawConn.Control() failed: %v", err)
 	}
@@ -1160,11 +1172,12 @@ func TestOutboundUDPDialerDisablesBroadcast(t *testing.T) {
 }
 
 func TestNetgoferEarlyValidationClosesUDSFD(t *testing.T) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	sf0, sf1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET, 0)
+	fds := [2]int{sf0, sf1}
 	if err != nil {
 		t.Fatalf("Socketpair: %v", err)
 	}
-	defer unix.Close(fds[1])
+	defer hostunix.Close(fds[1])
 
 	cmd := &Netgofer{}
 	fs := flag.NewFlagSet("netgofer", flag.ContinueOnError)
@@ -1178,9 +1191,9 @@ func TestNetgoferEarlyValidationClosesUDSFD(t *testing.T) {
 	}
 
 	// Verify fds[0] was closed.
-	var stat unix.Stat_t
-	if err := unix.Fstat(fds[0], &stat); err != unix.EBADF {
+	var stat hostunix.Stat_t
+	if err := hostunix.Fstat(fds[0], &stat); err != hostunix.EBADF {
 		t.Errorf("Fstat on fds[0] = %v, want EBADF (fd should be closed)", err)
-		_ = unix.Close(fds[0])
+		_ = hostunix.Close(fds[0])
 	}
 }

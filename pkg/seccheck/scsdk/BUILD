@@ -19,7 +19,7 @@ go_library(
         "//pkg/control/client",
         "//pkg/sentry/seccheck/points:points_go_proto",
         "//pkg/urpc",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )
 
@@ -32,7 +32,7 @@ go_test(
         "//pkg/control/api",
         "//pkg/unet",
         "//pkg/urpc",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
     ],
 )
 

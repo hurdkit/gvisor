@@ -20,9 +20,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	controlclient "gvisor.dev/gvisor/pkg/control/client"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/urpc"
 )
 
@@ -60,11 +60,11 @@ func (c *SandboxClient) Close() error {
 
 func connectToSocket(path string) (*urpc.Client, error) {
 	if len(path) >= linux.UnixPathMax {
-		sockFD, err := unix.Open(path, unix.O_PATH, 0)
+		sockFD, err := hostunix.Open(path, hostunix.O_PATH, 0)
 		if err != nil {
 			return nil, fmt.Errorf("opening socket at %q: %w", path, err)
 		}
-		defer unix.Close(sockFD)
+		defer hostunix.Close(sockFD)
 		path = filepath.Join("/proc/self/fd", fmt.Sprintf("%d", sockFD))
 	}
 	return controlclient.ConnectTo(path)

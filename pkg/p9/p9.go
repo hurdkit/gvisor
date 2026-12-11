@@ -25,8 +25,8 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 // OpenFlags is the mode passed to Open and Create operations.
@@ -580,13 +580,13 @@ type AllocateMode struct {
 // ToAllocateMode returns an AllocateMode from a fallocate(2) mode.
 func ToAllocateMode(mode uint64) AllocateMode {
 	return AllocateMode{
-		KeepSize:      mode&unix.FALLOC_FL_KEEP_SIZE != 0,
-		PunchHole:     mode&unix.FALLOC_FL_PUNCH_HOLE != 0,
-		NoHideStale:   mode&unix.FALLOC_FL_NO_HIDE_STALE != 0,
-		CollapseRange: mode&unix.FALLOC_FL_COLLAPSE_RANGE != 0,
-		ZeroRange:     mode&unix.FALLOC_FL_ZERO_RANGE != 0,
-		InsertRange:   mode&unix.FALLOC_FL_INSERT_RANGE != 0,
-		Unshare:       mode&unix.FALLOC_FL_UNSHARE_RANGE != 0,
+		KeepSize:      mode&hostunix.FALLOC_FL_KEEP_SIZE != 0,
+		PunchHole:     mode&hostunix.FALLOC_FL_PUNCH_HOLE != 0,
+		NoHideStale:   mode&hostunix.FALLOC_FL_NO_HIDE_STALE != 0,
+		CollapseRange: mode&hostunix.FALLOC_FL_COLLAPSE_RANGE != 0,
+		ZeroRange:     mode&hostunix.FALLOC_FL_ZERO_RANGE != 0,
+		InsertRange:   mode&hostunix.FALLOC_FL_INSERT_RANGE != 0,
+		Unshare:       mode&hostunix.FALLOC_FL_UNSHARE_RANGE != 0,
 	}
 }
 
@@ -594,25 +594,25 @@ func ToAllocateMode(mode uint64) AllocateMode {
 func (a *AllocateMode) ToLinux() uint32 {
 	rv := uint32(0)
 	if a.KeepSize {
-		rv |= unix.FALLOC_FL_KEEP_SIZE
+		rv |= hostunix.FALLOC_FL_KEEP_SIZE
 	}
 	if a.PunchHole {
-		rv |= unix.FALLOC_FL_PUNCH_HOLE
+		rv |= hostunix.FALLOC_FL_PUNCH_HOLE
 	}
 	if a.NoHideStale {
-		rv |= unix.FALLOC_FL_NO_HIDE_STALE
+		rv |= hostunix.FALLOC_FL_NO_HIDE_STALE
 	}
 	if a.CollapseRange {
-		rv |= unix.FALLOC_FL_COLLAPSE_RANGE
+		rv |= hostunix.FALLOC_FL_COLLAPSE_RANGE
 	}
 	if a.ZeroRange {
-		rv |= unix.FALLOC_FL_ZERO_RANGE
+		rv |= hostunix.FALLOC_FL_ZERO_RANGE
 	}
 	if a.InsertRange {
-		rv |= unix.FALLOC_FL_INSERT_RANGE
+		rv |= hostunix.FALLOC_FL_INSERT_RANGE
 	}
 	if a.Unshare {
-		rv |= unix.FALLOC_FL_UNSHARE_RANGE
+		rv |= hostunix.FALLOC_FL_UNSHARE_RANGE
 	}
 	return rv
 }

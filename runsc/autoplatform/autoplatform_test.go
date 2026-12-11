@@ -37,8 +37,38 @@ func devices(m map[string]string) deviceFunc {
 	return func(platform string) string { return m[platform] }
 }
 
+// platformNames returns the auto-selectable platform names in
+// preference order (per-OS list in platform_list*.go).
+func platformNames() []string {
+	names := make([]string, len(autoPlatforms))
+	for i, p := range autoPlatforms {
+		names[i] = p.name
+	}
+	return names
+}
+
 func TestChoosePlatform(t *testing.T) {
-	all := []string{"kvm", "systrap"}
+	all := platformNames()
+	// wantFirst/wantFirstDevice are the most-preferred platform and
+	// its device; wantSecond is the runner-up when one exists.
+	var wantFirst, wantSecond, wantFirstDevice string
+	if len(all) > 0 {
+		wantFirst = all[0]
+		wantFirstDevice = autoPlatforms[0].device
+	}
+	if len(all) > 1 {
+		wantSecond = all[1]
+	}
+	// Expected pick when the env flag skips the first platform
+	// (Linux kvm): the runner-up. Where the first platform is
+	// not flagged (Hurd machtrap), it stays picked.
+	vmWant, gpuWant := wantFirst, wantFirst
+	if len(all) > 0 && autoPlatforms[0].skipInVM {
+		vmWant = wantSecond
+	}
+	if len(all) > 0 && autoPlatforms[0].skipForNvidiaGPU {
+		gpuWant = wantSecond
+	}
 	for _, tc := range []struct {
 		name       string
 		env        hostEnv
@@ -46,10 +76,10 @@ func TestChoosePlatform(t *testing.T) {
 		want       string
 		wantDevice string
 	}{
-		{name: "bare metal prefers kvm", available: all, want: "kvm", wantDevice: "/dev/kvm"},
-		{name: "no kvm device uses systrap", available: []string{"systrap"}, want: "systrap"},
-		{name: "vm skips kvm", env: hostEnv{inVM: true}, available: all, want: "systrap"},
-		{name: "gpu skips kvm", env: hostEnv{hasNvidiaGPU: true}, available: all, want: "systrap"},
+		{name: "bare metal prefers first", available: all, want: wantFirst, wantDevice: wantFirstDevice},
+		{name: "first unavailable uses second", available: []string{wantSecond}, want: wantSecond},
+		{name: "vm skips first if flagged", env: hostEnv{inVM: true}, available: all, want: vmWant},
+		{name: "gpu skips first if flagged", env: hostEnv{hasNvidiaGPU: true}, available: all, want: gpuWant},
 		{name: "nothing available", available: nil, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,6 +92,20 @@ func TestChoosePlatform(t *testing.T) {
 }
 
 func TestChoosePlatformDevicePath(t *testing.T) {
+	all := platformNames()
+	var first, second, firstDevice string
+	if len(all) > 0 {
+		first, firstDevice = all[0], autoPlatforms[0].device
+	}
+	if len(all) > 1 {
+		second = all[1]
+	}
+	// A device pair replaces the default only when the platform
+	// has one (Linux kvm); deviceless platforms ignore it.
+	pairDevice := firstDevice
+	if firstDevice != "" {
+		pairDevice = "/dev/kvm2"
+	}
 	for _, tc := range []struct {
 		name       string
 		devices    map[string]string
@@ -69,9 +113,9 @@ func TestChoosePlatformDevicePath(t *testing.T) {
 		want       string
 		wantDevice string
 	}{
-		{name: "pair replaces default device", devices: map[string]string{"kvm": "/dev/kvm2"}, available: []string{"kvm", "systrap"}, want: "kvm", wantDevice: "/dev/kvm2"},
-		{name: "pair for other platform is ignored", devices: map[string]string{"nosuch": "/dev/nosuch"}, available: []string{"kvm", "systrap"}, want: "kvm", wantDevice: "/dev/kvm"},
-		{name: "pair for platform without device is ignored", devices: map[string]string{"systrap": "/dev/systrap"}, available: []string{"systrap"}, want: "systrap", wantDevice: ""},
+		{name: "pair replaces default device", devices: map[string]string{first: "/dev/kvm2"}, available: all, want: first, wantDevice: pairDevice},
+		{name: "pair for other platform is ignored", devices: map[string]string{"nosuch": "/dev/nosuch"}, available: all, want: first, wantDevice: firstDevice},
+		{name: "pair for platform without device is ignored", devices: map[string]string{second: "/dev/second"}, available: []string{second}, want: second, wantDevice: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var probed []string
@@ -96,10 +140,15 @@ func TestChoosePlatformReportsSkipped(t *testing.T) {
 	if got != "" {
 		t.Fatalf("choosePlatform(%v) = %q, want none", env, got)
 	}
-	for _, want := range []string{
-		"kvm: inside a VM",
-		"systrap: unavailable",
-	} {
+	var wants []string
+	for _, p := range autoPlatforms {
+		reason := "unavailable"
+		if p.skipInVM {
+			reason = "inside a VM"
+		}
+		wants = append(wants, p.name+": "+reason)
+	}
+	for _, want := range wants {
 		if !slices.Contains(skipped, want) {
 			t.Errorf("choosePlatform(%v) skipped = %v, want it to contain %q", env, skipped, want)
 		}

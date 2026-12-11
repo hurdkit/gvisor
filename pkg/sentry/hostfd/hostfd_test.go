@@ -17,19 +17,19 @@ package hostfd
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestIovecsReadWriteInvalidFD(t *testing.T) {
 	buf := []byte("hello")
-	iovs := []unix.Iovec{
+	iovs := []hostunix.Iovec{
 		{
 			Base: &buf[0],
 			Len:  uint64(len(buf)),
 		},
 	}
-	total, err := iovecsReadWrite(unix.SYS_WRITEV, -1, iovs, -1, 0)
-	if err != unix.EBADF {
+	total, err := iovecsWritev(-1, iovs, -1, 0)
+	if err != hostunix.EBADF {
 		t.Errorf("iovecsReadWrite(-1) returned err %v, want EBADF", err)
 	}
 	if total != 0 {
@@ -39,38 +39,38 @@ func TestIovecsReadWriteInvalidFD(t *testing.T) {
 
 func TestIovecsReadWriteShortWriteMultiBatch(t *testing.T) {
 	var p [2]int
-	if err := unix.Pipe(p[:]); err != nil {
+	if err := hostunix.Pipe(p[:]); err != nil {
 		t.Fatalf("Pipe failed: %v", err)
 	}
-	defer unix.Close(p[0])
-	defer unix.Close(p[1])
+	defer hostunix.Close(p[0])
+	defer hostunix.Close(p[1])
 
-	if err := unix.SetNonblock(p[0], true); err != nil {
+	if err := hostunix.SetNonblock(p[0], true); err != nil {
 		t.Fatalf("SetNonblock(read) failed: %v", err)
 	}
-	if err := unix.SetNonblock(p[1], true); err != nil {
+	if err := hostunix.SetNonblock(p[1], true); err != nil {
 		t.Fatalf("SetNonblock(write) failed: %v", err)
 	}
 
 	// Create enough iovecs to span 3 batches. Batch 2 exceeds pipe buffer size
 	// to trigger a short write and verify subsequent batches are skipped.
 	numIovs := 2*MaxReadWriteIov + 2
-	iovs := make([]unix.Iovec, numIovs)
+	iovs := make([]hostunix.Iovec, numIovs)
 
 	buf1 := make([]byte, 1)
 	buf100 := make([]byte, 100)
 
 	for i := 0; i < MaxReadWriteIov; i++ {
-		iovs[i] = unix.Iovec{Base: &buf1[0], Len: 1}
+		iovs[i] = hostunix.Iovec{Base: &buf1[0], Len: 1}
 	}
 	for i := MaxReadWriteIov; i < 2*MaxReadWriteIov; i++ {
-		iovs[i] = unix.Iovec{Base: &buf100[0], Len: 100}
+		iovs[i] = hostunix.Iovec{Base: &buf100[0], Len: 100}
 	}
 	for i := 2 * MaxReadWriteIov; i < numIovs; i++ {
-		iovs[i] = unix.Iovec{Base: &buf1[0], Len: 1}
+		iovs[i] = hostunix.Iovec{Base: &buf1[0], Len: 1}
 	}
 
-	total, err := iovecsReadWrite(unix.SYS_WRITEV, int32(p[1]), iovs, -1, 0)
+	total, err := iovecsWritev(int32(p[1]), iovs, -1, 0)
 	if err != 0 {
 		t.Fatalf("iovecsReadWrite failed: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestIovecsReadWriteShortWriteMultiBatch(t *testing.T) {
 	drainBuf := make([]byte, 128*1024)
 	var drained int
 	for {
-		n, err := unix.Read(p[0], drainBuf[drained:])
+		n, err := hostunix.Read(p[0], drainBuf[drained:])
 		if n <= 0 || err != nil {
 			break
 		}
