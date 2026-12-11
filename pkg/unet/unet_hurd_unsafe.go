@@ -201,20 +201,25 @@ func errnoOf(err error) hostunix.Errno {
 
 var _ = unsafe.Pointer(nil)
 
-// recvMsgVec performs one nonblocking recvmsg. Multi-buffer
-// scatter is flattened to the first buffer's remaining capacity
-// semantics of the Linux iovec version only approximately: SEQPACKET
-// datagrams larger than buf0 are truncated (MSG_TRUNC), matching
-// unet's packet semantics for fd-passing callers that use a single
-// buffer. Multi-buffer callers get correct total-length accounting
-// via looping singular recvs into each buffer.
+// recvMsgVec scatters one SEQPACKET datagram across bufs like
+// the Linux twin's single iovec recvmsg: the first recvmsg
+// carries any control data, continuation recvs pass no control
+// buffer so SCM_RIGHTS is delivered exactly once (repassing it
+// would duplicate or corrupt FD delivery). A short read ends
+// the datagram; a full buffer continues into the next. Oversize
+// remainder is truncated via MSG_TRUNC.
 func recvMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, int, error) {
 	total := 0
 	oobnTotal := 0
 	for i := range bufs {
-		ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
+		var ctrl []byte
+		if i == 0 {
+			ctrl = unsafe.Slice(msg.Control, int(msg.Controllen))
+		}
 		n, oobn, _, _, err := syscall.Recvmsg(fd, bufs[i], ctrl, syscall.MSG_DONTWAIT|syscall.MSG_TRUNC)
-		oobnTotal = oobn
+		if i == 0 {
+			oobnTotal = oobn
+		}
 		if err != nil {
 			if total > 0 {
 				return total, oobnTotal, nil

@@ -30,7 +30,7 @@ go_test(
     ],
     embed = [":unet"],
     deps = [
+        "//pkg/hostunix:hostunix",
         "//pkg/sync",
-        "@org_golang_x_sys//unix:go_default_library",
     ],
 )

@@ -1213,6 +1213,26 @@ func IoctlSetWinsize(fd int, ws *Winsize) error {
 type SocketControlMessage = syscall.SocketControlMessage
 
 func ParseSocketControlMessage(b []byte) ([]SocketControlMessage, error) {
+	// Hurd recvmsg reports the full untruncated control length and
+	// copies only what fits, so a truncated SCM_RIGHTS cmsg arrives
+	// with cmsg_len > len(b); stdlib parsing rejects that with
+	// EINVAL. Clamp to the buffer so the FDs that did fit parse,
+	// matching Linux MSG_CTRUNC delivery.
+	for len(b) >= CmsgLen(0) {
+		h := (*Cmsghdr)(unsafe.Pointer(&b[0]))
+		if h.Len < uint32(SizeofCmsghdr) {
+			break
+		}
+		if int(h.Len) <= len(b) {
+			break
+		}
+		b = b[:len(b):len(b)]
+		clamped := make([]byte, len(b))
+		copy(clamped, b)
+		ch := (*Cmsghdr)(unsafe.Pointer(&clamped[0]))
+		ch.Len = uint32(len(b))
+		return syscall.ParseSocketControlMessage(clamped)
+	}
 	return syscall.ParseSocketControlMessage(b)
 }
 

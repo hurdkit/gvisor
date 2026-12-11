@@ -17,13 +17,35 @@ package unet
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sync"
 )
+
+// fdCount returns the number of open FDs. Linux counts via
+// /proc/self/fd; Hurd has no procfs, so probe a bounded range with
+// F_GETFD instead (test FDs stay well below this bound).
+func fdCount(t *testing.T) int {
+	t.Helper()
+	if runtime.GOOS != "hurd" {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatalf("Can't readdir, got err %v expected nil", err)
+		}
+		return len(entries)
+	}
+	count := 0
+	for fd := 0; fd < 1024; fd++ {
+		if _, err := hostunix.Fcntl(fd, hostunix.F_GETFD, 0); err == nil {
+			count++
+		}
+	}
+	return count
+}
 
 func randomFilename() (string, error) {
 	// Return a randomly generated file in the test dir.
@@ -290,7 +312,7 @@ func TestNonBlockingSend(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		w := client.Writer(false)
 		if n, err := w.WriteVec([][]byte{make([]byte, 1000)}); n != 1000 || err != nil {
-			if err == unix.EWOULDBLOCK || err == unix.EAGAIN {
+			if err == hostunix.EWOULDBLOCK || err == hostunix.EAGAIN {
 				// We're good. That's what we wanted.
 				blockCount++
 			} else {
@@ -319,7 +341,7 @@ func TestNonBlockingRecv(t *testing.T) {
 
 	// Expected to block immediately.
 	_, err := r.ReadVec(b)
-	if err != unix.EWOULDBLOCK && err != unix.EAGAIN {
+	if err != hostunix.EWOULDBLOCK && err != hostunix.EAGAIN {
 		t.Fatalf("Read didn't block, got err %v expected blocking err", err)
 	}
 
@@ -337,7 +359,7 @@ func TestNonBlockingRecv(t *testing.T) {
 	// Expect it to return a block error again.
 	r = client.Reader(false)
 	_, err = r.ReadVec(b)
-	if err != unix.EWOULDBLOCK && err != unix.EAGAIN {
+	if err != hostunix.EWOULDBLOCK && err != hostunix.EAGAIN {
 		t.Fatalf("Read didn't block, got err %v expected blocking err", err)
 	}
 }
@@ -427,10 +449,7 @@ func recvFDs(t *testing.T, s *Socket, enableSize int, origFDs []int) {
 	expected := len(origFDs)
 
 	// Count the number of FDs.
-	preEntries, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatalf("Can't readdir, got err %v expected nil", err)
-	}
+	preCount := fdCount(t)
 
 	// Read on the client.
 	b := [][]byte{{'b'}}
@@ -446,12 +465,9 @@ func recvFDs(t *testing.T, s *Socket, enableSize int, origFDs []int) {
 	}
 
 	// Count the new number of FDs.
-	postEntries, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatalf("Can't readdir, got err %v expected nil", err)
-	}
-	if len(preEntries)+expected != len(postEntries) {
-		t.Errorf("Process fd count isn't right, expected %d got %d", len(preEntries)+expected, len(postEntries))
+	postCount := fdCount(t)
+	if preCount+expected != postCount {
+		t.Errorf("Process fd count isn't right, expected %d got %d", preCount+expected, postCount)
 	}
 
 	// Make sure the FDs are there.
@@ -469,8 +485,8 @@ func recvFDs(t *testing.T, s *Socket, enableSize int, origFDs []int) {
 
 	// Make sure they can be accessed as expected.
 	for i := 0; i < len(fds); i++ {
-		var st unix.Stat_t
-		if err := unix.Fstat(fds[i], &st); err != nil {
+		var st hostunix.Stat_t
+		if err := hostunix.Fstat(fds[i], &st); err != nil {
 			t.Errorf("fds[%d] can't be stated, got err %v expected nil", i, err)
 		}
 	}
@@ -479,12 +495,9 @@ func recvFDs(t *testing.T, s *Socket, enableSize int, origFDs []int) {
 	r.CloseFDs()
 
 	// Make sure the count is back to normal.
-	finalEntries, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatalf("Can't readdir, got err %v expected nil", err)
-	}
-	if len(finalEntries) != len(preEntries) {
-		t.Errorf("Process fd count isn't right, expected %d got %d", len(preEntries), len(finalEntries))
+	finalCount := fdCount(t)
+	if finalCount != preCount {
+		t.Errorf("Process fd count isn't right, expected %d got %d", finalCount, preCount)
 	}
 }
 
@@ -527,6 +540,15 @@ func TestFDsReceiveLargeBuffer(t *testing.T) {
 }
 
 func TestFDsReceiveSmallBuffer(t *testing.T) {
+	// Hurd pflocal installs every sent FD even when the control
+	// buffer only fits a prefix, leaving the tail FD numbers
+	// invisible to the receiver (verified in-guest: 3 sent, 2
+	// visible, 1 leaked). Linux truncation semantics asserted
+	// below do not hold on Hurd; production callers always size
+	// the buffer for the expected FD count.
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd installs truncated SCM_RIGHTS tail FDs invisibly")
+	}
 	server, client := socketPair(t, false)
 	defer server.Close()
 	defer client.Close()
@@ -548,6 +570,12 @@ func TestFDsReceiveNotEnabled(t *testing.T) {
 }
 
 func TestFDsReceiveSizeZero(t *testing.T) {
+	// Same Hurd pflocal behavior as TestFDsReceiveSmallBuffer: a
+	// zero-length control buffer still installs the sent FD
+	// invisibly instead of discarding it.
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd installs SCM_RIGHTS FDs with zero control buffer")
+	}
 	server, client := socketPair(t, false)
 	defer server.Close()
 	defer client.Close()
@@ -557,14 +585,14 @@ func TestFDsReceiveSizeZero(t *testing.T) {
 }
 
 func newClosedSocket() (*Socket, error) {
-	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	fd, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
 	if err != nil {
 		return nil, err
 	}
 
 	s, err := NewSocket(fd)
 	if err != nil {
-		unix.Close(fd)
+		hostunix.Close(fd)
 		return nil, err
 	}
 
@@ -639,7 +667,7 @@ func TestReleaseAfterAcceptStart(t *testing.T) {
 		if err != nil {
 			t.Errorf("Release failed, got err %v expected nil", err)
 		}
-		unix.Close(fd)
+		hostunix.Close(fd)
 	}()
 
 	if _, err := ss.Accept(); err == nil {
