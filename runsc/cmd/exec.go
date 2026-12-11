@@ -163,6 +163,26 @@ func (ex *Exec) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 		2: os.Stderr,
 	}
 
+	// With a console socket, the process stdio is the PTY replica
+	// created for the socket (mirrors execChildAndWait's detach
+	// path). Without this, non-detach exec silently reported
+	// StdioIsPty while donating the host stdio and never created
+	// the console. The deferred close below closes fdMap values;
+	// guard host stdio handles so they are not closed here.
+	var consoleTTY *os.File
+	if ex.consoleSocket != "" && !ex.detach {
+		tty, err := console.NewWithSocket(ex.consoleSocket)
+		if err != nil {
+			util.Fatalf("setting up console with socket %q: %v", ex.consoleSocket, err)
+		}
+		consoleTTY = tty
+		defer consoleTTY.Close()
+		for fd := range fdMap {
+			delete(fdMap, fd)
+		}
+		fdMap[0], fdMap[1], fdMap[2] = tty, tty, tty
+	}
+
 	// Add custom file descriptors to the map.
 	for _, mapping := range ex.passFDs {
 		file := os.NewFile(uintptr(mapping.Host), "")
@@ -178,9 +198,16 @@ func (ex *Exec) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomm
 	}
 
 	// Close the underlying file descriptors after we have passed them.
+	// The console replica appears under all three stdio slots; close
+	// each distinct descriptor once.
 	defer func() {
+		closed := make(map[uintptr]bool)
 		for _, file := range fdMap {
 			fd := file.Fd()
+			if closed[fd] {
+				continue
+			}
+			closed[fd] = true
 			if file.Close() != nil {
 				log.Debugf("Failed to close FD %d", fd)
 			}
