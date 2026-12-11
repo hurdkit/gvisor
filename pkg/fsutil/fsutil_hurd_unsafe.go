@@ -81,6 +81,11 @@ type hurdDirent struct {
 func ParseDirents(buf []byte, handleDirent DirentHandler) {
 	var off int64
 	for len(buf) > 0 {
+		// A short tail (<12-byte header) cannot hold a record;
+		// reading the header first would panic past the slice.
+		if len(buf) < 12 {
+			break
+		}
 		dirent := *(*hurdDirent)(unsafe.Pointer(&buf[0]))
 		reclen := int(dirent.Reclen)
 		if reclen <= 0 || reclen > len(buf) {

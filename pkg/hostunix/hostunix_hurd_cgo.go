@@ -692,7 +692,13 @@ func Ppoll(fds []PollFd, timeout *Timespec, sigmask []Signal) (int, error) {
 	_ = sigmask
 	ms := -1
 	if timeout != nil {
+		// Round sub-millisecond remainders up: poll's timeout is
+		// whole milliseconds, and truncating a 500µs timeout to
+		// an instant non-blocking poll changes blocking semantics.
 		ms = int(timeout.Sec*1000 + timeout.Nsec/1e6)
+		if timeout.Nsec%1e6 != 0 {
+			ms++
+		}
 	}
 	return Poll(fds, ms)
 }
