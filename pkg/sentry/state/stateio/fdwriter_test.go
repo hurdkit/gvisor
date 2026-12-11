@@ -17,18 +17,18 @@ package stateio
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestFDWriterDoubleClose(t *testing.T) {
 	var fds [2]int
-	if err := unix.Pipe(fds[:]); err != nil {
+	if err := hostunix.Pipe(fds[:]); err != nil {
 		t.Fatalf("Pipe failed: %v", err)
 	}
 	readFD := fds[0]
 	writeFD := fds[1]
 
-	defer unix.Close(readFD)
+	defer hostunix.Close(readFD)
 
 	// NewFDWriter takes ownership of writeFD.
 	w := NewFDWriter(int32(writeFD), 4096, 1, 1)

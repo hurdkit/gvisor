@@ -29,5 +29,6 @@ go_test(
         "limits_test.go",
     ],
     embed = [":limits"],
-    deps = ["@org_golang_x_sys//unix:go_default_library"],
+    deps = ["//pkg/hostunix:hostunix",
+        "//pkg/abi/linux:linux"],
 )

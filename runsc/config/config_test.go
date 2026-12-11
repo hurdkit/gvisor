@@ -17,6 +17,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -243,8 +244,13 @@ func TestToFlagsFromManual(t *testing.T) {
 	}
 
 	flags := c.ToFlags()
-	if len(flags) != 5 {
-		t.Errorf("wrong number of flags set, want: 5, got: %d: %s", len(flags), flags)
+	// On Hurd the --network default is "none", so ToFlags omits it.
+	wantFlags := 5
+	if runtime.GOOS == "hurd" {
+		wantFlags = 4
+	}
+	if len(flags) != wantFlags {
+		t.Errorf("wrong number of flags set, want: %d, got: %d: %s", wantFlags, len(flags), flags)
 	}
 	t.Logf("Flags: %s", flags)
 	fm := map[string]string{}
@@ -252,13 +258,17 @@ func TestToFlagsFromManual(t *testing.T) {
 		kv := strings.Split(f, "=")
 		fm[kv[0]] = kv[1]
 	}
-	for name, want := range map[string]string{
+	wantFlagsMap := map[string]string{
 		"--root":                    "some-path",
 		"--debug":                   "true",
 		"--num-network-channels":    "123",
-		"--network":                 "none",
 		"--gofer-network-namespace": "host",
-	} {
+	}
+	// On Hurd "none" is the --network default and is omitted.
+	if runtime.GOOS != "hurd" {
+		wantFlagsMap["--network"] = "none"
+	}
+	for name, want := range wantFlagsMap {
 		if got, ok := fm[name]; ok {
 			if got != want {
 				t.Errorf("flag %q, want: %q, got: %q", name, want, got)
@@ -361,6 +371,31 @@ func TestInvalidFlags(t *testing.T) {
 }
 
 func TestValidationFail(t *testing.T) {
+	// Cases combining a feature flag with XDP: on Hurd the default
+	// network is "none" (not sandbox), so the sandbox-networking
+	// check fires before the XDP check.
+	xdpProxyErr := "network-proxy-path flag is incompatible with XDP"
+	if runtime.GOOS == "hurd" {
+		xdpProxyErr = "network-proxy-path flag is only supported with sandbox networking"
+	}
+	xdpNetgoferErr := "netgofer flag is incompatible with XDP"
+	if runtime.GOOS == "hurd" {
+		xdpNetgoferErr = "netgofer flag is only supported with sandbox networking"
+	}
+	proxyAndNetgoferErr := "netgofer and network-proxy-path flags cannot both be set"
+	if runtime.GOOS == "hurd" {
+		proxyAndNetgoferErr = "network-proxy-path flag is only supported with sandbox networking"
+	}
+	// On Hurd, --network=host is rejected up front (host networking
+	// unsupported), before the sandbox-only checks below run.
+	hostNetErr := "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
+	if runtime.GOOS != "hurd" {
+		hostNetErr = "network-proxy-path flag is only supported with sandbox networking"
+	}
+	netgoferHostErr := "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
+	if runtime.GOOS != "hurd" {
+		netgoferHostErr = "netgofer flag is only supported with sandbox networking"
+	}
 	for _, tc := range []struct {
 		name  string
 		flags map[string]string
@@ -484,7 +519,7 @@ func TestValidationFail(t *testing.T) {
 				"network-proxy-path": "/run/netproxy.sock",
 				"network":            "host",
 			},
-			error: "network-proxy-path flag is only supported with sandbox networking",
+			error: hostNetErr,
 		},
 		{
 			name: "network-proxy-path:relative",
@@ -506,7 +541,7 @@ func TestValidationFail(t *testing.T) {
 				"network-proxy-path": "/run/netproxy.sock",
 				"EXPERIMENTAL-xdp":   "ns",
 			},
-			error: "network-proxy-path flag is incompatible with XDP",
+			error: xdpProxyErr,
 		},
 		{
 			name: "platform_device_path:malformed-pair",
@@ -544,7 +579,7 @@ func TestValidationFail(t *testing.T) {
 				"netgofer": "proxy",
 				"network":  "host",
 			},
-			error: "netgofer flag is only supported with sandbox networking",
+			error: netgoferHostErr,
 		},
 		{
 			name: "netgofer+xdp",
@@ -552,7 +587,7 @@ func TestValidationFail(t *testing.T) {
 				"netgofer":         "proxy",
 				"EXPERIMENTAL-xdp": "ns",
 			},
-			error: "netgofer flag is incompatible with XDP",
+			error: xdpNetgoferErr,
 		},
 		{
 			name: "netgofer+network-proxy-path",
@@ -560,7 +595,7 @@ func TestValidationFail(t *testing.T) {
 				"netgofer":           "proxy",
 				"network-proxy-path": "/run/netproxy.sock",
 			},
-			error: "netgofer and network-proxy-path flags cannot both be set",
+			error: proxyAndNetgoferErr,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

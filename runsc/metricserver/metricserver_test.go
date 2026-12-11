@@ -304,20 +304,16 @@ func TestSufficientlyEqualStats(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "same mod time and size, different *syscall.Stat_t.Dev",
+			name: "same mod time and size, different device",
 			a: &fakeFileInfo{
 				modTime: twoHoursAgo,
 				size:    1337,
-				sys: &syscall.Stat_t{
-					Dev: 42,
-				},
+				sys:     statWithDevice(42),
 			},
 			b: &fakeFileInfo{
 				modTime: twoHoursAgo,
 				size:    1337,
-				sys: &syscall.Stat_t{
-					Dev: 43,
-				},
+				sys:     statWithDevice(43),
 			},
 			want: false,
 		},
@@ -340,22 +336,16 @@ func TestSufficientlyEqualStats(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "same mod time and size, same *syscall.Stat_t.{Dev,Ino}",
+			name: "same mod time and size, same device+Ino",
 			a: &fakeFileInfo{
 				modTime: twoHoursAgo,
 				size:    1337,
-				sys: &syscall.Stat_t{
-					Ino: 42,
-					Dev: 44,
-				},
+				sys:     statWithDeviceAndIno(44, 42),
 			},
 			b: &fakeFileInfo{
 				modTime: twoHoursAgo,
 				size:    1337,
-				sys: &syscall.Stat_t{
-					Ino: 42,
-					Dev: 44,
-				},
+				sys:     statWithDeviceAndIno(44, 42),
 			},
 			want: true,
 		},

@@ -9,6 +9,7 @@ go_library(
     name = "platformdesc",
     srcs = [
         "platformdesc_hurd.go",
+        "platformdesc_linux.go",
         "platformdesc.go",
         "platformdesc_amd64.go",
     ],

@@ -17,7 +17,7 @@ package lock
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestComputeRange(t *testing.T) {
@@ -57,7 +57,7 @@ func TestComputeRange(t *testing.T) {
 			name:   "zero offset, negative start",
 			start:  -4096,
 			offset: 0,
-			err:    unix.EINVAL,
+			err:    hostunix.EINVAL,
 		},
 		{
 			name:      "large offset, negative start, positive length",
@@ -78,7 +78,7 @@ func TestComputeRange(t *testing.T) {
 			start:  0,
 			length: -4096,
 			offset: 0,
-			err:    unix.EINVAL,
+			err:    hostunix.EINVAL,
 		},
 		{
 			name:      "large offset, zero start, negative length",
@@ -113,7 +113,7 @@ func TestComputeRange(t *testing.T) {
 			start:  -1024,
 			length: -1024,
 			offset: -1024,
-			err:    unix.EINVAL,
+			err:    hostunix.EINVAL,
 		},
 		{
 			name:      "offset, start, and length equal, all positive",

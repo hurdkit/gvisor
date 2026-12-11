@@ -48,22 +48,13 @@ type Desc struct {
 
 // descs contains the descriptions of all available platforms. It must list
 // the same platforms that pkg/sentry/platform/platforms registers.
-var descs = map[string]Desc{
-	"kvm": {
-		Device: "/dev/kvm",
-	},
-	"ptrace": {
-		Requirements: Requirements{
-			RequiresCapSysPtrace: true,
-		},
-	},
-	"systrap": {
-		Requirements: Requirements{
-			RequiresCapSysPtrace:      true,
-			FrequentHostThreadWakeups: true,
-		},
-	},
-}
+// descs is populated by OS/arch init functions: Linux platforms in
+// platformdesc_linux.go, Hurd platforms in platformdesc_hurd.go,
+// and amd64-only slimvm in platformdesc_amd64.go. The base map must
+// stay empty so hosts that only support a subset (e.g. Hurd, which
+// registers only hurd-stub and machtrap) do not advertise Linux
+// platforms they cannot construct.
+var descs = map[string]Desc{}
 
 // List lists available platforms.
 func List() (available []string) {

@@ -19,7 +19,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestOpenAndTruncateRegularFile(t *testing.T) {
@@ -60,8 +60,8 @@ func TestOpenAndTruncateRegularFile(t *testing.T) {
 		{
 			name: "FIFO without reader",
 			setup: func(t *testing.T, path string) string {
-				if err := unix.Mkfifo(path, 0600); err != nil {
-					t.Fatalf("unix.Mkfifo(%q) failed: %v", path, err)
+				if err := hostunix.Mkfifo(path, 0600); err != nil {
+					t.Fatalf("hostunix.Mkfifo(%q) failed: %v", path, err)
 				}
 				return ""
 			},
@@ -70,19 +70,19 @@ func TestOpenAndTruncateRegularFile(t *testing.T) {
 		{
 			name: "FIFO with reader",
 			setup: func(t *testing.T, path string) string {
-				if err := unix.Mkfifo(path, 0600); err != nil {
-					t.Fatalf("unix.Mkfifo(%q) failed: %v", path, err)
+				if err := hostunix.Mkfifo(path, 0600); err != nil {
+					t.Fatalf("hostunix.Mkfifo(%q) failed: %v", path, err)
 				}
-				rfd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+				rfd, err := hostunix.Open(path, hostunix.O_RDONLY|hostunix.O_NONBLOCK|hostunix.O_CLOEXEC, 0)
 				if err != nil {
-					t.Fatalf("unix.Open(%q) failed: %v", path, err)
+					t.Fatalf("hostunix.Open(%q) failed: %v", path, err)
 				}
 				t.Cleanup(func() {
 					var buf [1]byte
-					if n, err := unix.Read(rfd, buf[:]); n != 0 || err != nil {
-						t.Errorf("unix.Read() from FIFO = (%d, %v), want (0, nil)", n, err)
+					if n, err := hostunix.Read(rfd, buf[:]); n != 0 || err != nil {
+						t.Errorf("hostunix.Read() from FIFO = (%d, %v), want (0, nil)", n, err)
 					}
-					_ = unix.Close(rfd)
+					_ = hostunix.Close(rfd)
 				})
 				return ""
 			},
@@ -114,7 +114,7 @@ func TestOpenAndTruncateRegularFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unix.FcntlInt(F_GETFL) failed: %v", err)
 			}
-			if flags&unix.O_NONBLOCK != 0 {
+			if flags&hostunix.O_NONBLOCK != 0 {
 				t.Errorf("file status flags = %#x, want O_NONBLOCK cleared", flags)
 			}
 			if _, err := f.Write([]byte("new")); err != nil {

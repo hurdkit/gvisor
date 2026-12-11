@@ -17,6 +17,7 @@ package server
 import (
 	"fmt"
 	"math/rand"
+	"runtime"
 	"testing"
 	"time"
 
@@ -35,6 +36,11 @@ func (*echo) Echo(arg *string, ret *string) error {
 // TestCallBeforeServing checks that a call made before the server starts
 // serving waits for it instead of failing or hanging.
 func TestCallBeforeServing(t *testing.T) {
+	// Hurd pflocal has no abstract (leading-NUL) Unix sockets; bind
+	// of such an address fails with ENOENT natively (verified).
+	if runtime.GOOS == "hurd" {
+		t.Skip("Hurd has no abstract Unix sockets")
+	}
 	addr := fmt.Sprintf("\x00control-server-test.%d", rand.Int63())
 	srv, err := Create(addr)
 	if err != nil {

@@ -17,7 +17,7 @@ package limits
 import (
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestSet(t *testing.T) {
@@ -28,9 +28,9 @@ func TestSet(t *testing.T) {
 	}{
 		{limit: Limit{Cur: 50, Max: 50}, privileged: false, expectedErr: nil},
 		{limit: Limit{Cur: 20, Max: 50}, privileged: false, expectedErr: nil},
-		{limit: Limit{Cur: 20, Max: 60}, privileged: false, expectedErr: unix.EPERM},
-		{limit: Limit{Cur: 60, Max: 50}, privileged: false, expectedErr: unix.EINVAL},
-		{limit: Limit{Cur: 11, Max: 10}, privileged: false, expectedErr: unix.EINVAL},
+		{limit: Limit{Cur: 20, Max: 60}, privileged: false, expectedErr: hostunix.EPERM},
+		{limit: Limit{Cur: 60, Max: 50}, privileged: false, expectedErr: hostunix.EINVAL},
+		{limit: Limit{Cur: 11, Max: 10}, privileged: false, expectedErr: hostunix.EINVAL},
 		{limit: Limit{Cur: 20, Max: 60}, privileged: true, expectedErr: nil},
 	}
 

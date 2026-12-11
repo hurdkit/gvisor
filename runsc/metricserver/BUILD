@@ -42,7 +42,11 @@ go_library(
 
 go_test(
     name = "metricserver_test",
-    srcs = ["metricserver_test.go"],
+    srcs = [
+        "metricserver_test.go",
+        "statdev_test_hurd.go",
+        "statdev_test_linux.go",
+    ],
     embed = [":metricserver"],
     deps = [
         "//pkg/metric:metric_go_proto",

@@ -19,8 +19,8 @@ import (
 	"math/bits"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/cleanup"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/rand"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
@@ -100,7 +100,7 @@ func TestIOWriterWritev(t *testing.T) {
 		for ids != ^uint32(0) && off < dataLen {
 			id := bits.TrailingZeros32(^ids)
 			ids |= uint32(1) << id
-			iovecs := []unix.Iovec{
+			iovecs := []hostunix.Iovec{
 				{Base: &data[off], Len: chunkSize},
 				{Base: &data[off+chunkSize], Len: chunkSize},
 			}

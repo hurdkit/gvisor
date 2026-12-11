@@ -271,7 +271,15 @@ func TestFieldMask(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-
+	// TestLazyInitialization requires Points to be empty until first
+	// use; Initialize() here would fill them before it runs. Skip
+	// Initialize when only that test is selected (its upstream
+	// "own binary" precondition).
+	for _, a := range os.Args {
+		if a == "-test.run=TestLazyInitialization" || a == "-test.run=TestLazyInitialization$" {
+			os.Exit(m.Run())
+		}
+	}
 	RegisterSink(SinkDesc{
 		Name: "test-sink",
 		New:  newTestSink,

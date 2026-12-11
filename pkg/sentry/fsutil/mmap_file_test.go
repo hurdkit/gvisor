@@ -25,8 +25,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
 )
@@ -116,7 +116,7 @@ func assertFileUnmapped(t *testing.T, path string) {
 func TestMmapCachedFileFailedWriteUpgradePreservesReadMapping(t *testing.T) {
 	want := []byte("readonly-content")
 	p := createSizedFile(t, chunkSize(), want)
-	roFD, err := unix.Open(p, unix.O_RDONLY, 0)
+	roFD, err := hostunix.Open(p, hostunix.O_RDONLY, 0)
 	if err != nil {
 		t.Fatalf("unix.Open failed: %v", err)
 	}
@@ -137,25 +137,26 @@ func TestMmapCachedFileFailedWriteUpgradePreservesReadMapping(t *testing.T) {
 	roAddr := roSeq.Head().Addr()
 
 	// Both mprotect and fallback mmap fail with EACCES on a read-only FD.
-	if _, err := mf.MapInternal(fr, hostarch.ReadWrite); !errors.Is(err, unix.EACCES) {
-		t.Fatalf("MapInternal(ReadWrite) err = %v, want %v", err, unix.EACCES)
+	if _, err := mf.MapInternal(fr, hostarch.ReadWrite); !errors.Is(err, hostunix.Errno(hostunix.EACCES)) {
+		t.Fatalf("MapInternal(ReadWrite) err = %v, want %v", err, hostunix.Errno(hostunix.EACCES))
 	}
 
 	// Replace the FD via dup3 with a read-write socketpair FD so mprotect
 	// returns EACCES and the fallback mmap fails with ENODEV.
-	socks, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	sock0, sock1, err := hostunix.Socketpair(hostunix.AF_UNIX, hostunix.SOCK_STREAM, 0)
+	socks := [2]int{sock0, sock1}
 	if err != nil {
 		t.Fatalf("unix.Socketpair failed: %v", err)
 	}
-	defer func() { _ = unix.Close(socks[1]) }()
-	if err := unix.Dup3(socks[0], roFD, 0); err != nil {
-		_ = unix.Close(socks[0])
+	defer func() { _ = hostunix.Close(socks[1]) }()
+	if err := hostunix.Dup3(socks[0], roFD, 0); err != nil {
+		_ = hostunix.Close(socks[0])
 		t.Fatalf("unix.Dup3 failed: %v", err)
 	}
-	_ = unix.Close(socks[0])
+	_ = hostunix.Close(socks[0])
 
-	if _, err := mf.MapInternal(fr, hostarch.ReadWrite); !errors.Is(err, unix.ENODEV) {
-		t.Fatalf("MapInternal(ReadWrite) on socket FD err = %v, want %v", err, unix.ENODEV)
+	if _, err := mf.MapInternal(fr, hostarch.ReadWrite); !errors.Is(err, hostunix.Errno(hostunix.ENODEV)) {
+		t.Fatalf("MapInternal(ReadWrite) on socket FD err = %v, want %v", err, hostunix.Errno(hostunix.ENODEV))
 	}
 
 	mf.mapsMu.Lock()
@@ -179,7 +180,7 @@ func TestMmapCachedFileWriteUpgradeInPlace(t *testing.T) {
 	initial := []byte("before")
 	updated := []byte("after!")
 	p := createSizedFile(t, chunkSize(), initial)
-	rwFD, err := unix.Open(p, unix.O_RDWR, 0)
+	rwFD, err := hostunix.Open(p, hostunix.O_RDWR, 0)
 	if err != nil {
 		t.Fatalf("unix.Open failed: %v", err)
 	}
@@ -222,9 +223,9 @@ func TestMmapCachedFileWriteUpgradeAfterDup3RetainsOldMappingUntilDecRef(t *test
 	initial := []byte("before")
 	updated := []byte("after!")
 	p := createSizedFile(t, chunkSize(), initial)
-	roFD, err := unix.Open(p, unix.O_RDONLY, 0)
+	roFD, err := hostunix.Open(p, hostunix.O_RDONLY, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(O_RDONLY) failed: %v", err)
+		t.Fatalf("hostunix.Open(O_RDONLY) failed: %v", err)
 	}
 
 	var mf MmapCachedFile
@@ -241,15 +242,15 @@ func TestMmapCachedFileWriteUpgradeAfterDup3RetainsOldMappingUntilDecRef(t *test
 
 	// Upgrade the FD description from O_RDONLY to O_RDWR via dup3, matching
 	// fsimpl/gofer's handle upgrade path where the initial VMA lacks VM_MAYWRITE.
-	rwFD, err := unix.Open(p, unix.O_RDWR, 0)
+	rwFD, err := hostunix.Open(p, hostunix.O_RDWR, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(O_RDWR) failed: %v", err)
+		t.Fatalf("hostunix.Open(O_RDWR) failed: %v", err)
 	}
-	if err := unix.Dup3(rwFD, roFD, 0); err != nil {
-		_ = unix.Close(rwFD)
+	if err := hostunix.Dup3(rwFD, roFD, 0); err != nil {
+		_ = hostunix.Close(rwFD)
 		t.Fatalf("unix.Dup3 failed: %v", err)
 	}
-	_ = unix.Close(rwFD)
+	_ = hostunix.Close(rwFD)
 
 	rwSeq, err := mf.MapInternal(fr, hostarch.ReadWrite)
 	if err != nil {
@@ -290,9 +291,9 @@ func TestMmapCachedFileRegenerateMappings(t *testing.T) {
 	p1 := createSizedFile(t, numChunks*chunkSize(), first)
 	p2 := createSizedFile(t, numChunks*chunkSize(), second)
 
-	fd, err := unix.Open(p1, unix.O_RDWR, 0)
+	fd, err := hostunix.Open(p1, hostunix.O_RDWR, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(p1) failed: %v", err)
+		t.Fatalf("hostunix.Open(p1) failed: %v", err)
 	}
 
 	var mf MmapCachedFile
@@ -338,18 +339,18 @@ func TestMmapCachedFileRegenerateMappings(t *testing.T) {
 	// Stage against a read-only FD for p2; RegenerateMappings must fail before
 	// calling replaceFD because chunk 0 is writable, unmap any staged mappings,
 	// and leave fd and existing mappings intact on p1.
-	roFD2, err := unix.Open(p2, unix.O_RDONLY, 0)
+	roFD2, err := hostunix.Open(p2, hostunix.O_RDONLY, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(p2, O_RDONLY) failed: %v", err)
+		t.Fatalf("hostunix.Open(p2, O_RDONLY) failed: %v", err)
 	}
 	replaceCalled := false
 	err = mf.RegenerateMappings(roFD2, func() error {
 		replaceCalled = true
-		return unix.Dup3(roFD2, fd, 0)
+		return hostunix.Dup3(roFD2, fd, 0)
 	})
-	_ = unix.Close(roFD2)
-	if !errors.Is(err, unix.EACCES) {
-		t.Fatalf("RegenerateMappings() with read-only FD err = %v, want %v", err, unix.EACCES)
+	_ = hostunix.Close(roFD2)
+	if !errors.Is(err, hostunix.Errno(hostunix.EACCES)) {
+		t.Fatalf("RegenerateMappings() with read-only FD err = %v, want %v", err, hostunix.Errno(hostunix.EACCES))
 	}
 	if replaceCalled {
 		t.Fatalf("replaceFD called despite failed staging")
@@ -367,11 +368,11 @@ func TestMmapCachedFileRegenerateMappings(t *testing.T) {
 
 	// Stage against a read-write FD for p2, but fail replaceFD; all staged
 	// mappings must be unmapped and existing mappings must stay on p1.
-	rwFD2, err := unix.Open(p2, unix.O_RDWR, 0)
+	rwFD2, err := hostunix.Open(p2, hostunix.O_RDWR, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(p2, O_RDWR) failed: %v", err)
+		t.Fatalf("hostunix.Open(p2, O_RDWR) failed: %v", err)
 	}
-	defer func() { _ = unix.Close(rwFD2) }()
+	defer func() { _ = hostunix.Close(rwFD2) }()
 	errReplace := errors.New("replaceFD failed")
 	if err := mf.RegenerateMappings(rwFD2, func() error { return errReplace }); !errors.Is(err, errReplace) {
 		t.Fatalf("RegenerateMappings() with failing replaceFD err = %v, want %v", err, errReplace)
@@ -384,8 +385,8 @@ func TestMmapCachedFileRegenerateMappings(t *testing.T) {
 		t.Fatalf("oldMappings non-empty after failed replaceFD: %d", oldLen)
 	}
 	buf := make([]byte, len(first))
-	if _, err := unix.Pread(fd, buf, 0); err != nil {
-		t.Fatalf("unix.Pread(fd) failed: %v", err)
+	if _, err := hostunix.Pread(fd, buf, 0); err != nil {
+		t.Fatalf("hostunix.Pread(fd) failed: %v", err)
 	}
 	if !bytes.Equal(buf, first) {
 		t.Fatalf("fd contents after failed RegenerateMappings = %q, want %q", buf, first)
@@ -393,7 +394,7 @@ func TestMmapCachedFileRegenerateMappings(t *testing.T) {
 
 	// Replace the file description with rwFD2 inside RegenerateMappings.
 	if err := mf.RegenerateMappings(rwFD2, func() error {
-		return unix.Dup3(rwFD2, fd, 0)
+		return hostunix.Dup3(rwFD2, fd, 0)
 	}); err != nil {
 		t.Fatalf("RegenerateMappings() failed: %v", err)
 	}
@@ -437,9 +438,9 @@ func TestMmapPreciseFileWriteUpgrade(t *testing.T) {
 
 	// Verify a failed write upgrade on a read-only FD preserves the read mapping
 	// and does not leave f.mappings fragmented.
-	roFD, err := unix.Open(p, unix.O_RDONLY, 0)
+	roFD, err := hostunix.Open(p, hostunix.O_RDONLY, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(O_RDONLY) failed: %v", err)
+		t.Fatalf("hostunix.Open(O_RDONLY) failed: %v", err)
 	}
 	var roFile MmapPreciseFile
 	roFile.SetFD(roFD)
@@ -448,8 +449,8 @@ func TestMmapPreciseFileWriteUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MapInternal(Read) failed: %v", err)
 	}
-	if _, err := roFile.MapInternal(midPage, hostarch.ReadWrite); !errors.Is(err, unix.EACCES) {
-		t.Fatalf("MapInternal(ReadWrite) on O_RDONLY FD err = %v, want %v", err, unix.EACCES)
+	if _, err := roFile.MapInternal(midPage, hostarch.ReadWrite); !errors.Is(err, hostunix.Errno(hostunix.EACCES)) {
+		t.Fatalf("MapInternal(ReadWrite) on O_RDONLY FD err = %v, want %v", err, hostunix.Errno(hostunix.EACCES))
 	}
 	if got := roSeq.Head().ToSlice()[:len(initial)]; !bytes.Equal(got, initial) {
 		t.Fatalf("read mapping after failed upgrade = %q, want %q", got, initial)
@@ -467,9 +468,9 @@ func TestMmapPreciseFileWriteUpgrade(t *testing.T) {
 
 	// Verify write upgrades on a read-write FD succeed in place via mprotect and
 	// merge adjacent writable segments (including simultaneous left+right merge).
-	rwFD, err := unix.Open(p, unix.O_RDWR, 0)
+	rwFD, err := hostunix.Open(p, hostunix.O_RDWR, 0)
 	if err != nil {
-		t.Fatalf("unix.Open(O_RDWR) failed: %v", err)
+		t.Fatalf("hostunix.Open(O_RDWR) failed: %v", err)
 	}
 	var rwFile MmapPreciseFile
 	rwFile.SetFD(rwFD)
@@ -517,9 +518,9 @@ func TestMmapCachedFileConcurrentReadAndUpgrade(t *testing.T) {
 	p := createSizedFile(t, chunkSize(), want)
 
 	for iter := 0; iter < 32; iter++ {
-		roFD, err := unix.Open(p, unix.O_RDONLY, 0)
+		roFD, err := hostunix.Open(p, hostunix.O_RDONLY, 0)
 		if err != nil {
-			t.Fatalf("unix.Open(O_RDONLY) failed: %v", err)
+			t.Fatalf("hostunix.Open(O_RDONLY) failed: %v", err)
 		}
 		var mf MmapCachedFile
 		mf.SetFD(roFD)
@@ -531,19 +532,19 @@ func TestMmapCachedFileConcurrentReadAndUpgrade(t *testing.T) {
 			t.Fatalf("MapInternal(Read) failed: %v", err)
 		}
 
-		rwFD, err := unix.Open(p, unix.O_RDWR, 0)
+		rwFD, err := hostunix.Open(p, hostunix.O_RDWR, 0)
 		if err != nil {
-			t.Fatalf("unix.Open(O_RDWR) failed: %v", err)
+			t.Fatalf("hostunix.Open(O_RDWR) failed: %v", err)
 		}
-		if err := unix.Dup3(rwFD, roFD, 0); err != nil {
-			_ = unix.Close(rwFD)
+		if err := hostunix.Dup3(rwFD, roFD, 0); err != nil {
+			_ = hostunix.Close(rwFD)
 			t.Fatalf("unix.Dup3 failed: %v", err)
 		}
-		_ = unix.Close(rwFD)
+		_ = hostunix.Close(rwFD)
 
-		regenFD, err := unix.Open(p, unix.O_RDWR, 0)
+		regenFD, err := hostunix.Open(p, hostunix.O_RDWR, 0)
 		if err != nil {
-			t.Fatalf("unix.Open(O_RDWR) failed: %v", err)
+			t.Fatalf("hostunix.Open(O_RDWR) failed: %v", err)
 		}
 
 		var (
@@ -580,7 +581,7 @@ func TestMmapCachedFileConcurrentReadAndUpgrade(t *testing.T) {
 			ready.Done()
 			<-startCh
 			if err := mf.RegenerateMappings(regenFD, func() error {
-				return unix.Dup3(regenFD, roFD, 0)
+				return hostunix.Dup3(regenFD, roFD, 0)
 			}); err != nil {
 				t.Errorf("RegenerateMappings() failed: %v", err)
 			}
@@ -588,7 +589,7 @@ func TestMmapCachedFileConcurrentReadAndUpgrade(t *testing.T) {
 		ready.Wait()
 		close(startCh)
 		writersWG.Wait()
-		_ = unix.Close(regenFD)
+		_ = hostunix.Close(regenFD)
 		done.Store(true)
 		readerWG.Wait()
 

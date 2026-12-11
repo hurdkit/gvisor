@@ -66,6 +66,7 @@ go_test(
     deps = [
         "//pkg/context",
         "//pkg/errors/linuxerr",
-        "@org_golang_x_sys//unix:go_default_library",
+        "//pkg/hostunix:hostunix",
+        "//pkg/abi/linux:linux",
     ],
 )
