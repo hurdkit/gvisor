@@ -234,19 +234,38 @@ func recvMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, int, error) {
 	return total, oobnTotal, nil
 }
 
+// sendMsgVec gathers bufs into one SEQPACKET datagram like the
+// Linux twin's single iovec sendmsg: control data (SCM_RIGHTS)
+// rides exactly once with the datagram. Sending per-buffer
+// would split one WriteVec into multiple datagrams and deliver
+// duplicate FD sets; gathering requires copying, which is
+// acceptable here (FD-carrying writes are control-plane sized,
+// and lisafs/urpc retry logic assumes one WriteVec == one
+// datagram prefix). A short send reports bytes accepted; the
+// caller retries the remainder without FDs (lisafs UnpackFDs /
+// urpc PackFDs()).
 func sendMsgVec(fd int, msg *hostunix.Msghdr, bufs [][]byte) (int, error) {
 	total := 0
-	for i := range bufs {
+	for _, b := range bufs {
+		total += len(b)
+	}
+	if len(bufs) == 1 {
 		ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
-		if err := syscall.Sendmsg(fd, bufs[i], ctrl, nil, syscall.MSG_DONTWAIT); err != nil {
-			if total > 0 {
-				return total, nil
-			}
+		if err := syscall.Sendmsg(fd, bufs[0], ctrl, nil, syscall.MSG_DONTWAIT); err != nil {
 			return 0, err
 		}
-		total += len(bufs[i])
+		return total, nil
 	}
-	return total, nil
+	gathered := make([]byte, 0, total)
+	for _, b := range bufs {
+		gathered = append(gathered, b...)
+	}
+	ctrl := unsafe.Slice(msg.Control, int(msg.Controllen))
+	n, err := syscall.SendmsgN(fd, gathered, ctrl, nil, syscall.MSG_DONTWAIT)
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // getsockopt: stdlib has no byte-slice form on Hurd; support int

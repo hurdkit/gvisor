@@ -19,8 +19,8 @@ import (
 	"os"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
 func TestSetNegOne(t *testing.T) {
@@ -31,22 +31,22 @@ func TestSetNegOne(t *testing.T) {
 	}
 	var tests []entry
 
-	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fd, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		t.Fatal("unix.Socket:", err)
+		t.Fatal("hostunix.Socket:", err)
 	}
 	f1 := New(fd)
 	tests = append(tests, entry{
 		"Release",
 		f1,
 		func() error {
-			return unix.Close(f1.Release())
+			return hostunix.Close(f1.Release())
 		},
 	})
 
-	fd, err = unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fd, err = hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		t.Fatal("unix.Socket:", err)
+		t.Fatal("hostunix.Socket:", err)
 	}
 	f2 := New(fd)
 	tests = append(tests, entry{
@@ -87,9 +87,9 @@ func TestStartsNegOne(t *testing.T) {
 }
 
 func TestFileDotFile(t *testing.T) {
-	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fd, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_STREAM|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		t.Fatal("unix.Socket:", err)
+		t.Fatal("hostunix.Socket:", err)
 	}
 
 	f := New(fd)
