@@ -43,7 +43,8 @@ func TestDialExternalUDSMissingPath(t *testing.T) {
 }
 
 // TestDialExternalUDSSeqpacket verifies dialExternalUDS connects to a
-// SOCK_SEQPACKET listener and that buffer sizes can be read back.
+// SOCK_SEQPACKET listener and that setUDSBufSizes raised the buffers
+// above the 16384-byte Hurd default (kernel cap is 1MiB).
 func TestDialExternalUDSSeqpacket(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "seq.sock")
@@ -69,8 +70,8 @@ func TestDialExternalUDSSeqpacket(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetsockoptInt(%d) failed: %v", opt, err)
 		}
-		if sz <= 0 {
-			t.Errorf("GetsockoptInt(%d) = %d, want > 0", opt, sz)
+		if sz <= 16384 {
+			t.Errorf("GetsockoptInt(%d) = %d, want > 16384 (raised by setUDSBufSizes)", opt, sz)
 		}
 	}
 }

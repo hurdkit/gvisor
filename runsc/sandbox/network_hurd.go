@@ -18,11 +18,13 @@ package sandbox
 
 import (
 	"errors"
-	"gvisor.dev/gvisor/pkg/hostunix"
+	"fmt"
 	"net"
 	"os"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"gvisor.dev/gvisor/pkg/hostunix"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/urpc"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/config"
@@ -56,18 +58,54 @@ func primaryInterface(args *sentryapi.CreateLinksAndRoutesArgs) (string, error) 
 	return "", errNetworkUnsupported
 }
 
-func setUDSBufSizes(fd int) {}
+// setUDSBufSizes mirrors the Linux twin: raise send/receive buffers
+// so packet bursts are not dropped. Hurd has no SO_*BUFFORCE, and
+// pflocal caps buffers at 1MiB; failures keep defaults.
+func setUDSBufSizes(fd int) {
+	const bufSize = 4 << 20
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_RCVBUF, bufSize); err != nil {
+		log.Warningf("PERF: Failed to set UDS receive buffer to %d: %v", bufSize, err)
+	}
+	if err := hostunix.SetsockoptInt(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDBUF, bufSize); err != nil {
+		log.Warningf("PERF: Failed to set UDS send buffer to %d: %v", bufSize, err)
+	}
+}
 
+// dialExternalUDS mirrors the Linux twin: SEQPACKET socket with a
+// bounded connect (SO_SNDTIMEO=5s), enlarged buffers, returned for
+// donation to the sentry. Hurd pflocal connect to a full backlog
+// must not hang sandbox startup forever.
 func dialExternalUDS(path string) (*os.File, error) {
 	fd, err := hostunix.Socket(hostunix.AF_UNIX, hostunix.SOCK_SEQPACKET|hostunix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("creating SOCK_SEQPACKET socket: %w", err)
 	}
-	if err := hostunix.Connect(fd, &hostunix.SockaddrUnix{Name: path}); err != nil {
-		hostunix.Close(fd)
-		return nil, err
+	const connectTimeoutSec = 5
+	if err := hostunix.SetsockoptTimeval(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDTIMEO, &hostunix.Timeval{Sec: connectTimeoutSec}); err != nil {
+		log.Warningf("Failed to set SO_SNDTIMEO on UDS socket: %v", err)
 	}
-	return os.NewFile(uintptr(fd), path), nil
+	for {
+		err = hostunix.Connect(fd, &hostunix.SockaddrUnix{Name: path})
+		if !errors.Is(err, hostunix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = hostunix.Close(fd)
+		if errors.Is(err, hostunix.EPROTOTYPE) {
+			return nil, fmt.Errorf("connecting to %q: %w (the peer must listen on a SOCK_SEQPACKET socket)", path, err)
+		}
+		if errors.Is(err, hostunix.EAGAIN) {
+			return nil, fmt.Errorf("connecting to %q timed out (peer accept backlog may be full): %w", path, err)
+		}
+		return nil, fmt.Errorf("connecting to %q: %w", path, err)
+	}
+	if err := hostunix.SetsockoptTimeval(fd, hostunix.SOL_SOCKET, hostunix.SO_SNDTIMEO, &hostunix.Timeval{}); err != nil {
+		log.Warningf("Failed to clear SO_SNDTIMEO on UDS socket: %v", err)
+	}
+	setUDSBufSizes(fd)
+	log.Infof("Attached sandbox network to external UDS peer %q", path)
+	return os.NewFile(uintptr(fd), "net-uds"), nil
 }
 
 func configureProxyLink(link *sentryapi.FDBasedLink) {}

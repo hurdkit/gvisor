@@ -1977,7 +1977,8 @@ func Renameat2(olddirfd int, oldname string, newdirfd int, newname string, flags
 	return syscall.Renameat(olddirfd, oldname, newdirfd, newname)
 }
 
-func SetsockoptTimeval(fd int, level int, optname int, tv *Timeval) error { return ENOSYS }
+// SetsockoptTimeval is implemented in hostunix_hurd_cgo.go via
+// Setsockopt with the native timeval encoding.
 
 func Umask(newmask int) int { return syscall.Umask(newmask) }
 

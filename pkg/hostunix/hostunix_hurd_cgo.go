@@ -359,6 +359,21 @@ func Setsockopt(fd int, level int, optname int, optval []byte) error {
 	return nil
 }
 
+// SetsockoptTimeval sets a timeval socket option (for example
+// SO_SNDTIMEO) via Setsockopt. Level and optname must be Hurd
+// hostunix constants; the wire encoding is the native timeval
+// (two int64 fields). Verified in-guest: pflocal rejects
+// SO_SNDTIMEO with ENOPROTOOPT ("protocol not available"), so
+// timeout-bounded connects degrade to a warning at callers that
+// treat the failure as non-fatal (the Linux twin behavior).
+func SetsockoptTimeval(fd int, level int, optname int, tv *Timeval) error {
+	if tv == nil {
+		return EINVAL
+	}
+	p := (*[16]byte)(unsafe.Pointer(tv))
+	return Setsockopt(fd, level, optname, p[:])
+}
+
 // Getsockopt fetches a socket option as raw bytes via libc,
 // mirroring the Linux 4096-byte buffer form.
 func Getsockopt(fd int, level int, optname int) ([]byte, error) {
