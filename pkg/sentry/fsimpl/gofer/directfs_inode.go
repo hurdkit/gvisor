@@ -57,6 +57,14 @@ func SetProcSelfFD(fd int) {
 func reopenFD(hostFD int, flags int) (int, error) {
 	// The magic link must be followed.
 	flags = (flags | hostOpenFlags) &^ hostunix.O_NOFOLLOW
+	if procSelfFD < 0 {
+		// No /proc/self/fd directory is available, so the reopen-by-number
+		// path below cannot work. Return ENOSYS so callers fall back to
+		// lisafs RPCs for handle opens (see openHandle and the Hurd
+		// getDirentsLocked fallback), rather than failing with ENOENT from
+		// opening the sentinel FD number as a relative path.
+		return -1, hostunix.ENOSYS
+	}
 	return hostunix.Openat(procSelfFD, strconv.Itoa(hostFD), flags, 0)
 }
 
@@ -798,6 +806,13 @@ func (i *directfsInode) openCreate(name string, accessFlags uint32, mode linux.F
 
 func (i *directfsInode) getDirentsLocked(recordDirent func(name string, key inoKey, dType uint8), d *dentry) error {
 	readFD := int(i.readFD.RacyLoad())
+	if readFD < 0 {
+		// Directfs handles are opened via reopenFD, which needs
+		// /proc/self/fd. Where that directory is unavailable (Hurd), there
+		// is no read handle; signal ENOSYS so callers fall back to lisafs
+		// Getdents64 RPCs instead of seeking FD -1.
+		return hostunix.ENOSYS
+	}
 	if _, err := hostunix.Seek(readFD, 0, 0); err != nil {
 		return err
 	}

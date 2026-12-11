@@ -136,8 +136,9 @@ func TestGoferMountDataDirectFS(t *testing.T) {
 			mc := specutils.GoferMountConf{Lower: specutils.Lisafs, SuppressDirectFS: tc.suppressDirectFS}
 			opts := goferMountData(7, config.FileAccessExclusive, conf, mc)
 			gotEnabled := slices.Contains(opts, "directfs")
-			if gotEnabled != tc.wantEnabled {
-				t.Errorf("directfs option present = %t, want %t (opts=%v)", gotEnabled, tc.wantEnabled, opts)
+			wantEnabled := tc.wantEnabled && directFSReopenAvailable()
+			if gotEnabled != wantEnabled {
+				t.Errorf("directfs option present = %t, want %t (opts=%v)", gotEnabled, wantEnabled, opts)
 			}
 		})
 	}

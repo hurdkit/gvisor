@@ -14,6 +14,8 @@ go_library(
         "compat_arm64.go",
         "controller.go",
         "debug.go",
+        "directfs_hurd.go",
+        "directfs_other.go",
         "events.go",
         "fscheckpoint.go",
         "lifecyclecpus.go",

@@ -238,6 +238,17 @@ func waitForStableProcessList(cont *Container, want int) ([]*controlapi.Process,
 }
 
 func blockUntilWaitable(pid int) error {
+	if runtime.GOOS == "hurd" {
+		// The SYS_WAITID raw trap is an ENOSYS stub on Hurd; the named
+		// Waitid wrapper (libc waitid with WNOWAIT-equivalent polling)
+		// provides the same waitable-or-ECHILD semantics.
+		_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
+			var infop hostunix.Siginfo
+			err := hostunix.Waitid(hostunix.P_PID, pid, &infop, hostunix.WEXITED|hostunix.WNOWAIT, nil)
+			return 0, 0, err
+		})
+		return err
+	}
 	_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
 		var err error
 		_, _, err1 := hostunix.Syscall6(hostunix.SYS_WAITID, 1, uintptr(pid), 0, hostunix.WEXITED|hostunix.WNOWAIT, 0, 0)

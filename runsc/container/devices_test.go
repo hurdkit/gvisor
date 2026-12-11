@@ -177,6 +177,18 @@ func fakeHostDevices(t *testing.T, capEnabled bool, paths ...string) {
 }
 
 func TestSandboxDeviceRulesHostDevices(t *testing.T) {
+	// sandboxDeviceRules looks up conf.Platform in platformdesc; the
+	// Linux platform names used below (systrap, kvm) are not registered
+	// on Hurd, where only machtrap exists. Substituting machtrap keeps
+	// the device-rule logic under test: machtrap has no platform device,
+	// so the "kvm platform" case (which expects a /dev/kvm rule) has no
+	// Hurd equivalent and is skipped via the want adjustment below.
+	platform := "systrap"
+	kvmPlatform := "kvm"
+	if runtime.GOOS == "hurd" {
+		platform = "machtrap"
+		kvmPlatform = "machtrap"
+	}
 	paths := []string{"/dev/cpu_dma_latency", "/dev/kvm", "/dev/nvidia0", "/dev/nvidia-modeset", "/dev/sda", "/dev/nvidiactl", "/dev/vfio/0", "/dev/vfio/../sda"}
 	// A privileged container's spec lists every host device.
 	// Listing /dev/nvidiactl requests GPU functionality.
@@ -190,6 +202,10 @@ func TestSandboxDeviceRulesHostDevices(t *testing.T) {
 		specutils.ContainerdContainerTypeAnnotation: specutils.ContainerdContainerTypeContainer,
 	}
 	passthrough := config.CharDevPassthrough
+	kvmPlatformWant := map[string]string{"/dev/kvm": "rw"}
+	if runtime.GOOS == "hurd" {
+		kvmPlatformWant = map[string]string{}
+	}
 	for _, tc := range []struct {
 		name       string
 		capEnabled bool
@@ -200,21 +216,21 @@ func TestSandboxDeviceRulesHostDevices(t *testing.T) {
 	}{
 		{
 			name: "default",
-			conf: &config.Config{Platform: "systrap"},
+			conf: &config.Config{Platform: platform},
 			spec: &specs.Spec{},
 			want: map[string]string{},
 		},
 		{
 			name:       "cap",
 			capEnabled: true,
-			conf:       &config.Config{Platform: "systrap"},
+			conf:       &config.Config{Platform: platform},
 			spec:       &specs.Spec{},
 			want:       map[string]string{"/dev/cpu_dma_latency": "w"},
 		},
 		{
 			name:       "cap pod sandbox",
 			capEnabled: true,
-			conf:       &config.Config{Platform: "systrap"},
+			conf:       &config.Config{Platform: platform},
 			spec: &specs.Spec{Annotations: map[string]string{
 				specutils.ContainerdContainerTypeAnnotation: specutils.ContainerdContainerTypeSandbox,
 			}},
@@ -223,44 +239,44 @@ func TestSandboxDeviceRulesHostDevices(t *testing.T) {
 		{
 			name:       "cap subcontainer",
 			capEnabled: true,
-			conf:       &config.Config{Platform: "systrap"},
+			conf:       &config.Config{Platform: platform},
 			spec:       &specs.Spec{Annotations: sub},
 			want:       map[string]string{},
 		},
 		{
 			name: "privileged",
-			conf: &config.Config{Platform: "systrap"},
+			conf: &config.Config{Platform: platform},
 			spec: &specs.Spec{Linux: privileged},
 			want: map[string]string{},
 		},
 		{
 			name:       "privileged cap",
 			capEnabled: true,
-			conf:       &config.Config{Platform: "systrap"},
+			conf:       &config.Config{Platform: platform},
 			spec:       &specs.Spec{Linux: privileged},
 			want:       map[string]string{"/dev/cpu_dma_latency": "w"},
 		},
 		{
 			name: "privileged nvproxy",
-			conf: &config.Config{Platform: "systrap", NVProxy: true},
+			conf: &config.Config{Platform: platform, NVProxy: true},
 			spec: &specs.Spec{Root: root, Linux: privileged},
 			want: map[string]string{},
 		},
 		{
 			name: "privileged gpu",
-			conf: &config.Config{Platform: "systrap"},
+			conf: &config.Config{Platform: platform},
 			spec: &specs.Spec{Root: root, Linux: privilegedGPU},
 			want: map[string]string{"/dev/nvidia0": "rw", "/dev/nvidiactl": "rw"},
 		},
 		{
 			name: "no root container gpu",
-			conf: &config.Config{Platform: "systrap"},
+			conf: &config.Config{Platform: platform},
 			spec: &specs.Spec{Linux: privilegedGPU},
 			want: map[string]string{},
 		},
 		{
 			name: "tpu",
-			conf: &config.Config{Platform: "systrap"},
+			conf: &config.Config{Platform: platform},
 			spec: &specs.Spec{Root: root, Linux: &specs.Linux{Devices: []specs.LinuxDevice{
 				{Path: "/dev/vfio/0", Type: "c"},
 				{Path: "/dev/vfio/../sda", Type: "c"}, // Unclean
@@ -269,27 +285,29 @@ func TestSandboxDeviceRulesHostDevices(t *testing.T) {
 		},
 		{
 			name: "privileged passthrough",
-			conf: &config.Config{Platform: "systrap", CharacterDevicePolicy: passthrough},
+			conf: &config.Config{Platform: platform, CharacterDevicePolicy: passthrough},
 			spec: &specs.Spec{Linux: privileged},
 			want: map[string]string{"/dev/cpu_dma_latency": "rw", "/dev/kvm": "rw", "/dev/nvidia0": "rw", "/dev/nvidia-modeset": "rw", "/dev/sda": "rw"},
 		},
 		{
 			name: "passthrough without devices",
-			conf: &config.Config{Platform: "systrap", CharacterDevicePolicy: passthrough},
+			conf: &config.Config{Platform: platform, CharacterDevicePolicy: passthrough},
 			spec: &specs.Spec{},
 			want: map[string]string{},
 		},
 		{
 			name: "privileged prefer emulated",
-			conf: &config.Config{Platform: "systrap", CharacterDevicePolicy: config.CharDevPreferEmulated},
+			conf: &config.Config{Platform: platform, CharacterDevicePolicy: config.CharDevPreferEmulated},
 			spec: &specs.Spec{Linux: privileged},
 			want: map[string]string{"/dev/cpu_dma_latency": "rw", "/dev/kvm": "rw", "/dev/nvidia0": "rw", "/dev/nvidia-modeset": "rw", "/dev/sda": "rw"},
 		},
 		{
 			name: "kvm platform",
-			conf: &config.Config{Platform: "kvm"},
+			conf: &config.Config{Platform: kvmPlatform},
 			spec: &specs.Spec{},
-			want: map[string]string{"/dev/kvm": "rw"},
+			// On Hurd kvmPlatform is machtrap, which has no platform
+			// device, so no rule is added.
+			want: kvmPlatformWant,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

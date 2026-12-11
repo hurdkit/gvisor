@@ -985,7 +985,7 @@ func checkRootfsConf(mc specutils.GoferMountConf) error {
 // usesDirectFS returns true if the Sentry uses directfs for a mount with gofer
 // mount config mc.
 func usesDirectFS(conf *config.Config, mc specutils.GoferMountConf) bool {
-	return conf.DirectFS && !mc.SuppressDirectFS && mc.ShouldUseLisafs()
+	return conf.DirectFS && !mc.SuppressDirectFS && mc.ShouldUseLisafs() && directFSReopenAvailable()
 }
 
 // hostFSAccess returns the access to the host filesystem that the Sentry needs
