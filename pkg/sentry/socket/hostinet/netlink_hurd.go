@@ -222,7 +222,59 @@ func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
 }
 
 func getRoutes() ([]inet.Route, error) {
-	return nil, errNetlinkUnsupported
+	// Synthesize connected routes from getifaddrs: one route
+	// per interface address (network address + prefixlen,
+	// scope link, no gateway). Hurd exposes no routing-table
+	// substrate (no netlink, no /proc/net/route on the host),
+	// so gateway/default routes cannot be enumerated; they
+	// are absent rather than fabricated. Host sockets still
+	// route via pfinet regardless.
+	_, indexByName, err := hostunix.IfNameIndex()
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := hostunix.Getifaddrs()
+	if err != nil {
+		return nil, err
+	}
+	var routes []inet.Route
+	for _, ent := range addrs {
+		idx, ok := indexByName[ent.Name]
+		if !ok {
+			continue
+		}
+		fam := hurdFamily(ent.Addr)
+		if fam < 0 {
+			continue
+		}
+		dst := sockaddrAddr(fam, ent.Addr)
+		if dst == nil {
+			continue
+		}
+		plen := prefixLenFromNetmask(fam, ent.Netmask)
+		// Mask host bits to get the network address.
+		for i := range dst {
+			bits := int(plen) - i*8
+			switch {
+			case bits >= 8:
+			case bits <= 0:
+				dst[i] = 0
+			default:
+				dst[i] &= byte(0xff << (8 - bits))
+			}
+		}
+		routes = append(routes, inet.Route{
+			Family:          uint8(fam),
+			DstLen:          plen,
+			Table:           linux.RT_TABLE_MAIN,
+			Protocol:        linux.RTPROT_STATIC,
+			Scope:           linux.RT_SCOPE_LINK,
+			Type:            linux.RTN_UNICAST,
+			DstAddr:         dst,
+			OutputInterface: idx,
+		})
+	}
+	return routes, nil
 }
 
 func extractRoutes(routeMsgs []hostunix.NetlinkMessage) ([]inet.Route, error) {
