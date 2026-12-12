@@ -14,6 +14,8 @@ go_library(
         "fuse.go",
         "init.go",
         "init_state.go",
+        "pidfd_hurd.go",
+        "pidfd_linux.go",
         "io.go",
         "proc.go",
         "types.go",

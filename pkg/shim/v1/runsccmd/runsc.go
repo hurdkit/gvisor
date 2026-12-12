@@ -60,7 +60,7 @@ type LogMonitor struct {
 // Start implements runc.ProcessMonitor.
 func (l *LogMonitor) Start(cmd *exec.Cmd) (chan runc.Exit, error) {
 	log.L.Debugf("Executing: %s", cmd.Args)
-	if cmd.SysProcAttr != nil && cmd.SysProcAttr.Pdeathsig != 0 {
+	if hasPdeathsig(cmd) {
 		return startOnLockedThread(l.Next, cmd)
 	}
 	return l.Next.Start(cmd)
@@ -766,7 +766,7 @@ func (r *Runsc) command(context context.Context, args ...string) *exec.Cmd {
 		Setpgid: r.Setpgid,
 	}
 	if r.PdeathSignal != 0 {
-		cmd.SysProcAttr.Pdeathsig = r.PdeathSignal
+		setPdeathsig(cmd, r.PdeathSignal)
 	}
 
 	return cmd

@@ -9,6 +9,8 @@ go_library(
     name = "runsccmd",
     srcs = [
         "pdeathsig.go",
+        "pdeathsig_hurd.go",
+        "pdeathsig_linux.go",
         "runsc.go",
         "utils.go",
     ],

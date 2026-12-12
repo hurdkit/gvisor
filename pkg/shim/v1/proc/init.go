@@ -21,8 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -41,7 +39,6 @@ import (
 	"gvisor.dev/gvisor/pkg/shim/v1/extension"
 	"gvisor.dev/gvisor/pkg/shim/v1/runsccmd"
 	"gvisor.dev/gvisor/pkg/shim/v1/utils"
-	"gvisor.dev/gvisor/runsc/gvisorbinaries"
 )
 
 const (
@@ -213,65 +210,6 @@ func (p *Init) Create(ctx context.Context, r *CreateConfig) (err error) {
 		}
 	}
 	return nil
-}
-
-func (p *Init) pinSandboxPidfd(ctx context.Context) {
-	fd, err := unix.PidfdOpen(p.pid, 0)
-	if err != nil {
-		log.G(ctx).WithError(err).Warnf("Cannot pin sandbox process %d; timed-out sandbox termination will fail closed", p.pid)
-		return
-	}
-	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", p.pid))
-	args := strings.Split(string(cmdline), "\x00")
-	matchingBundle := false
-	for _, arg := range args {
-		if bundle, ok := strings.CutPrefix(arg, "--bundle="); ok {
-			expected, expectedErr := os.Stat(p.Bundle)
-			actual, actualErr := os.Stat(bundle)
-			matchingBundle = expectedErr == nil && actualErr == nil && os.SameFile(expected, actual)
-			break
-		}
-	}
-	matchingExe := p.sandboxExecutableMatches()
-	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	n, pollErr := unix.Poll(poll, 0)
-	if err != nil || pollErr != nil || n != 0 || filepath.Base(args[0]) != "runsc-sandbox" || !matchingBundle || !matchingExe {
-		_ = unix.Close(fd)
-		log.G(ctx).Warnf("Cannot verify sandbox process %d for container %q; timed-out sandbox termination will fail closed", p.pid, p.id)
-		return
-	}
-	p.sandboxPidfdMu.Lock()
-	p.sandboxPidfd = fd
-	p.sandboxPidfdMu.Unlock()
-}
-
-func (p *Init) sandboxExecutableMatches() bool {
-	command := p.runtime.Command
-	if command == "" {
-		command = runsccmd.DefaultCommand
-	}
-	path, err := exec.LookPath(command)
-	if err != nil {
-		return false
-	}
-	actual, err := os.Stat(fmt.Sprintf("/proc/%d/exe", p.pid))
-	if err != nil {
-		return false
-	}
-	matches := func(path string) bool {
-		expected, err := os.Stat(path)
-		return err == nil && os.SameFile(expected, actual)
-	}
-	if matches(path) {
-		return true
-	}
-	// runsc resolves sidecars relative to its actual executable, not argv[0].
-	path, err = filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
-	dir, err := gvisorbinaries.DirForExecutable(path)
-	return err == nil && (matches(filepath.Join(dir, gvisorbinaries.GvisorSentry.Name)) || matches(filepath.Join(dir, gvisorbinaries.GvisorSentryPluginStack.Name)))
 }
 
 // lockRuntime gives the lock wait and the runsc call one shared deadline.
@@ -633,7 +571,7 @@ func (p *Init) killSandboxAfterTimeout(cause error, operation string) {
 	if p.sandboxPidfd < 0 {
 		return
 	}
-	if err := unix.PidfdSendSignal(p.sandboxPidfd, unix.SIGKILL, nil, 0); err != nil {
+	if err := p.sendSandboxKill(); err != nil {
 		log.L.WithError(err).Errorf("Failed to terminate unresponsive sandbox %q after %s timed out", p.id, operation)
 		return
 	}
@@ -642,14 +580,14 @@ func (p *Init) killSandboxAfterTimeout(cause error, operation string) {
 }
 
 // Init exit metadata does not prove that the shared sandbox process has exited.
+
 func (p *Init) closeExitedSandboxPidfd() {
 	p.sandboxPidfdMu.Lock()
 	defer p.sandboxPidfdMu.Unlock()
 	if p.sandboxPidfd < 0 {
 		return
 	}
-	poll := []unix.PollFd{{Fd: int32(p.sandboxPidfd), Events: unix.POLLIN}}
-	if n, err := unix.Poll(poll, 0); err == nil && n != 0 {
+	if p.sandboxExited() {
 		p.closeSandboxPidfdLocked()
 	}
 }
