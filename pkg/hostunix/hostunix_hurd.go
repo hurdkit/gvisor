@@ -713,10 +713,10 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 		// to Hurd FIONREAD via IoctlFionread (verified on pipes/TCP;
 		// SEQPACKET pflocal returns ENOTTY there as on Linux paths
 		// that tolerate it). SIOCGIFINDEX/SIOCGIFNAME map to libc
-		// if_nameindex enumeration (Hurd has the substrate; the
-		// SIOCGIF* ioctls themselves are ENOTTY). Other SIOC*
-		// interface cmds and TIOCOUTQ have no substrate and fail
-		// loudly as ENOTTY rather than ENOSYS.
+		// if_nameindex enumeration and SIOCGIFCONF to getifaddrs
+		// (Hurd has the substrate; the SIOCGIF* ioctls themselves
+		// are ENOTTY). Other SIOC* interface cmds and TIOCOUTQ
+		// have no substrate and fail loudly as ENOTTY.
 		switch a2 {
 		case 0x541b: // TIOCINQ
 			if a3 == 0 {
@@ -765,6 +765,75 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				ifr[i] = 0
 			}
 			copy(ifr[:16], name)
+			return 0, 0, 0
+		case 0x8912: // SIOCGIFCONF
+			// a3 points at a Linux-layout struct ifconf
+			// {int32 Len; pad; uint64 Ptr} in sentry memory
+			// (hostinet allocates the buffer). Fill it with
+			// Linux-layout struct ifreq entries (40 bytes:
+			// name[16], sockaddr_in family/port/addr), one
+			// per IPv4 interface address, mirroring the
+			// netstack ifconfIoctl contract: NULL Ptr
+			// reports the needed size in Len; otherwise
+			// write up to Len bytes and set Len to the
+			// bytes written.
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			ifc := unsafe.Slice((*byte)(unsafe.Pointer(a3)), 16)
+			ulen := func() uint32 {
+				return uint32(ifc[0]) | uint32(ifc[1])<<8 | uint32(ifc[2])<<16 | uint32(ifc[3])<<24
+			}
+			ptr := uint64(0)
+			for i := range 8 {
+				ptr |= uint64(ifc[8+i]) << (8 * i)
+			}
+			ents, err := Getifaddrs()
+			if err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			type entry struct {
+				name string
+				addr [4]byte
+			}
+			var list []entry
+			for _, e := range ents {
+				if len(e.Addr) < 8 || int(e.Addr[1]) != AF_INET {
+					continue
+				}
+				var ent entry
+				ent.name = e.Name
+				copy(ent.addr[:], e.Addr[4:8])
+				list = append(list, ent)
+			}
+			need := uint32(len(list) * 40)
+			setLen := func(v uint32) {
+				for i := range 4 {
+					ifc[i] = byte(v >> (8 * i))
+				}
+			}
+			if ptr == 0 {
+				setLen(need)
+				return 0, 0, 0
+			}
+			max := ulen()
+			buf := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(ptr))), int(max))
+			written := uint32(0)
+			for _, ent := range list {
+				if written+40 > max {
+					break
+				}
+				rec := buf[written : written+40]
+				for i := range rec {
+					rec[i] = 0
+				}
+				copy(rec[:16], ent.name)
+				// sockaddr_in: family uint16 LE (2), port 0.
+				rec[16] = 2
+				copy(rec[20:24], ent.addr[:])
+				written += 40
+			}
+			setLen(written)
 			return 0, 0, 0
 		default:
 			return 0, 0, ENOTTY
