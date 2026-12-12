@@ -681,6 +681,26 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			return 0, 0, errnoOf(err)
 		}
 		return 0, 0, 0
+	case SYS_READV:
+		iovs := unsafe.Slice((*Iovec)(unsafe.Pointer(a2)), int(a3))
+		n, err := Readv(int(a1), iovs)
+		if err != nil {
+			if n > 0 {
+				return uintptr(n), 0, 0
+			}
+			return 0, 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
+	case SYS_WRITEV:
+		iovs := unsafe.Slice((*Iovec)(unsafe.Pointer(a2)), int(a3))
+		n, err := Writev(int(a1), iovs)
+		if err != nil {
+			if n > 0 {
+				return uintptr(n), 0, 0
+			}
+			return 0, 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
 	}
 	return 0, 0, ENOSYS
 }
@@ -700,6 +720,64 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 			return 0, 0, EINVAL
 		}
 		return uintptr(unsafe.Pointer(&b[0])), 0, 0
+	case SYS_ACCEPT4:
+		nfd, sa, err := Accept4(int(a1), int(a4))
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		if a2 != 0 && a3 != 0 {
+			lp := (*uint32)(unsafe.Pointer(a3))
+			buf := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(*lp))
+			n, werr := sockaddrToWire(sa, buf)
+			if werr != nil {
+				Close(nfd)
+				return 0, 0, errnoOf(werr)
+			}
+			*lp = uint32(n)
+		}
+		return uintptr(nfd), 0, 0
+	case SYS_RECVFROM:
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, sa, err := Recvfrom(int(a1), dst, int(a4))
+		if err != nil {
+			if n > 0 {
+				return uintptr(n), 0, 0
+			}
+			return 0, 0, errnoOf(err)
+		}
+		if a5 != 0 && a6 != 0 {
+			lp := (*uint32)(unsafe.Pointer(a6))
+			buf := unsafe.Slice((*byte)(unsafe.Pointer(a5)), int(*lp))
+			m, werr := sockaddrToWire(sa, buf)
+			if werr != nil {
+				return uintptr(n), 0, 0
+			}
+			*lp = uint32(m)
+		}
+		return uintptr(n), 0, 0
+	case SYS_SENDTO:
+		var dst Sockaddr
+		if a5 != 0 {
+			wire := unsafe.Slice((*byte)(unsafe.Pointer(a5)), int(a6))
+			var werr error
+			dst, werr = wireToSockaddr(wire)
+			if werr != nil {
+				return 0, 0, errnoOf(werr)
+			}
+		}
+		src := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, err := Sendto(int(a1), src, int(a4), dst)
+		if err != nil {
+			if n > 0 {
+				return uintptr(n), 0, 0
+			}
+			return 0, 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
+	case SYS_SENDMSG, SYS_RECVMSG:
+		// Msghdr emulation needs cmsg-aware wrappers; hostinet data
+		// path uses readv/writev/recvfrom/sendto instead. Fail loudly.
+		return 0, 0, ENOSYS
 	}
 	return 0, 0, ENOSYS
 }
@@ -2261,8 +2339,25 @@ func Llistxattr(path string, list []byte) (int, error) { return 0, nil }
 func Flistxattr(fd int, list []byte) (int, error) { return 0, nil }
 
 func Accept4(fd int, flags int) (int, Sockaddr, error) {
-	nfd, _, err := syscall.Accept(fd)
-	return nfd, nil, err
+	nfd, sa, err := syscall.Accept(fd)
+	if err != nil {
+		return nfd, sa, err
+	}
+	// syscall.Accept returns no flags; apply CLOEXEC/NONBLOCK so
+	// accept4 flags are honoured (hostinet passes SOCK_CLOEXEC).
+	if flags&SOCK_CLOEXEC != 0 {
+		if _, err := FcntlInt(uintptr(nfd), F_SETFD, FD_CLOEXEC); err != nil {
+			Close(nfd)
+			return -1, nil, err
+		}
+	}
+	if flags&SOCK_NONBLOCK != 0 {
+		if err := SetNonblock(nfd, true); err != nil {
+			Close(nfd)
+			return -1, nil, err
+		}
+	}
+	return nfd, sa, nil
 }
 
 func Fchownat(dirfd int, path string, uid int, gid int, flags int) error {
