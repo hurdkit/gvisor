@@ -239,7 +239,10 @@ func (u *Update) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcom
 		}
 	}
 
-	prev := c.Spec.Linux.Resources
+	var prev specs.LinuxResources
+	if c.Spec.Linux != nil && c.Spec.Linux.Resources != nil {
+		prev = *c.Spec.Linux.Resources
+	}
 	// Retain existing values if not set
 	if prev.CPU != nil {
 		if r.CPU.Burst == nil {

@@ -821,13 +821,20 @@ func (c *Container) Update(conf *config.Config, res *specs.LinuxResources) error
 			if err := cg.Update(c.cgroupResources(res)); err != nil {
 				// set back to original
 				c.Sandbox.CPULimits = oldCPULimits
-				if err2 := cg.Update(c.cgroupResources(c.Spec.Linux.Resources)); err2 != nil {
+				var prevRes specs.LinuxResources
+				if c.Spec.Linux != nil && c.Spec.Linux.Resources != nil {
+					prevRes = *c.Spec.Linux.Resources
+				}
+				if err2 := cg.Update(c.cgroupResources(&prevRes)); err2 != nil {
 					return fmt.Errorf("setting back cgroup configs failed due to error: %v, your state file and actual configs might be inconsistent", err2)
 				}
 				return err
 			}
 		}
 
+		if c.Spec.Linux == nil {
+			c.Spec.Linux = &specs.Linux{}
+		}
 		c.Spec.Linux.Resources = res
 		return nil
 	})
