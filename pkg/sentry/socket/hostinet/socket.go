@@ -16,6 +16,7 @@ package hostinet
 
 import (
 	"fmt"
+	"runtime"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -65,36 +66,49 @@ type AllowedSocketType struct {
 // in the syscall filters.
 var AllowAllProtocols = -1
 
+// hostFamily converts a Linux address family (as stored in
+// socketProvider.family and Socket.family) to the host number
+// for hostunix.Socket. Families coincide except AF_INET6
+// (Linux 10, Hurd 26).
+func hostFamily(family int) int {
+	if family == linux.AF_INET6 {
+		return hostunix.AF_INET6
+	}
+	return family
+}
+
 // AllowedSocketTypes are the socket types which are supported by hostinet.
 // These are used to validate the arguments to socket(), and also to generate
-// syscall filters.
+// syscall filters. Families and protocols are Linux numbers (the guest
+// encoding compared against socketProvider.family): hostinet Socket()
+// converts the family for the host socket() call via hostFamily.
 var AllowedSocketTypes = []AllowedSocketType{
 	// Family, Type, Protocol.
-	{hostunix.AF_INET, hostunix.SOCK_STREAM, hostunix.IPPROTO_TCP},
-	{hostunix.AF_INET, hostunix.SOCK_DGRAM, hostunix.IPPROTO_UDP},
-	{hostunix.AF_INET, hostunix.SOCK_DGRAM, hostunix.IPPROTO_ICMP},
+	{linux.AF_INET, int(linux.SOCK_STREAM), linux.IPPROTO_TCP},
+	{linux.AF_INET, int(linux.SOCK_DGRAM), linux.IPPROTO_UDP},
+	{linux.AF_INET, int(linux.SOCK_DGRAM), linux.IPPROTO_ICMP},
 
-	{hostunix.AF_INET6, hostunix.SOCK_STREAM, hostunix.IPPROTO_TCP},
-	{hostunix.AF_INET6, hostunix.SOCK_DGRAM, hostunix.IPPROTO_UDP},
-	{hostunix.AF_INET6, hostunix.SOCK_DGRAM, hostunix.IPPROTO_ICMPV6},
+	{linux.AF_INET6, int(linux.SOCK_STREAM), linux.IPPROTO_TCP},
+	{linux.AF_INET6, int(linux.SOCK_DGRAM), linux.IPPROTO_UDP},
+	{linux.AF_INET6, int(linux.SOCK_DGRAM), linux.IPPROTO_ICMPV6},
 }
 
 // AllowedRawSocketTypes are the socket types which are supported by hostinet
 // with raw sockets enabled.
 var AllowedRawSocketTypes = []AllowedSocketType{
-	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_RAW},
-	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_TCP},
-	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_UDP},
-	{hostunix.AF_INET, hostunix.SOCK_RAW, hostunix.IPPROTO_ICMP},
+	{linux.AF_INET, int(linux.SOCK_RAW), linux.IPPROTO_RAW},
+	{linux.AF_INET, int(linux.SOCK_RAW), linux.IPPROTO_TCP},
+	{linux.AF_INET, int(linux.SOCK_RAW), linux.IPPROTO_UDP},
+	{linux.AF_INET, int(linux.SOCK_RAW), linux.IPPROTO_ICMP},
 
-	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_RAW},
-	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_TCP},
-	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_UDP},
-	{hostunix.AF_INET6, hostunix.SOCK_RAW, hostunix.IPPROTO_ICMPV6},
+	{linux.AF_INET6, int(linux.SOCK_RAW), linux.IPPROTO_RAW},
+	{linux.AF_INET6, int(linux.SOCK_RAW), linux.IPPROTO_TCP},
+	{linux.AF_INET6, int(linux.SOCK_RAW), linux.IPPROTO_UDP},
+	{linux.AF_INET6, int(linux.SOCK_RAW), linux.IPPROTO_ICMPV6},
 
 	// AF_PACKET do not allow Write or SendMsg.
-	{hostunix.AF_PACKET, hostunix.SOCK_DGRAM, AllowAllProtocols},
-	{hostunix.AF_PACKET, hostunix.SOCK_RAW, AllowAllProtocols},
+	{linux.AF_PACKET, int(linux.SOCK_DGRAM), AllowAllProtocols},
+	{linux.AF_PACKET, int(linux.SOCK_RAW), AllowAllProtocols},
 }
 
 // Socket implements socket.Socket (and by extension, vfs.FileDescriptionImpl)
@@ -148,6 +162,25 @@ type Socket struct {
 	//
 	// +checkatomic
 	recvClosed atomicbitops.Bool
+
+	// pendingErr holds a Hurd errno of a failed non-blocking
+	// connect completion whose error was already consumed by
+	// the sentry's blocking-connect path, or 0 if none. Hurd
+	// pfinet reports a refused connect with POLLERR only
+	// (Linux reports POLLERR|POLLOUT|POLLHUP) and clears the
+	// error once SO_ERROR is read, after which poll reports
+	// plain POLLOUT. Linux keeps POLLERR|POLLHUP ready after a
+	// failed blocking connect (SO_ERROR already reads 0), so
+	// readiness synthesizes ERR|HUP while pendingErr is set.
+	// The stash is permanent (never cleared by SO_ERROR
+	// reads): Linux reports the failed state on every poll
+	// until the socket is reconnected or closed, and clearing
+	// on a guest SO_ERROR read would hide ERR from a later
+	// poll on a non-blocking socket whose error was never
+	// consumed by the sentry.
+	//
+	// +checkatomic
+	pendingErr atomicbitops.Int32
 
 	// listenBacklog is the backlog passed to the most recent listen(2).
 	//
@@ -338,7 +371,7 @@ func (p *socketProvider) Socket(t *kernel.Task, stypeflags linux.SockType, proto
 	// Conservatively ignore all flags specified by the application and add
 	// SOCK_NONBLOCK since socketOperations requires it.
 	st := int(stype) | hostunix.SOCK_NONBLOCK | hostunix.SOCK_CLOEXEC
-	fd, err := hostunix.Socket(p.family, st, protocol)
+	fd, err := hostunix.Socket(hostFamily(p.family), st, protocol)
 	if err != nil {
 		return nil, syserr.FromError(err)
 	}
@@ -356,7 +389,15 @@ func (s *Socket) Readiness(mask waiter.EventMask) waiter.EventMask {
 	if s.fd < 0 {
 		return waiter.EventHUp | waiter.EventErr | waiter.EventRdHUp
 	}
-	return fdnotifier.NonBlockingPoll(int32(s.fd), mask)
+	r := fdnotifier.NonBlockingPoll(int32(s.fd), mask)
+	if runtime.GOOS == "hurd" && s.pendingErr.Load() != 0 {
+		// Present the Linux post-failure shape (see
+		// pendingErr) while the stash is set. Queue wakeup
+		// is delivered at stash time in Connect; a blocked
+		// poll re-checks Readiness here.
+		r |= waiter.EventErr | waiter.EventOut | waiter.EventHUp
+	}
+	return r
 }
 
 // EventRegister implements waiter.Waitable.EventRegister.
@@ -449,10 +490,10 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 	// (SO_ERROR is zero) or unsuccessfully (SO_ERROR is one of the usual error
 	// codes listed here, explaining the reason for the failure)." - connect(2)
 	writableMask := waiter.WritableEvents
-	e, ch := waiter.NewChannelEntry(writableMask)
+	e, ch := waiter.NewChannelEntry(writableMask | waiter.EventErr | waiter.EventHUp)
 	s.eventRegisterTransient(&e)
 	defer s.eventUnregisterTransient(&e)
-	if s.Readiness(writableMask)&writableMask == 0 {
+	if s.Readiness(writableMask|waiter.EventErr|waiter.EventHUp)&(writableMask|waiter.EventErr|waiter.EventHUp) == 0 {
 		if err := t.Block(ch); err != nil {
 			return syserr.FromError(err)
 		}
@@ -463,6 +504,16 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 		return syserr.FromError(err)
 	}
 	if val != 0 {
+		if runtime.GOOS == "hurd" {
+			// Stash for readiness (see pendingErr) and
+			// notify now: host poll will report POLLOUT
+			// only from here on, so a later POLLERR
+			// waiter needs the synthesized wakeup queued
+			// before it blocks. val is a Hurd Mach-coded
+			// errno; readiness only needs non-zero.
+			s.pendingErr.Store(int32(val))
+			s.queue.Notify(waiter.EventErr | waiter.EventOut | waiter.EventHUp)
+		}
 		return syserr.FromError(hostunix.Errno(uintptr(val)))
 	}
 
@@ -631,7 +682,12 @@ const allowedRecvMsgFlags = hostunix.MSG_CTRUNC |
 	hostunix.MSG_OOB |
 	hostunix.MSG_PEEK |
 	hostunix.MSG_TRUNC |
-	hostunix.MSG_WAITALL
+	hostunix.MSG_WAITALL |
+	linux.MSG_CTRUNC |
+	linux.MSG_DONTWAIT |
+	linux.MSG_PEEK |
+	linux.MSG_TRUNC |
+	linux.MSG_WAITALL
 
 // RecvMsg implements socket.Socket.RecvMsg.
 //
@@ -817,12 +873,23 @@ func parseUnixControlMessages(unixControlMessages []hostunix.SocketControlMessag
 	return controlMessages
 }
 
+// allowedSendMsgFlags lists hostunix flag bits accepted from
+// the syscall layer. The syscall layer passes guest (Linux)
+// flag numbers, which coincide with hostunix numbers on Linux
+// but differ on Hurd (e.g. MSG_DONTWAIT 0x40 vs 0x10000), so
+// Linux bits are included as well: validation here is about
+// rejecting unknown guest flags, and hostunix trap/sendmsg
+// translation maps the guest bits for the host call.
 const allowedSendMsgFlags = hostunix.MSG_DONTWAIT |
 	hostunix.MSG_EOR |
 	hostunix.MSG_FASTOPEN |
 	hostunix.MSG_MORE |
 	hostunix.MSG_NOSIGNAL |
-	hostunix.MSG_OOB
+	hostunix.MSG_OOB |
+	linux.MSG_DONTWAIT |
+	linux.MSG_EOR |
+	linux.MSG_NOSIGNAL |
+	linux.MSG_OOB
 
 // SendMsg implements socket.Socket.SendMsg.
 //

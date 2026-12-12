@@ -423,19 +423,27 @@ func (to *SendReceiveTimeout) SendTimeout() int64 {
 // ignored.
 func UnmarshalSockAddr(family int, data []byte) linux.SockAddr {
 	var addr linux.SockAddr
-	switch family {
-	case hostunix.AF_INET:
-		addr = &linux.SockAddrInet{}
-	case hostunix.AF_INET6:
+	// Callers pass either the host family (hostinet sockets
+	// created via hostunix.Socket) or the Linux guest family
+	// (socketProvider.family); the numbers differ only for
+	// AF_INET6 on Hurd (26 vs 10). An if-chain (not a switch
+	// with both constants) avoids a duplicate-case error on
+	// Linux where both constants are 10.
+	if family == hostunix.AF_INET6 || family == linux.AF_INET6 {
 		addr = &linux.SockAddrInet6{}
-	case hostunix.AF_UNIX:
-		addr = &linux.SockAddrUnix{}
-	case hostunix.AF_NETLINK:
-		addr = &linux.SockAddrNetlink{}
-	case hostunix.AF_PACKET:
-		addr = &linux.SockAddrLink{}
-	default:
-		panic(fmt.Sprintf("Unsupported socket family %v", family))
+	} else {
+		switch family {
+		case hostunix.AF_INET:
+			addr = &linux.SockAddrInet{}
+		case hostunix.AF_UNIX:
+			addr = &linux.SockAddrUnix{}
+		case hostunix.AF_NETLINK:
+			addr = &linux.SockAddrNetlink{}
+		case hostunix.AF_PACKET:
+			addr = &linux.SockAddrLink{}
+		default:
+			panic(fmt.Sprintf("Unsupported socket family %v", family))
+		}
 	}
 	if size := addr.SizeBytes(); len(data) < size {
 		padded := make([]byte, size)

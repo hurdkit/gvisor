@@ -207,6 +207,17 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level, name int, optValAddr hostarch
 	if err != nil {
 		return nil, syserr.FromError(err)
 	}
+	if level == linux.SOL_SOCKET && name == linux.SO_ERROR && len(opt) >= 4 {
+		// SO_ERROR is guest-visible: the host value is a
+		// host errno (Hurd Mach-coded), so translate to the
+		// Linux number, matching the fd<0 arm above. Zero
+		// (no pending error) stays zero: FromHost(0) panics.
+		// On Linux hosts the translation is the identity.
+		if hostVal := hostarch.ByteOrder.Uint32(opt[:4]); hostVal != 0 {
+			le := syserr.FromError(hostunix.Errno(uintptr(hostVal))).ToLinux()
+			hostarch.ByteOrder.PutUint32(opt[:4], uint32(le))
+		}
+	}
 	opt = postGetSockOpt(t, level, name, opt)
 	// If option allows a smaller buffer, truncate it to desired size.
 	if uint64(optLen) < sockOpt.Size {

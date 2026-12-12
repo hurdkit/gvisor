@@ -143,3 +143,64 @@ func TestHurdPauseResume(t *testing.T) {
 		t.Fatal("no notification after Resume")
 	}
 }
+
+// TestHurdRefusedConnectReadiness verifies that a refused
+// non-blocking connect reports POLLERR readiness to a
+// POLLOUT-only waiter. Linux poll reports POLLERR regardless
+// of requested events; Hurd poll only reports requested bits,
+// so the Hurd notifier must expand its interest set or
+// hostinet Connect blocks forever on t.Block(ch).
+func TestHurdRefusedConnectReadiness(t *testing.T) {
+	srv, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(srv)
+	addr := &syscall.SockaddrInet4{Port: 0}
+	copy(addr.Addr[:], []byte{127, 0, 0, 1})
+	if err := syscall.Bind(srv, addr); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := syscall.Getsockname(srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := bound.(*syscall.SockaddrInet4).Port
+
+	cli, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(cli)
+	peer := &syscall.SockaddrInet4{Port: port}
+	copy(peer.Addr[:], []byte{127, 0, 0, 1})
+	if err := syscall.Connect(cli, peer); err != syscall.EINPROGRESS {
+		t.Fatalf("Connect = %v, want EINPROGRESS", err)
+	}
+	// POLLOUT-only readiness must surface the error completion.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mask := NonBlockingPoll(int32(cli), waiter.WritableEvents)
+		if mask&waiter.EventErr != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("NonBlockingPoll(Writable) = %v, want EventErr (refused connect never reported ready)", mask)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The waiter path (used by hostinet Connect t.Block) must wake too.
+	var queue waiter.Queue
+	entry, ch := waiter.NewChannelEntry(waiter.WritableEvents | waiter.EventErr)
+	queue.EventRegister(&entry)
+	defer queue.EventUnregister(&entry)
+	if err := AddFD(int32(cli), &queue); err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveFD(int32(cli))
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no waiter notification for refused connect")
+	}
+}

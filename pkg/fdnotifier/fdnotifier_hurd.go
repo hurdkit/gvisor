@@ -117,7 +117,16 @@ func (n *notifier) waitAndNotify() error {
 		cfds := make([]C.struct_pollfd, len(ents))
 		for i, e := range ents {
 			cfds[i].fd = C.int(e.fd)
-			cfds[i].events = C.short(e.mask.ToLinux())
+			// Always observe POLLERR/POLLHUP (see
+			// NonBlockingPoll): Hurd poll does not report them
+			// unless requested, but Linux poll always does.
+			// Hurd poll also gates POLLERR behind a POLLIN or
+			// POLLOUT request: a refused connect polled with
+			// ERR|HUP only never reports, while including
+			// POLLOUT surfaces POLLERR (verified in-guest).
+			// Queue.Notify masks to each entry's mask, so the
+			// extra interest bits cause no spurious wakeups.
+			cfds[i].events = C.short(e.mask.ToLinux() | 0x1f) // POLLIN|POLLOUT|POLLERR|POLLHUP
 		}
 		var cerr C.int
 		// Short timeout so membership changes are picked up promptly.
@@ -195,7 +204,20 @@ func sleep10ms() {
 func NonBlockingPoll(fd int32, mask waiter.EventMask) waiter.EventMask {
 	var one C.struct_pollfd
 	one.fd = C.int(fd)
-	one.events = C.short(mask.ToLinux())
+	// Linux poll reports POLLERR/POLLHUP regardless of the
+	// requested events, and ppoll returns them in revents even
+	// when the caller asked only for writability. Hurd poll
+	// only reports error/hup bits that were requested, and
+	// only surfaces POLLERR when POLLIN or POLLOUT is also
+	// requested (verified in-guest: ERR|HUP alone never
+	// reports a refused connect, ERR|HUP|OUT does). Expand
+	// the interest set accordingly: a refused non-blocking
+	// connect completes with POLLERR and no POLLOUT, and
+	// waiters that asked only for POLLOUT (or only for
+	// POLLERR) must still observe completion. Callers gate
+	// on the returned mask intersection, so extra interest
+	// bits do not cause spurious readiness.
+	one.events = C.short(mask.ToLinux() | 0x1f) // POLLIN|POLLOUT|POLLERR|POLLHUP
 	var cerr C.int
 	n := C.fdnotifier_poll(&one, 1, 0, &cerr)
 	if n < 0 {
@@ -205,5 +227,11 @@ func NonBlockingPoll(fd int32, mask waiter.EventMask) waiter.EventMask {
 	if n == 0 {
 		return 0
 	}
-	return waiter.EventMaskFromLinux(uint32(one.revents))
+	// Expanded interest bits (POLLIN|POLLOUT) must not leak
+	// into the result: an empty pipe is writable, and a
+	// POLLIN-only caller would otherwise see spurious
+	// readiness. Linux ppoll revents can still contain
+	// ERR/HUP/NVAL beyond the request, so keep those.
+	got := waiter.EventMaskFromLinux(uint32(one.revents))
+	return got & (mask | waiter.EventErr | waiter.EventHUp)
 }

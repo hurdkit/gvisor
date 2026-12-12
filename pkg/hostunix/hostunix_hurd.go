@@ -1132,6 +1132,14 @@ func socknameTrap(fd int, addrPtr unsafe.Pointer, lenPtr *uint32, peer bool) (ui
 	return 0, 0, 0
 }
 
+// Linux wire family numbers for trap sockaddr conversion. Guest
+// ABI uses Linux numbering; Hurd host numbering differs for
+// AF_INET6 (26).
+const (
+	linuxAFINET6 = 10
+	linuxAFUNIX  = 1
+)
+
 // sockaddrToWire marshals a parsed Sockaddr into Linux-layout wire
 // bytes (sin_family uint16 LE, sin_port BE) in buf, returning the
 // byte count. See socknameTrap for the layout rationale.
@@ -1152,7 +1160,9 @@ func sockaddrToWire(sa Sockaddr, buf []byte) (int, error) {
 		if len(buf) < 28 {
 			return 0, EINVAL
 		}
-		buf[0], buf[1] = byte(AF_INET6), byte(AF_INET6>>8)
+		// Wire family is the Linux number, not the Hurd
+		// host number: trap callers marshal guest ABI.
+		buf[0], buf[1] = byte(linuxAFINET6), byte(linuxAFINET6>>8)
 		buf[2], buf[3] = byte(s.Port>>8), byte(s.Port)
 		for i := 4; i < 24; i++ {
 			buf[i] = 0
@@ -1181,7 +1191,7 @@ func wireToSockaddr(b []byte) (Sockaddr, error) {
 		sa := &SockaddrInet4{Port: int(b[2])<<8 | int(b[3])}
 		copy(sa.Addr[:], b[4:8])
 		return sa, nil
-	case AF_INET6:
+	case linuxAFINET6: // Linux AF_INET6 (Hurd host number is 26)
 		if len(b) < 28 {
 			return nil, EINVAL
 		}
