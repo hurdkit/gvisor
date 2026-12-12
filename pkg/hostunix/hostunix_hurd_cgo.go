@@ -925,6 +925,43 @@ func ioctlIfreq(req uint32, buf []byte) error {
 	return nil
 }
 
+// InterfaceInfo is the per-interface MTU and hardware
+// address from the libc SIOCGIFMTU/SIOCGIFHWADDR ioctls.
+// HWAddr holds the raw L2 address bytes (6 for Ethernet).
+type InterfaceInfo struct {
+	MTU    uint32
+	HWAddr []byte
+}
+
+// GetInterfaceInfo queries MTU and hardware address for
+// the named interface via libc ioctls (glibc translates
+// to iioctl_siocgifmtu/iioctl_siocgifhwaddr RPCs). The
+// Hurd hwaddr wire form is BSD sockaddr: union[0]=len(6),
+// union[1]=ARPHRD type, address at union[2:8]; the type
+// byte is dropped here (callers already know DeviceType).
+func GetInterfaceInfo(name string) (InterfaceInfo, error) {
+	var info InterfaceInfo
+	buf := make([]byte, 40)
+	copy(buf[:16], name)
+	if err := ioctlIfreq(hurdSIOCGIFMTU, buf); err != nil {
+		return info, err
+	}
+	info.MTU = uint32(buf[16]) | uint32(buf[17])<<8 | uint32(buf[18])<<16 | uint32(buf[19])<<24
+	for i := range buf[16:40] {
+		buf[16+i] = 0
+	}
+	copy(buf[:16], name)
+	if err := ioctlIfreq(hurdSIOCGIFHWADDR, buf); err != nil {
+		return info, nil
+	}
+	addrLen := int(buf[16])
+	if addrLen > 6 {
+		addrLen = 6
+	}
+	info.HWAddr = append(info.HWAddr, buf[18:18+addrLen]...)
+	return info, nil
+}
+
 // IfNameIndex pairs interface indexes with names via libc
 // if_nameindex. Hurd names the Ethernet device by its
 // translator path (/dev/vnet0), unlike Linux.

@@ -751,6 +751,18 @@ type InterfaceGateway struct {
 // GetGateways is unused on Linux (netlink enumeration).
 func GetGateways() ([]InterfaceGateway, error) { return nil, ENOSYS }
 
+// InterfaceInfo mirrors the Hurd twin in
+// hostunix_hurd_cgo.go. Unused on Linux.
+type InterfaceInfo struct {
+	MTU    uint32
+	HWAddr []byte
+}
+
+// GetInterfaceInfo is unused on Linux (netlink enumeration).
+func GetInterfaceInfo(name string) (InterfaceInfo, error) {
+	return InterfaceInfo{}, ENOSYS
+}
+
 // Getifaddrs is unused on Linux (netlink enumeration); see IfAddr.
 func Getifaddrs() ([]IfAddr, error) { return nil, ENOSYS }
 

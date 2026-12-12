@@ -113,10 +113,21 @@ func getInterfaces() (map[int32]inet.Interface, error) {
 	}
 	ifs := make(map[int32]inet.Interface, len(byName))
 	for idx, name := range byName {
-		ifs[idx] = inet.Interface{
+		iface := inet.Interface{
 			Name:       name,
 			DeviceType: linux.ARPHRD_ETHER,
 		}
+		// MTU and hardware address have no getifaddrs
+		// substrate; query them via the libc ioctls
+		// (iioctl RPCs). Failure degrades to zero
+		// MTU/no address rather than failing the
+		// whole enumeration, matching the tolerant
+		// Configure posture for hostnet.
+		if info, ierr := hostunix.GetInterfaceInfo(name); ierr == nil {
+			iface.MTU = info.MTU
+			iface.Addr = info.HWAddr
+		}
+		ifs[idx] = iface
 	}
 	for _, ent := range addrs {
 		idx, ok := idxByName[ent.Name]
