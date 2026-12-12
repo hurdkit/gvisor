@@ -712,8 +712,10 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 		// Hostinet passes guest cmd numbers. TIOCINQ (0x541b) maps
 		// to Hurd FIONREAD via IoctlFionread (verified on pipes/TCP;
 		// SEQPACKET pflocal returns ENOTTY there as on Linux paths
-		// that tolerate it). TIOCOUTQ and SIOC* interface cmds have
-		// no Hurd substrate (ENOTTY verified in guest) and fail
+		// that tolerate it). SIOCGIFINDEX/SIOCGIFNAME map to libc
+		// if_nameindex enumeration (Hurd has the substrate; the
+		// SIOCGIF* ioctls themselves are ENOTTY). Other SIOC*
+		// interface cmds and TIOCOUTQ have no substrate and fail
 		// loudly as ENOTTY rather than ENOSYS.
 		switch a2 {
 		case 0x541b: // TIOCINQ
@@ -725,6 +727,44 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				return 0, 0, errnoOf(err)
 			}
 			*(*uint32)(unsafe.Pointer(a3)) = v
+			return 0, 0, 0
+		case 0x8933: // SIOCGIFINDEX
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			ifr := unsafe.Slice((*byte)(unsafe.Pointer(a3)), 40)
+			name := string(bytes.TrimRight(ifr[:16], "\x00"))
+			_, byName, err := IfNameIndex()
+			if err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			idx, ok := byName[name]
+			if !ok {
+				return 0, 0, ENODEV
+			}
+			// ifr_ifindex is the int at offset 16.
+			for i := range 4 {
+				ifr[16+i] = byte(uint32(idx) >> (8 * i))
+			}
+			return 0, 0, 0
+		case 0x8910: // SIOCGIFNAME
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			ifr := unsafe.Slice((*byte)(unsafe.Pointer(a3)), 40)
+			idx := int32(uint32(ifr[16]) | uint32(ifr[17])<<8 | uint32(ifr[18])<<16 | uint32(ifr[19])<<24)
+			byIndex, _, err := IfNameIndex()
+			if err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			name, ok := byIndex[idx]
+			if !ok {
+				return 0, 0, ENODEV
+			}
+			for i := range ifr[:16] {
+				ifr[i] = 0
+			}
+			copy(ifr[:16], name)
 			return 0, 0, 0
 		default:
 			return 0, 0, ENOTTY

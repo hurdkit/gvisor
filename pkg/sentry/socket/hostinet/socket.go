@@ -172,12 +172,10 @@ type Socket struct {
 	// plain POLLOUT. Linux keeps POLLERR|POLLHUP ready after a
 	// failed blocking connect (SO_ERROR already reads 0), so
 	// readiness synthesizes ERR|HUP while pendingErr is set.
-	// The stash is permanent (never cleared by SO_ERROR
-	// reads): Linux reports the failed state on every poll
-	// until the socket is reconnected or closed, and clearing
-	// on a guest SO_ERROR read would hide ERR from a later
-	// poll on a non-blocking socket whose error was never
-	// consumed by the sentry.
+	// The stash is never cleared by SO_ERROR reads (that hid
+	// ERR from later polls on non-blocking sockets); it is
+	// cleared by a successful (re)connect, matching Linux
+	// clearing socket error state on connect.
 	//
 	// +checkatomic
 	pendingErr atomicbitops.Int32
@@ -471,6 +469,9 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 
 	_, _, errno := hostunix.Syscall(hostunix.SYS_CONNECT, uintptr(s.fd), uintptr(firstBytePtr(sockaddr)), uintptr(len(sockaddr)))
 	if errno == 0 {
+		// A successful (re)connect clears any stashed
+		// failed-connect readiness (see pendingErr).
+		s.pendingErr.Store(0)
 		return nil
 	}
 	// The host socket is always non-blocking, so we expect connect to
@@ -532,6 +533,7 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 	if errno != 0 && errno != hostunix.EALREADY {
 		return syserr.FromError(translateIOSyscallError(errno))
 	}
+	s.pendingErr.Store(0)
 	return nil
 }
 
