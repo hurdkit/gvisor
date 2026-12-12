@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,19 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// skipIfPauseBinaryNative skips tests that create a sandbox: the
+// pause process (/bin/sleep) and /bin/sh exec targets come from
+// host /bin mounts, which are Hurd-native on Hurd and cannot load
+// under machtrap. Mirrors sandboxexec/sandbox's helper.
+func skipIfPauseBinaryNative(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "hurd" {
+		t.Skip("sandbox pause/exec binaries are Hurd-native on Hurd")
+	}
+}
+
 func TestProcessDocuments_BasicTransform(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	inDir := t.TempDir()
@@ -97,6 +110,7 @@ func TestProcessDocuments_TimeoutEnforcement(t *testing.T) {
 }
 
 func TestProcessDocuments_NetworkModes(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +152,7 @@ func TestProcessDocuments_NetworkModes(t *testing.T) {
 }
 
 func TestProcessDocuments_SnapshotRestore(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	snapDir := t.TempDir()
@@ -199,6 +214,7 @@ func TestProcessDocuments_ReadOnlyEnforcement(t *testing.T) {
 }
 
 func TestProcessDocuments_WorkingDir(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	inDir := t.TempDir()
@@ -231,6 +247,7 @@ func TestProcessDocuments_WorkingDir(t *testing.T) {
 }
 
 func TestProcessDocuments_ExitCodeFailure(t *testing.T) {
+	skipIfPauseBinaryNative(t)
 	ctx := context.Background()
 
 	cfg := ProcessConfig{
