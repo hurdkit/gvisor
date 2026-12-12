@@ -18,25 +18,25 @@ import (
 	"os"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 )
 
 func TestRestoreListenersContinuesAfterFailure(t *testing.T) {
 	// Socket 1: Will fail to restore because we keep the host socket open,
 	// causing EADDRINUSE during bind.
-	fd1, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.IPPROTO_TCP)
+	fd1, err := hostunix.Socket(hostunix.AF_INET, hostunix.SOCK_STREAM|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, hostunix.IPPROTO_TCP)
 	if err != nil {
 		t.Fatalf("Socket: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = unix.Close(fd1)
+		_ = hostunix.Close(fd1)
 	})
-	if err := unix.Bind(fd1, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+	if err := hostunix.Bind(fd1, &hostunix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	if err := unix.Listen(fd1, 1); err != nil {
+	if err := hostunix.Listen(fd1, 1); err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
 	addr1, err := getsockname(fd1)
@@ -45,9 +45,9 @@ func TestRestoreListenersContinuesAfterFailure(t *testing.T) {
 	}
 
 	s1 := &Socket{
-		family:   unix.AF_INET,
+		family:   hostunix.AF_INET,
 		stype:    linux.SOCK_STREAM,
-		protocol: unix.IPPROTO_TCP,
+		protocol: hostunix.IPPROTO_TCP,
 		fd:       -1,
 		savedListener: &listenerState{
 			addr:    addr1,
@@ -57,23 +57,23 @@ func TestRestoreListenersContinuesAfterFailure(t *testing.T) {
 
 	// Socket 2: Will succeed to restore because we close the host socket
 	// before restore, freeing the port.
-	fd2, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.IPPROTO_TCP)
+	fd2, err := hostunix.Socket(hostunix.AF_INET, hostunix.SOCK_STREAM|hostunix.SOCK_NONBLOCK|hostunix.SOCK_CLOEXEC, hostunix.IPPROTO_TCP)
 	if err != nil {
 		t.Fatalf("Socket: %v", err)
 	}
-	if err := unix.Bind(fd2, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: 0}); err != nil {
+	if err := hostunix.Bind(fd2, &hostunix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: 0}); err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
 	addr2, err := getsockname(fd2)
 	if err != nil {
 		t.Fatalf("getsockname: %v", err)
 	}
-	_ = unix.Close(fd2)
+	_ = hostunix.Close(fd2)
 
 	s2 := &Socket{
-		family:   unix.AF_INET,
+		family:   hostunix.AF_INET,
 		stype:    linux.SOCK_STREAM,
-		protocol: unix.IPPROTO_TCP,
+		protocol: hostunix.IPPROTO_TCP,
 		fd:       -1,
 		savedListener: &listenerState{
 			addr:    addr2,
@@ -89,7 +89,7 @@ func TestRestoreListenersContinuesAfterFailure(t *testing.T) {
 	// Socket 1 should have failed.
 	if s1.fd != -1 {
 		t.Errorf("s1.fd after failed restore: got %d, want -1", s1.fd)
-		_ = unix.Close(s1.fd)
+		_ = hostunix.Close(s1.fd)
 	}
 	if s1.savedListener != nil {
 		t.Errorf("s1.savedListener after failed restore: got %+v, want nil", s1.savedListener)
@@ -99,7 +99,7 @@ func TestRestoreListenersContinuesAfterFailure(t *testing.T) {
 	if s2.fd == -1 {
 		t.Errorf("s2.fd after successful restore: got -1, want valid fd")
 	} else {
-		_ = unix.Close(s2.fd)
+		_ = hostunix.Close(s2.fd)
 	}
 	if s2.savedListener != nil {
 		t.Errorf("s2.savedListener after successful restore: got %+v, want nil", s2.savedListener)
@@ -172,7 +172,7 @@ func TestResetConfigTransfersHostState(t *testing.T) {
 		t.Errorf("allowedSocketTypes len (no raw): got %d, want %d", got, wantAllowedLen2)
 	}
 	for _, allowed := range restored2.allowedSocketTypes {
-		if allowed.Type == unix.SOCK_RAW {
+		if allowed.Type == hostunix.SOCK_RAW {
 			t.Errorf("raw socket allowed when allowRawSockets is false: %+v", allowed)
 		}
 	}

@@ -659,6 +659,28 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			return 0, 0, errnoOf(err)
 		}
 		return 0, 0, 0
+	case SYS_GETSOCKNAME:
+		return socknameTrap(int(a1), unsafe.Pointer(a2), (*uint32)(unsafe.Pointer(a3)), false)
+	case SYS_GETPEERNAME:
+		return socknameTrap(int(a1), unsafe.Pointer(a2), (*uint32)(unsafe.Pointer(a3)), true)
+	case SYS_BIND:
+		sa, err := wireToSockaddr(unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3)))
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		if err := Bind(int(a1), sa); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
+	case SYS_CONNECT:
+		sa, err := wireToSockaddr(unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3)))
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		if err := Connect(int(a1), sa); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
 	}
 	return 0, 0, ENOSYS
 }
@@ -688,6 +710,100 @@ func RawSyscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 
 func RawSyscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, Errno) {
 	return Syscall6(trap, a1, a2, a3, a4, a5, a6)
+}
+
+// socknameTrap emulates getsockname/getpeername traps over the named
+// wrappers. The returned wire bytes are Linux-layout sockaddr (family
+// uint16 LE), matching what raw-trap callers (hostinet) expect; the
+// named wrappers parse Hurd-layout replies themselves. Families the
+// stdlib parser mishandles (AF_UNIX empty name) fail loudly rather
+// than returning corrupt bytes.
+func socknameTrap(fd int, addrPtr unsafe.Pointer, lenPtr *uint32, peer bool) (uintptr, uintptr, Errno) {
+	if addrPtr == nil || lenPtr == nil {
+		return 0, 0, EFAULT
+	}
+	var sa Sockaddr
+	var err error
+	if peer {
+		sa, err = Getpeername(fd)
+	} else {
+		sa, err = Getsockname(fd)
+	}
+	if err != nil {
+		return 0, 0, errnoOf(err)
+	}
+	buf := unsafe.Slice((*byte)(addrPtr), int(*lenPtr))
+	n, werr := sockaddrToWire(sa, buf)
+	if werr != nil {
+		return 0, 0, errnoOf(werr)
+	}
+	*lenPtr = uint32(n)
+	return 0, 0, 0
+}
+
+// sockaddrToWire marshals a parsed Sockaddr into Linux-layout wire
+// bytes (sin_family uint16 LE, sin_port BE) in buf, returning the
+// byte count. See socknameTrap for the layout rationale.
+func sockaddrToWire(sa Sockaddr, buf []byte) (int, error) {
+	switch s := sa.(type) {
+	case *SockaddrInet4:
+		if len(buf) < 16 {
+			return 0, EINVAL
+		}
+		buf[0], buf[1] = byte(AF_INET), byte(AF_INET>>8)
+		buf[2], buf[3] = byte(s.Port>>8), byte(s.Port)
+		copy(buf[4:8], s.Addr[:])
+		for i := 8; i < 16; i++ {
+			buf[i] = 0
+		}
+		return 16, nil
+	case *SockaddrInet6:
+		if len(buf) < 28 {
+			return 0, EINVAL
+		}
+		buf[0], buf[1] = byte(AF_INET6), byte(AF_INET6>>8)
+		buf[2], buf[3] = byte(s.Port>>8), byte(s.Port)
+		for i := 4; i < 24; i++ {
+			buf[i] = 0
+		}
+		copy(buf[8:24], s.Addr[:])
+		buf[24], buf[25], buf[26], buf[27] = byte(s.ZoneId), byte(s.ZoneId>>8), byte(s.ZoneId>>16), byte(s.ZoneId>>24)
+		return 28, nil
+	default:
+		return 0, EAFNOSUPPORT
+	}
+}
+
+// wireToSockaddr parses Linux-layout wire sockaddr bytes (as passed
+// by raw-trap bind/connect callers) into a parsed Sockaddr for the
+// named wrappers. AF_UNIX names are taken verbatim past the family.
+func wireToSockaddr(b []byte) (Sockaddr, error) {
+	if len(b) < 2 {
+		return nil, EINVAL
+	}
+	family := int(b[0]) | int(b[1])<<8
+	switch family {
+	case AF_INET:
+		if len(b) < 16 {
+			return nil, EINVAL
+		}
+		sa := &SockaddrInet4{Port: int(b[2])<<8 | int(b[3])}
+		copy(sa.Addr[:], b[4:8])
+		return sa, nil
+	case AF_INET6:
+		if len(b) < 28 {
+			return nil, EINVAL
+		}
+		sa := &SockaddrInet6{Port: int(b[2])<<8 | int(b[3])}
+		copy(sa.Addr[:], b[8:24])
+		sa.ZoneId = uint32(b[24]) | uint32(b[25])<<8 | uint32(b[26])<<16 | uint32(b[27])<<24
+		return sa, nil
+	case AF_UNIX:
+		name := string(bytes.TrimRight(b[2:], "\x00"))
+		return &SockaddrUnix{Name: name}, nil
+	default:
+		return nil, EAFNOSUPPORT
+	}
 }
 
 func errnoOf(err error) Errno {
