@@ -287,13 +287,25 @@ func (ex *Exec) execChildAndWait(waitStatus *hostunix.WaitStatus) subcommands.Ex
 		pidFileArg = "--pid-file=" + pidFile
 	}
 
-	for _, a := range os.Args[1:] {
-		if !strings.Contains(a, "detach") {
-			if a == ex.Name() && pidFileArg != "" {
-				args = append(args, a, pidFileArg)
-			} else {
-				args = append(args, a)
-			}
+	for i, a := range os.Args[1:] {
+		if strings.Contains(a, "detach") {
+			continue
+		}
+		// The child inherits the console replica created below as its
+		// stdio, so it must not create a second PTY pair from the same
+		// console socket: the caller only receives the master from the
+		// first connection, and a second pair would silently disconnect
+		// the execd process's stdio from the caller's terminal.
+		if a == "--console-socket" || strings.HasPrefix(a, "--console-socket=") {
+			continue
+		}
+		if i > 0 && os.Args[1:][i-1] == "--console-socket" {
+			continue
+		}
+		if a == ex.Name() && pidFileArg != "" {
+			args = append(args, a, pidFileArg)
+		} else {
+			args = append(args, a)
 		}
 	}
 
