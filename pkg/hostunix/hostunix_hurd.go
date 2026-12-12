@@ -439,9 +439,10 @@ const (
 // encodings from <net/if.h>, distinct from the Linux guest
 // numbers the SYS_IOCTL trap receives.
 const (
-	hurdSIOCGIFMTU    = 0xc88041b3
-	hurdSIOCGIFHWADDR = 0xc08401a7
-	hurdSIOCGIFMETRIC = 0xc00441b5
+	hurdSIOCGIFMTU     = 0xc88041b3
+	hurdSIOCGIFHWADDR  = 0xc08401a7
+	hurdSIOCGIFMETRIC  = 0xc00441b5
+	hurdSIOCGIFDSTADDR = 0xc08401a2
 )
 
 // Syscall numbers: Hurd has no trap numbers. These exist only so
@@ -904,7 +905,7 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				return 0, 0, 0
 			}
 			return 0, 0, ENODEV
-		case 0x8921, 0x8927, 0x891d: // SIOCGIFMTU/HWADDR/METRIC
+		case 0x8921, 0x8927, 0x891d, 0x8917: // SIOCGIFMTU/HWADDR/METRIC/DSTADDR
 			// Libc ioctl substrate (glibc translates to
 			// iioctl_siocgif* RPCs; raw Linux numbers are
 			// ENOTTY on Hurd). The sentry buffer is a
@@ -920,10 +921,16 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			// while Linux wants family=ARPHRD_*
 			// uint16 at union[0:2] then the address.
 			// Translate by shifting the type into
-			// the family slot. TXQLEN (0x8942) has
-			// no Hurd request (ENOTTY natively) and
-			// no netstack value (TODO upstream), so
-			// it keeps failing loudly below.
+			// the family slot. DSTADDR returns a
+			// Hurd sockaddr (sin_len, family) needing
+			// the same [len,family] to Linux
+			// [family,0] slot fix as ADDR, with the
+			// address already at union[4:8] in both
+			// layouts (rest of union zeroed).
+			// TXQLEN (0x8942) has no Hurd request
+			// (ENOTTY natively, no iioctl routine)
+			// and no netstack value (TODO upstream),
+			// so it keeps failing loudly below.
 			if a3 == 0 {
 				return 0, 0, EFAULT
 			}
@@ -936,6 +943,8 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				req = hurdSIOCGIFHWADDR
 			case 0x891d: // SIOCGIFMETRIC
 				req = hurdSIOCGIFMETRIC
+			case 0x8917: // SIOCGIFDSTADDR
+				req = hurdSIOCGIFDSTADDR
 			}
 			if err := ioctlIfreq(req, ifr); err != nil {
 				return 0, 0, errnoOf(err)
@@ -954,6 +963,17 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				}
 				ifr[16] = save[1]
 				copy(ifr[18:24], save[2:8])
+			}
+			if a2 == 0x8917 { // SIOCGIFDSTADDR: Hurd [len, family, port(2), addr] to Linux [family, 0, addr]
+				var save [8]byte
+				copy(save[:], ifr[16:24])
+				for i := range ifr[16:40] {
+					ifr[16+i] = 0
+				}
+				ifr[16] = save[1]
+				ifr[17] = save[2]
+				ifr[18] = save[3]
+				copy(ifr[20:24], save[4:8])
 			}
 			return 0, 0, 0
 		default:
@@ -2805,6 +2825,7 @@ const (
 	PR_SET_VMA_ANON_NAME    = 0x0
 	SIOCGIFCONF             = 0x8912
 	SIOCGIFFLAGS            = 0x8913
+	SIOCGIFDSTADDR          = 0x8917
 	SIOCGIFHWADDR           = 0x8927
 	SIOCGIFINDEX            = 0x8933
 	SIOCGIFMETRIC           = 0x891d

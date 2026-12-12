@@ -68,6 +68,7 @@ func ioctl(ctx context.Context, fd int, io usermem.IO, sysno uintptr, args arch.
 		return 0, err
 	case linux.SIOCGIFADDR,
 		linux.SIOCGIFBRDADDR,
+		linux.SIOCGIFDSTADDR,
 		linux.SIOCGIFFLAGS,
 		linux.SIOCGIFHWADDR,
 		linux.SIOCGIFINDEX,

@@ -1416,6 +1416,7 @@ const (
 	SIOCETHTOOL              = 0x8946
 	SIOCGIFCONF              = 0x8912
 	SIOCGIFFLAGS             = 0x8913
+	SIOCGIFDSTADDR           = 0x8917
 	SIOCGIFHWADDR            = 0x8927
 	SIOCGIFINDEX             = 0x8933
 	SIOCGIFMETRIC            = 0x891d
