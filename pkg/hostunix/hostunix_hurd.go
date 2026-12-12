@@ -835,6 +835,64 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			}
 			setLen(written)
 			return 0, 0, 0
+		case 0x8915, 0x8919, 0x891b, 0x8913: // SIOCGIFADDR/BRDADDR/NETMASK/FLAGS
+			// Name-keyed queries over getifaddrs (the
+			// SIOCGIF* ioctls themselves are ENOTTY on
+			// Hurd). ADDR/NETMASK/BRDADDR take the first
+			// IPv4 address (BRDADDR computed as addr|~mask,
+			// as Linux dev_ioctl does); FLAGS takes the
+			// BSD ifa_flags bits at offset 16. Results are
+			// Linux-layout: sockaddr_in family/port/addr
+			// at offset 16 for address queries.
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			ifr := unsafe.Slice((*byte)(unsafe.Pointer(a3)), 40)
+			name := string(bytes.TrimRight(ifr[:16], "\x00"))
+			ents, err := Getifaddrs()
+			if err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			for _, e := range ents {
+				if e.Name != name {
+					continue
+				}
+				if a2 == 0x8913 { // FLAGS
+					f := e.Flags
+					for i := range ifr[16:40] {
+						ifr[16+i] = 0
+					}
+					ifr[16] = byte(f)
+					ifr[17] = byte(f >> 8)
+					return 0, 0, 0
+				}
+				if len(e.Addr) < 8 || int(e.Addr[1]) != AF_INET {
+					continue
+				}
+				// Zero the sockaddr_in area, then fill.
+				for i := range ifr[16:40] {
+					ifr[16+i] = 0
+				}
+				ifr[16] = 2 // AF_INET
+				switch a2 {
+				case 0x8915: // ADDR
+					copy(ifr[20:24], e.Addr[4:8])
+				case 0x891b: // NETMASK
+					if len(e.Netmask) >= 8 {
+						copy(ifr[20:24], e.Netmask[4:8])
+					}
+				case 0x8919: // BRDADDR: addr | ^netmask
+					for i := 0; i < 4; i++ {
+						var m byte
+						if len(e.Netmask) >= 8 {
+							m = e.Netmask[4+i]
+						}
+						ifr[20+i] = e.Addr[4+i] | (^m)
+					}
+				}
+				return 0, 0, 0
+			}
+			return 0, 0, ENODEV
 		default:
 			return 0, 0, ENOTTY
 		}

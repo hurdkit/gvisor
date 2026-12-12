@@ -66,7 +66,9 @@ func ioctl(ctx context.Context, fd int, io usermem.IO, sysno uintptr, args arch.
 		hostarch.ByteOrder.PutUint32(buf[:], uint32(val))
 		_, err := io.CopyOut(ctx, args[2].Pointer(), buf[:], usermem.IOOpts{})
 		return 0, err
-	case linux.SIOCGIFFLAGS,
+	case linux.SIOCGIFADDR,
+		linux.SIOCGIFBRDADDR,
+		linux.SIOCGIFFLAGS,
 		linux.SIOCGIFHWADDR,
 		linux.SIOCGIFINDEX,
 		linux.SIOCGIFMTU,
