@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/google/subcommands"
@@ -91,9 +90,8 @@ func TestOpenOutputTarFile_SymlinkRejected(t *testing.T) {
 }
 
 func TestOpenOutputTarFile_ProcSelfFD(t *testing.T) {
-	if runtime.GOOS == "hurd" {
-		t.Skip("Hurd has no /proc/self/fd to reopen the pre-opened file through")
-	}
+	// On Hurd openOutputTarFile dups the fd directly (no
+	// procfs); on Linux it reopens by path. Both must work.
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "proc_fd_target.tar")
 	preOpened, err := os.OpenFile(targetPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0644)

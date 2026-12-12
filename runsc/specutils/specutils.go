@@ -1310,13 +1310,26 @@ func ProductName(spec *specs.Spec) (string, error) {
 // IsProcFDPath returns true if the path is a numeric procfs/devfd magic link
 // (e.g. /proc/self/fd/3, /proc/thread-self/fd/4, /dev/fd/5).
 func IsProcFDPath(path string) bool {
+	_, ok := ProcFDNumber(path)
+	return ok
+}
+
+// ProcFDNumber extracts the numeric fd from a procfs/devfd
+// magic-link path (see IsProcFDPath). The second return is
+// false when path is not such a link. Hurd has no procfs,
+// so callers there dup the fd directly instead of opening
+// the path.
+func ProcFDNumber(path string) (int, bool) {
 	for _, prefix := range []string{"/proc/self/fd/", "/proc/thread-self/fd/", "/dev/fd/"} {
 		if suffix, ok := strings.CutPrefix(path, prefix); ok {
-			_, err := strconv.ParseUint(suffix, 10, 31)
-			return err == nil
+			n, err := strconv.ParseUint(suffix, 10, 31)
+			if err != nil {
+				return 0, false
+			}
+			return int(n), true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // AnnotationToBool parses the annotation value as a bool. On failure, it logs a warning and

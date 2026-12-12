@@ -23,6 +23,7 @@ import (
 	"html"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/google/subcommands"
@@ -35,6 +36,7 @@ import (
 	"gvisor.dev/gvisor/runsc/cmd/util"
 	"gvisor.dev/gvisor/runsc/config"
 	"gvisor.dev/gvisor/runsc/flag"
+	"gvisor.dev/gvisor/runsc/specutils"
 )
 
 // Statefile implements subcommands.Command for the "statefile" command.
@@ -98,9 +100,26 @@ func (s *Statefile) Execute(_ context.Context, f *flag.FlagSet, args ...any) sub
 		return subcommands.ExitUsageError
 	}
 
-	input, err := os.Open(f.Arg(0))
-	if err != nil {
-		return util.Errorf("error opening input: %v", err)
+	// Hurd has no procfs to reopen an inherited fd through
+	// its /proc/self/fd path (statefile tests pass the
+	// image via ExtraFiles); dup the fd directly there.
+	// Linux keeps open-by-path.
+	var input *os.File
+	if runtime.GOOS == "hurd" {
+		if n, ok := specutils.ProcFDNumber(f.Arg(0)); ok {
+			fd, err := hostunix.Dup(n)
+			if err != nil {
+				return util.Errorf("error opening input: %v", err)
+			}
+			input = os.NewFile(uintptr(fd), f.Arg(0))
+		}
+	}
+	if input == nil {
+		var err error
+		input, err = os.Open(f.Arg(0))
+		if err != nil {
+			return util.Errorf("error opening input: %v", err)
+		}
 	}
 	defer input.Close()
 	var inStat hostunix.Stat_t

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"runtime"
 
 	"github.com/google/subcommands"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -105,6 +106,29 @@ func (r *RootfsUpper) SetFlags(f *flag.FlagSet) {
 }
 
 func openOutputTarFile(path string) (*os.File, error) {
+	// Hurd has no procfs to reopen an inherited fd through
+	// its /proc/self/fd path; dup the fd directly. Linux
+	// keeps open-by-path so O_TRUNC and friends apply to
+	// the reopened description.
+	if runtime.GOOS == "hurd" {
+		if n, ok := specutils.ProcFDNumber(path); ok {
+			fd, err := hostunix.Dup(n)
+			if err != nil {
+				return nil, err
+			}
+			// Match O_WRONLY|O_TRUNC intent for the
+			// common regular-file case as closely
+			// as dup allows: truncation is not
+			// possible without reopening, and the
+			// tar writer overwrites from offset 0.
+			// The dup shares the file offset, as a
+			// proc-fd reopen would not; callers
+			// pass freshly inherited fds positioned
+			// at 0, so this is equivalent in
+			// practice.
+			return os.NewFile(uintptr(fd), path), nil
+		}
+	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	if !specutils.IsProcFDPath(path) {
 		flags |= hostunix.O_NOFOLLOW

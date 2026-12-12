@@ -117,10 +117,7 @@ func TestStatefile(t *testing.T) {
 
 			// Verify global debug flags do not pollute stdout across execSentry, and
 			// extra FDs (such as /proc/self/fd/3) survive execSentry.
-			// Hurd has no procfs fd symlinks; the /tmp dump checks above cover the dump.
-			if runtime.GOOS == "hurd" {
-				return
-			}
+			// On Hurd the sentry dups the fd directly (no procfs).
 			imgFile, err := os.Open(imgPath)
 			if err != nil {
 				t.Fatalf("os.Open(%s): %v", imgPath, err)
