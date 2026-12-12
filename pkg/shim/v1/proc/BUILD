@@ -31,6 +31,7 @@ go_library(
     deps = [
         "//pkg/atomicbitops",
         "//pkg/cleanup",
+        "//pkg/hostunix",
         "//pkg/shim/v1/extension",
         "//pkg/shim/v1/runsccmd",
         "//pkg/shim/v1/utils",

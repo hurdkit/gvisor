@@ -54,6 +54,12 @@ type Exec struct {
 	processPath     string
 	pidFile         string
 	internalPidFile string
+	// exitStatusFile, when set, receives the raw wait status of the
+	// execd process as a decimal integer before this process exits.
+	// The detached parent passes it to its child (see
+	// execChildAndWait) so a supervisor that cannot wait4 the child
+	// directly can still recover the guest exit code.
+	exitStatusFile string
 
 	// consoleSocket is the path to an AF_UNIX socket which will receive a
 	// file descriptor referencing the master end of the console's
@@ -116,6 +122,7 @@ func (ex *Exec) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&ex.processPath, "process", "", "path to the process.json")
 	f.StringVar(&ex.pidFile, "pid-file", "", "filename that the container pid will be written to")
 	f.StringVar(&ex.internalPidFile, "internal-pid-file", "", "filename that the container-internal pid will be written to")
+	f.StringVar(&ex.exitStatusFile, "exit-status-file", "", "filename that the raw wait status of the execd process will be written to as a decimal integer")
 	f.StringVar(&ex.consoleSocket, "console-socket", "", "path to an AF_UNIX socket which will receive a file descriptor referencing the master end of the console's pseudoterminal")
 	f.Var(&ex.passFDs, "pass-fd", "file descriptor passed to the container in M:N format, where M is the host and N is the guest descriptor (can be supplied multiple times)")
 	f.IntVar(&ex.execFD, "exec-fd", -1, "host file descriptor used for program execution")
@@ -266,6 +273,16 @@ func (ex *Exec) exec(conf *config.Config, c *container.Container, e *controlapi.
 		return util.Errorf("waiting on pid %d: %v", pid, err)
 	}
 	*waitStatus = ws
+	// Publish the raw wait status before exiting. Supervisors of a
+	// detached exec cannot wait4 this process (it is not their child
+	// once the detached parent exits), so this file is their only
+	// channel for the guest exit code. Best-effort: the process exit
+	// code already carries the same information for direct callers.
+	if ex.exitStatusFile != "" {
+		if err := WritePidFile(ex.exitStatusFile, int(ws)); err != nil {
+			log.Warningf("writing exit status file: %v", err)
+		}
+	}
 	return subcommands.ExitSuccess
 }
 
@@ -303,7 +320,11 @@ func (ex *Exec) execChildAndWait(waitStatus *hostunix.WaitStatus) subcommands.Ex
 			continue
 		}
 		if a == ex.Name() && pidFileArg != "" {
-			args = append(args, a, pidFileArg)
+			// The child also needs the exit status file derived from
+			// the pid file; see exitStatusFile.
+			args = append(args, a, pidFileArg, "--exit-status-file="+pidFile+".exit")
+		} else if a == ex.Name() {
+			args = append(args, a, "--exit-status-file="+pidFile+".exit")
 		} else {
 			args = append(args, a)
 		}
