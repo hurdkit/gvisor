@@ -28,8 +28,6 @@ import (
 	"time"
 
 	cgroups "github.com/containerd/cgroups/v3"
-	cgroup1 "github.com/containerd/cgroups/v3/cgroup1"
-	cgroupsv2 "github.com/containerd/cgroups/v3/cgroup2"
 	"github.com/containerd/containerd/api/events"
 	task "github.com/containerd/containerd/api/runtime/task/v3"
 	tasktypes "github.com/containerd/containerd/api/types/task"
@@ -290,23 +288,7 @@ func (s *runscService) CreateWithFSRestore(ctx context.Context, rfs *extension.C
 	// sandbox create since the sandbox process will be created here.
 	pid := p.Pid()
 	if pid > 0 {
-		var (
-			cg  any
-			err error
-		)
-		if cgroups.Mode() == cgroups.Unified {
-			var cgPath string
-			cgPath, err = cgroupsv2.PidGroupPath(pid)
-			if err == nil {
-				var mgr *cgroupsv2.Manager
-				mgr, err = cgroupsv2.Load(cgPath)
-				if err == nil {
-					cg = &cgroupV2{mgr: mgr, path: cgPath, podParent: hasPodCgroupParent(rfs.Create.Bundle, cgPath)}
-				}
-			}
-		} else {
-			cg, err = cgroup1.Load(cgroup1.PidPath(pid))
-		}
+		cg, err := loadContainerCgroup(rfs.Create.Bundle, pid)
 		if err != nil {
 			return nil, fmt.Errorf("loading cgroup for %d: %w", pid, err)
 		}

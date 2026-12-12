@@ -9,6 +9,8 @@ go_library(
     name = "runsc",
     srcs = [
         "api.go",
+        "cgroup_hurd.go",
+        "cgroup_linux.go",
         "container.go",
         "debug.go",
         "epoll.go",
