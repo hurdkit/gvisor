@@ -704,6 +704,10 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			return 0, 0, errnoOf(err)
 		}
 		return uintptr(n), 0, 0
+	case SYS_SENDMSG:
+		return sendmsgTrap(int(a1), unsafe.Pointer(a2), int(a3))
+	case SYS_RECVMSG:
+		return recvmsgTrap(int(a1), unsafe.Pointer(a2), int(a3))
 	}
 	return 0, 0, ENOSYS
 }
@@ -806,10 +810,6 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 			return 0, 0, errnoOf(err)
 		}
 		return 0, 0, 0
-	case SYS_SENDMSG, SYS_RECVMSG:
-		// Msghdr emulation needs cmsg-aware wrappers; hostinet data
-		// path uses readv/writev/recvfrom/sendto instead. Fail loudly.
-		return 0, 0, ENOSYS
 	}
 	return 0, 0, ENOSYS
 }
@@ -844,6 +844,197 @@ func translateLinuxSockOpt(level, name int) (int, int, bool) {
 		return SOL_SOCKET, SO_SNDLOWAT, true
 	}
 	return 0, 0, false
+}
+
+// linuxMsghdr mirrors the Linux amd64 struct msghdr layout
+// (uint64 lens) that hostinet passes through the raw traps. The
+// Hurd host layout uses int32 lens; convert field by field.
+type linuxMsghdr struct {
+	Name       *byte
+	Namelen    uint32
+	Iov        *Iovec
+	Iovlen     uint64
+	Control    *byte
+	Controllen uint64
+	Flags      int32
+	_          [4]byte
+}
+
+// linuxToHurdFlags maps guest MSG_* bits to Hurd host bits.
+// MSG_ERRQUEUE (0x2000) has no Hurd analogue and is dropped;
+// callers that need the error queue fail loudly elsewhere.
+func linuxToHurdFlags(f int) int {
+	out := 0
+	if f&0x1 != 0 {
+		out |= MSG_OOB
+	}
+	if f&0x2 != 0 {
+		out |= MSG_PEEK
+	}
+	if f&0x20 != 0 {
+		out |= MSG_TRUNC
+	}
+	if f&0x40 != 0 {
+		out |= MSG_DONTWAIT
+	}
+	if f&0x100 != 0 {
+		out |= MSG_WAITALL
+	}
+	if f&0x4000 != 0 {
+		out |= MSG_NOSIGNAL
+	}
+	return out
+}
+
+// hurdToLinuxFlags maps Hurd host MSG_* bits back to guest bits
+// (inverse of linuxToHurdFlags; CTRUNC differs: Linux 0x8, Hurd 0x20).
+func hurdToLinuxFlags(f int32) int32 {
+	var out int32
+	if f&MSG_OOB != 0 {
+		out |= 0x1
+	}
+	if f&MSG_PEEK != 0 {
+		out |= 0x2
+	}
+	if f&MSG_CTRUNC != 0 {
+		out |= 0x8
+	}
+	if f&MSG_TRUNC != 0 {
+		out |= 0x20
+	}
+	return out
+}
+
+// convertCmsgLinuxToHurd rewrites Linux cmsg headers (uint64 len)
+// in place to Hurd layout (uint32 len), preserving level/type/data
+// and total bytes. Returns the Hurd byte count.
+func convertCmsgLinuxToHurd(b []byte) int {
+	off := 0
+	for off+16 <= len(b) {
+		clen := int(uint64(b[off]) | uint64(b[off+1])<<8 | uint64(b[off+2])<<16 | uint64(b[off+3])<<24 |
+			uint64(b[off+4])<<32 | uint64(b[off+5])<<40 | uint64(b[off+6])<<48 | uint64(b[off+7])<<56)
+		if clen < 16 || off+clen > len(b) {
+			break
+		}
+		b[off+4], b[off+5], b[off+6], b[off+7] = b[off+12], b[off+13], b[off+14], b[off+15]
+		b[off] = byte(clen)
+		b[off+1] = byte(clen >> 8)
+		b[off+2] = byte(clen >> 16)
+		b[off+3] = byte(clen >> 24)
+		off += (clen + 7) &^ 7
+	}
+	return off
+}
+
+// convertCmsgHurdToLinux rewrites Hurd cmsg headers (uint32 len,
+// 12-byte header) in place to Linux layout (uint64 len, 16-byte
+// header), shifting data right by 4 per message within buf.
+// Returns the Linux byte count written.
+func convertCmsgHurdToLinux(b []byte) int {
+	off := 0
+	for off+12 <= len(b) {
+		clen := int(uint32(b[off]) | uint32(b[off+1])<<8 | uint32(b[off+2])<<16 | uint32(b[off+3])<<24)
+		if clen < 12 || off+clen > len(b) {
+			break
+		}
+		// Shift this message's payload right by 4 within the buffer.
+		copy(b[off+4:off+clen+4], b[off+12:off+clen])
+		for i := 0; i < 4; i++ {
+			b[off+4+i] = 0
+		}
+		b[off], b[off+1], b[off+2], b[off+3] = 0, 0, 0, 0
+		ln := uint64(clen + 4)
+		b[off+4], b[off+5], b[off+6], b[off+7] = byte(ln), byte(ln>>8), byte(ln>>16), byte(ln>>24)
+		off += (clen + 4 + 7) &^ 7
+	}
+	return off
+}
+
+func sendmsgTrap(fd int, msgPtr unsafe.Pointer, flags int) (uintptr, uintptr, Errno) {
+	lm := (*linuxMsghdr)(msgPtr)
+	var iovs []Iovec
+	if lm.Iov != nil && lm.Iovlen > 0 {
+		iovs = unsafe.Slice(lm.Iov, int(lm.Iovlen))
+	}
+	var bufs [][]byte
+	for i := range iovs {
+		bufs = append(bufs, unsafe.Slice(iovs[i].Base, int(iovs[i].Len)))
+	}
+	var ctrl []byte
+	if lm.Control != nil && lm.Controllen > 0 {
+		orig := unsafe.Slice(lm.Control, int(lm.Controllen))
+		ctrl = make([]byte, len(orig))
+		copy(ctrl, orig)
+		convertCmsgLinuxToHurd(ctrl)
+	}
+	var to Sockaddr
+	if lm.Name != nil && lm.Namelen > 0 {
+		wire := unsafe.Slice(lm.Name, int(lm.Namelen))
+		sa, err := wireToSockaddr(wire)
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		to = sa
+	}
+	n, err := SendmsgBuffers(fd, bufs, ctrl, to, linuxToHurdFlags(flags))
+	if err != nil {
+		return 0, 0, errnoOf(err)
+	}
+	return uintptr(n), 0, 0
+}
+
+func recvmsgTrap(fd int, msgPtr unsafe.Pointer, flags int) (uintptr, uintptr, Errno) {
+	lm := (*linuxMsghdr)(msgPtr)
+	var iovs []Iovec
+	if lm.Iov != nil && lm.Iovlen > 0 {
+		iovs = unsafe.Slice(lm.Iov, int(lm.Iovlen))
+	}
+	total := 0
+	for i := range iovs {
+		total += int(iovs[i].Len)
+	}
+	scratch := make([]byte, total)
+	var ctrlOrig []byte
+	if lm.Control != nil && lm.Controllen > 0 {
+		ctrlOrig = unsafe.Slice(lm.Control, int(lm.Controllen))
+	}
+	var oob []byte
+	if len(ctrlOrig) > 0 {
+		// Hurd cmsg headers are 4 bytes smaller per message; the
+		// Linux-sized buffer may overflow on convert-back when it
+		// is exactly sized. Convert into a padded copy instead.
+		oob = make([]byte, len(ctrlOrig))
+	}
+	n, oobn, recvflags, from, err := Recvmsg(fd, scratch, oob, linuxToHurdFlags(flags))
+	if err != nil && n <= 0 {
+		return 0, 0, errnoOf(err)
+	}
+	rest := scratch[:n]
+	for i := range iovs {
+		m := copy(unsafe.Slice(iovs[i].Base, int(iovs[i].Len)), rest)
+		rest = rest[m:]
+		if len(rest) == 0 {
+			break
+		}
+	}
+	if len(ctrlOrig) > 0 && oobn > 0 {
+		conv := convertCmsgHurdToLinux(oob[:oobn])
+		copy(ctrlOrig, oob[:conv])
+		lm.Controllen = uint64(conv)
+	} else {
+		lm.Controllen = 0
+	}
+	lm.Flags = hurdToLinuxFlags(int32(recvflags))
+	if lm.Name != nil && lm.Namelen > 0 && from != nil {
+		buf := unsafe.Slice(lm.Name, int(lm.Namelen))
+		m, werr := sockaddrToWire(from, buf)
+		if werr == nil {
+			lm.Namelen = uint32(m)
+		} else {
+			lm.Namelen = 0
+		}
+	}
+	return uintptr(n), 0, 0
 }
 
 func RawSyscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
