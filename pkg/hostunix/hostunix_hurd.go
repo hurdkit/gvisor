@@ -1997,8 +1997,6 @@ func Ioctl(fd int, req uint, arg uintptr) error { return syscall.Ioctl(fd, req, 
 // IoctlGetInt is implemented in hostunix_hurd_cgo.go via stdlib
 // syscall.Ioctl with an integer argument pointer.
 
-func IoctGetTermios(fd int, req uint) (*Termios, error) { return nil, ENOSYS }
-
 // IoctlGetTermios is implemented in hostunix_hurd_cgo.go via libc
 // tcgetattr.
 
@@ -2426,9 +2424,19 @@ const (
 
 func Flock(fd int, how int) error { return syscall.Flock(fd, how) }
 
-func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, ENODATA }
+// Hurd has no xattr substrate: every *xattr call fails
+// EOPNOTSUPP natively (verified in-guest on regular files
+// and directories, matching Linux tmpfs/ext4 without xattr
+// support). Stubs return that errno rather than ENOSYS/
+// ENODATA so callers distinguishing "unsupported fs" from
+// "missing attribute" (cgroup device-state read, lisafs
+// get/set) behave as on Linux. List calls return empty
+// with EOPNOTSUPP as well (native flistxattr returns 0
+// with errno EOPNOTSUPP; returning the error is the
+// honest form for Go callers).
+func Fgetxattr(fd int, attr string, data []byte) (int, error) { return 0, EOPNOTSUPP }
 
-func Fsetxattr(fd int, attr string, data []byte, flags int) error { return ENOSYS }
+func Fsetxattr(fd int, attr string, data []byte, flags int) error { return EOPNOTSUPP }
 
 const (
 	PR_SCHED_CORE                     = 62
@@ -2896,13 +2904,13 @@ func Mknodat(dirfd int, path string, mode uint32, dev uint64) error {
 	return mknodat(dirfd, path, mode, dev)
 }
 
-func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, ENODATA }
+func Lgetxattr(path string, attr string, data []byte) (int, error) { return 0, EOPNOTSUPP }
 
-func Lsetxattr(path string, attr string, data []byte, flags int) error { return ENOSYS }
+func Lsetxattr(path string, attr string, data []byte, flags int) error { return EOPNOTSUPP }
 
-func Lremovexattr(path string, attr string) error { return ENOSYS }
+func Lremovexattr(path string, attr string) error { return EOPNOTSUPP }
 
-func Fremovexattr(fd int, attr string) error { return ENOSYS }
+func Fremovexattr(fd int, attr string) error { return EOPNOTSUPP }
 
 func Symlinkat(target string, newdirfd int, linkpath string) error {
 	return syscall.Symlinkat(target, newdirfd, linkpath)
@@ -2918,9 +2926,9 @@ func Setgroups(gids []int) error {
 	return syscall.Setgroups(gids)
 }
 
-func Llistxattr(path string, list []byte) (int, error) { return 0, nil }
+func Llistxattr(path string, list []byte) (int, error) { return 0, EOPNOTSUPP }
 
-func Flistxattr(fd int, list []byte) (int, error) { return 0, nil }
+func Flistxattr(fd int, list []byte) (int, error) { return 0, EOPNOTSUPP }
 
 func Accept4(fd int, flags int) (int, Sockaddr, error) {
 	nfd, sa, err := syscall.Accept(fd)
