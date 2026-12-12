@@ -71,6 +71,7 @@ func ioctl(ctx context.Context, fd int, io usermem.IO, sysno uintptr, args arch.
 		linux.SIOCGIFFLAGS,
 		linux.SIOCGIFHWADDR,
 		linux.SIOCGIFINDEX,
+		linux.SIOCGIFMETRIC,
 		linux.SIOCGIFMTU,
 		linux.SIOCGIFNAME,
 		linux.SIOCGIFNETMASK,

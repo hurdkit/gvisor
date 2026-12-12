@@ -188,15 +188,72 @@ static int hu_ioctl_ret_int(int fd, unsigned long req, int *out) {
 	return 0;
 }
 // hu_getifaddrs enumerates host interfaces via libc
-// getifaddrs(3). Hurd has no netlink RIB and no SIOCGIF*
+// getifaddrs(3). Hurd has no netlink RIB and no raw SIOCGIF*
 // ioctls (ENOTTY verified in-guest), but pfinet populates
 // getifaddrs with Hurd-layout sockaddrs (sin_len first byte,
 // family second). The Go wrapper copies each entry out
 // before freeing the list.
+//
+// Glibc Hurd getifaddrs synthesizes its list locally from
+// file_get_fs_options on /servers/socket/2 (options such as
+// --interface=, --address=, --address6=addr/prefixlen,
+// --gateway=, --gateway6=) plus hardcoded loopback entries;
+// it issues no socket RPCs (verified with rpctrace and
+// disassembly). A Go cgo process linked against static
+// glibc gets only the IPv4 entries from getifaddrs (the
+// option-parsing path is not reached in the sentry's
+// threads), so the wrapper below replicates the glibc
+// synthesis from the same fs-options source: it appends
+// IPv6 entries and gateway routes that libc omits.
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/socket.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/types.h>
+typedef unsigned int hu_file_t;
+extern hu_file_t __file_name_lookup(const char *file, int flags, mode_t mode);
+extern int __file_get_fs_options(hu_file_t file, char **options, int *num_options);
 static int hu_getifaddrs(struct ifaddrs **head) {
 	if (getifaddrs(head) != 0) return errno;
+	return 0;
+}
+// hu_fs_options reads the pfinet server options via the
+// same lookup glibc uses (mode 0x1b6). Returns a
+// Mach-allocated NUL-separated buffer (MIG data_t; caller
+// releases with hu_free_options, not free(3): freeing the
+// MIG buffer with libc free aborts with "free(): invalid
+// size", verified in-guest) or NULL with errno.
+static char *hu_fs_options(int *len_out) {
+	mach_port_t port = __file_name_lookup("/servers/socket/2", 0, 0x1b6);
+	if (port == MACH_PORT_NULL) return NULL;
+	char *opts = NULL;
+	int n = 0;
+	if (__file_get_fs_options(port, &opts, &n) != 0) {
+		mach_port_deallocate(mach_task_self(), port);
+		return NULL;
+	}
+	mach_port_deallocate(mach_task_self(), port);
+	*len_out = n;
+	return opts;
+}
+// hu_free_options releases a MIG data_t buffer from
+// __file_get_fs_options. MIG allocates reply buffers with
+// vm_allocate; the matching release is vm_deallocate over
+// the page-rounded range (mirrors glibc's.munmap path in
+// __munmap for data_t returns).
+static void hu_free_options(char *p, int n) {
+	vm_size_t sz = (n + 4095) & ~4095;
+	vm_deallocate(mach_task_self(), (vm_address_t)p,
+		      sz > 0 ? sz : 4096);
+}
+// hu_ioctl_ifreq issues a libc SIOCGIF* ioctl whose Hurd
+// request number differs from Linux (glibc translates to
+// iioctl_siocgif* RPCs on a fresh socket; raw Linux numbers
+// fail ENOTTY). buf points at a Hurd struct ifreq (40 bytes);
+// on success it holds the Hurd-layout result.
+static int hu_ioctl_ifreq(int fd, unsigned long req, void *buf) {
+	if (ioctl(fd, req, buf) < 0) return errno;
 	return 0;
 }
 static void hu_freeifaddrs(struct ifaddrs *head) {
@@ -439,10 +496,149 @@ type IfAddr struct {
 	Netmask []byte
 }
 
+// InterfaceGateway is one default gateway parsed from the
+// pfinet fs-options (--gateway=/--gateway6=). Addr holds raw
+// address bytes (no sockaddr header): 4 bytes for IPv4, 16
+// for IPv6.
+type InterfaceGateway struct {
+	Name string
+	Addr []byte
+}
+
+// pfinetOptions is the parsed /servers/socket/2 fs-options
+// string list, mirroring glibc Hurd getifaddrs synthesis.
+type pfinetOptions struct {
+	iface    string
+	addrs6   []string // each "addr/prefixlen" or bare addr
+	gateway  string
+	gateway6 string
+	peer     string
+	peer6    string
+	ip       string
+	mask     string
+}
+
+// parsePfinetOptions parses NUL-separated fs-options. The
+// first option is the server path (/hurd/pfinet); the rest
+// are --key=value flags. Unknown flags are ignored, as
+// glibc does.
+func parsePfinetOptions(raw []byte) pfinetOptions {
+	var o pfinetOptions
+	for len(raw) > 0 {
+		s := string(raw)
+		if i := indexByteStr(s, 0); i >= 0 {
+			if i+1 < len(raw) {
+				raw = raw[i+1:]
+			} else {
+				break
+			}
+			s = s[:i]
+		} else {
+			break
+		}
+		switch {
+		case hasPrefixStr(s, "--interface="):
+			o.iface = s[len("--interface="):]
+		case hasPrefixStr(s, "--address6="):
+			o.addrs6 = append(o.addrs6, s[len("--address6="):])
+		case hasPrefixStr(s, "--address="):
+			o.ip = s[len("--address="):]
+		case hasPrefixStr(s, "--netmask="):
+			o.mask = s[len("--netmask="):]
+		case hasPrefixStr(s, "--gateway6="):
+			o.gateway6 = s[len("--gateway6="):]
+		case hasPrefixStr(s, "--gateway="):
+			o.gateway = s[len("--gateway="):]
+		case hasPrefixStr(s, "--peer6="):
+			o.peer6 = s[len("--peer6="):]
+		case hasPrefixStr(s, "--peer="):
+			o.peer = s[len("--peer="):]
+		}
+	}
+	return o
+}
+
+func indexByteStr(s string, b byte) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == b {
+			return i
+		}
+	}
+	return -1
+}
+
+func hasPrefixStr(s, p string) bool {
+	return len(s) >= len(p) && s[:len(p)] == p
+}
+
+// hurdSockaddr builds a Hurd-layout sockaddr (sin_len first
+// byte, family second) for the given family and address.
+// IPv4: len 16, addr at [4:8]. IPv6: len 28, addr at [8:24].
+func hurdSockaddr(family int, addr []byte) []byte {
+	switch family {
+	case AF_INET:
+		b := make([]byte, 16)
+		b[0] = 16
+		b[1] = byte(AF_INET)
+		copy(b[4:8], addr)
+		return b
+	case AF_INET6:
+		b := make([]byte, 28)
+		b[0] = 28
+		b[1] = byte(AF_INET6)
+		copy(b[8:24], addr)
+		return b
+	}
+	return nil
+}
+
+// prefixMaskBytes returns a Hurd-layout netmask sockaddr for
+// the given prefix length (glibc synthesizes the mask from
+// the prefixlen in --address6=addr/plen).
+func prefixMaskBytes(family int, plen int) []byte {
+	if family == AF_INET {
+		b := make([]byte, 16)
+		b[0] = 16
+		b[1] = byte(AF_INET)
+		for i := 0; i < 4; i++ {
+			bits := plen - i*8
+			switch {
+			case bits >= 8:
+				b[4+i] = 0xff
+			case bits <= 0:
+			default:
+				b[4+i] = byte(0xff << uint(8-bits))
+			}
+		}
+		return b
+	}
+	b := make([]byte, 28)
+	b[0] = 28
+	b[1] = byte(AF_INET6)
+	for i := 0; i < 16; i++ {
+		bits := plen - i*8
+		switch {
+		case bits >= 8:
+			b[8+i] = 0xff
+		case bits <= 0:
+		default:
+			b[8+i] = byte(0xff << uint(8-bits))
+		}
+	}
+	return b
+}
+
 // Getifaddrs enumerates host interface addresses via libc
 // getifaddrs. Hurd sockaddr layout puts sin_len first and
 // the family second (verified in-guest); callers decode
 // accordingly. Returns nil, nil for an empty list.
+//
+// Entries that static glibc omits (IPv6 addresses from
+// --address6=/--peer6= and the synthesized loopback ::1)
+// are appended from the pfinet fs-options, replicating
+// glibc's Hurd synthesis. Deduplication is by (name,
+// family, address bytes) so a libc that already returns
+// them yields no duplicates.
 func Getifaddrs() ([]IfAddr, error) {
 	var head *C.struct_ifaddrs
 	if e := C.hu_getifaddrs(&head); e != 0 {
@@ -475,7 +671,258 @@ func Getifaddrs() ([]IfAddr, error) {
 		}
 		out = append(out, ent)
 	}
+	out = appendFsOptionsAddrs(out)
 	return out, nil
+}
+
+// appendFsOptionsAddrs appends IPv6 entries synthesized
+// from the pfinet fs-options (glibc Hurd getifaddrs does
+// the same locally; static glibc in the sentry process
+// returns IPv4 only). The loopback interface gains ::1
+// (mask /128) and the pfinet interface gains each
+// --address6= entry (mask from its /plen suffix, default
+// /64 as glibc uses when no suffix is present is avoided:
+// a bare address gets a zero mask, matching an absent
+// netmask) plus --peer6= as a point-to-point peer entry.
+// Flags mirror the interface's existing entries (0x49 lo,
+// 0x1043 Ethernet in-guest); unknown takes 0x1043's
+// UP|BROADCAST|RUNNING|MULTICAST class from the IPv4 entry
+// when present, else 0.
+func appendFsOptionsAddrs(out []IfAddr) []IfAddr {
+	var n C.int
+	p := C.hu_fs_options(&n)
+	if p == nil || n <= 0 {
+		return out
+	}
+	raw := C.GoBytes(unsafe.Pointer(p), n)
+	C.hu_free_options(p, n)
+	o := parsePfinetOptions(raw)
+	if o.iface == "" {
+		return out
+	}
+	have := make(map[string]bool, len(out))
+	for _, e := range out {
+		if len(e.Addr) >= 2 {
+			have[e.Name+"\x00"+string(e.Addr)] = true
+		}
+	}
+	flagsFor := func(name string) uint32 {
+		for _, e := range out {
+			if e.Name == name {
+				return e.Flags
+			}
+		}
+		return 0
+	}
+	append6 := func(name string, addr []byte, plen int, hasPlen bool) {
+		sa := hurdSockaddr(AF_INET6, addr)
+		if sa == nil {
+			return
+		}
+		key := name + "\x00" + string(sa)
+		if have[key] {
+			return
+		}
+		have[key] = true
+		ent := IfAddr{Name: name, Flags: flagsFor(name), Addr: sa}
+		if hasPlen {
+			ent.Netmask = prefixMaskBytes(AF_INET6, plen)
+		}
+		out = append(out, ent)
+	}
+	// Loopback ::1 (glibc synthesizes unconditionally).
+	append6("lo", []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 128, true)
+	for _, spec := range o.addrs6 {
+		addrStr, plen, hasPlen := splitPrefix(spec)
+		ip := parseIPv6Loose(addrStr)
+		if ip == nil {
+			continue
+		}
+		append6(o.iface, ip, plen, hasPlen)
+	}
+	if o.peer6 != "" {
+		if ip := parseIPv6Loose(o.peer6); ip != nil {
+			append6(o.iface, ip, 128, true)
+		}
+	}
+	return out
+}
+
+func splitPrefix(spec string) (addr string, plen int, has bool) {
+	for i := 0; i < len(spec); i++ {
+		if spec[i] == '/' {
+			n := 0
+			ok := i+1 < len(spec)
+			for j := i + 1; j < len(spec); j++ {
+				if spec[j] < '0' || spec[j] > '9' {
+					ok = false
+					break
+				}
+				n = n*10 + int(spec[j]-'0')
+			}
+			if ok {
+				return spec[:i], n, true
+			}
+			return spec, 0, false
+		}
+	}
+	return spec, 0, false
+}
+
+// parseIPv6Loose parses an IPv6 literal (full and
+// ::-compressed forms, optional zone suffix dropped).
+func parseIPv6Loose(s string) []byte {
+	// Drop zone identifier.
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' {
+			s = s[:i]
+			break
+		}
+	}
+	colon := -1
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == ':' && s[i+1] == ':' {
+			colon = i
+			break
+		}
+	}
+	parseSide := func(t string) ([]byte, bool) {
+		if t == "" {
+			return nil, true
+		}
+		var out []byte
+		for len(t) > 0 {
+			j := 0
+			for j < len(t) && t[j] != ':' {
+				j++
+			}
+			g := t[:j]
+			if len(g) == 0 || len(g) > 4 {
+				return nil, false
+			}
+			v := 0
+			for k := 0; k < len(g); k++ {
+				c := g[k]
+				var d int
+				switch {
+				case c >= '0' && c <= '9':
+					d = int(c - '0')
+				case c >= 'a' && c <= 'f':
+					d = int(c-'a') + 10
+				case c >= 'A' && c <= 'F':
+					d = int(c-'A') + 10
+				default:
+					return nil, false
+				}
+				v = v*16 + d
+			}
+			out = append(out, byte(v>>8), byte(v))
+			if j < len(t) {
+				t = t[j+1:]
+			} else {
+				t = ""
+			}
+		}
+		return out, true
+	}
+	if colon < 0 {
+		b, ok := parseSide(s)
+		if !ok || len(b) != 16 {
+			return nil
+		}
+		return b
+	}
+	left, ok1 := parseSide(s[:colon])
+	right, ok2 := parseSide(s[colon+2:])
+	if !ok1 || !ok2 || len(left)+len(right) > 14 {
+		return nil
+	}
+	out := make([]byte, 16)
+	copy(out, left)
+	copy(out[16-len(right):], right)
+	return out
+}
+
+// parseIPv4Loose parses a dotted-quad IPv4 literal.
+func parseIPv4Loose(s string) []byte {
+	var out []byte
+	v := 0
+	digits := 0
+	for i := 0; ; i++ {
+		if i == len(s) || s[i] == '.' {
+			if digits == 0 || v > 255 || len(out) >= 4 {
+				return nil
+			}
+			out = append(out, byte(v))
+			v = 0
+			digits = 0
+			if i == len(s) {
+				break
+			}
+			continue
+		}
+		if s[i] < '0' || s[i] > '9' {
+			return nil
+		}
+		v = v*10 + int(s[i]-'0')
+		digits++
+	}
+	if len(out) != 4 {
+		return nil
+	}
+	return out
+}
+
+// GetGateways returns default gateways parsed from the
+// pfinet fs-options (--gateway= / --gateway6=), tagged with
+// the pfinet interface name. Hurd exposes no routing-table
+// substrate beyond its pfinet invocation options (the
+// getroutes RPC carries no gateway unlike the options);
+// glibc route consumers on Hurd read the same options.
+// Returns nil, nil when no gateway is configured.
+func GetGateways() ([]InterfaceGateway, error) {
+	var n C.int
+	p := C.hu_fs_options(&n)
+	if p == nil || n <= 0 {
+		return nil, nil
+	}
+	raw := C.GoBytes(unsafe.Pointer(p), n)
+	C.hu_free_options(p, n)
+	o := parsePfinetOptions(raw)
+	if o.iface == "" {
+		return nil, nil
+	}
+	var out []InterfaceGateway
+	if o.gateway != "" {
+		if ip := parseIPv4Loose(o.gateway); ip != nil {
+			out = append(out, InterfaceGateway{Name: o.iface, Addr: ip})
+		}
+	}
+	if o.gateway6 != "" {
+		if ip := parseIPv6Loose(o.gateway6); ip != nil {
+			out = append(out, InterfaceGateway{Name: o.iface, Addr: ip})
+		}
+	}
+	return out, nil
+}
+
+// (parseIPv4Loose is defined with parseIPv6Loose above.)
+
+// ioctlIfreq issues a libc SIOCGIF* ioctl (Hurd request
+// numbers, translated by glibc to iioctl_siocgif* RPCs)
+// over a fresh datagram socket. name is the interface
+// name; buf is the full 40-byte ifreq image (name at
+// [0:16], union at [16:40]) updated in place.
+func ioctlIfreq(req uint32, buf []byte) error {
+	fd, err := Socket(AF_INET, SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer Close(fd)
+	if e := C.hu_ioctl_ifreq(C.int(fd), C.ulong(req), unsafe.Pointer(&buf[0])); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
 }
 
 // IfNameIndex pairs interface indexes with names via libc

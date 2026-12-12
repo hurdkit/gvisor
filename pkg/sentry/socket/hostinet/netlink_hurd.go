@@ -222,13 +222,13 @@ func getInterfaceAddrs() (map[int32][]inet.InterfaceAddr, error) {
 }
 
 func getRoutes() ([]inet.Route, error) {
-	// Synthesize connected routes from getifaddrs: one route
-	// per interface address (network address + prefixlen,
-	// scope link, no gateway). Hurd exposes no routing-table
-	// substrate (no netlink, no /proc/net/route on the host),
-	// so gateway/default routes cannot be enumerated; they
-	// are absent rather than fabricated. Host sockets still
-	// route via pfinet regardless.
+	// Synthesize routes: one connected route per interface
+	// address (network address + prefixlen, scope link),
+	// plus one default route per gateway from the pfinet
+	// fs-options (--gateway=/--gateway6=, the only routing
+	// substrate Hurd exposes; the pfinet getroutes RPC
+	// carries no gateway). Host sockets still route via
+	// pfinet regardless.
 	_, indexByName, err := hostunix.IfNameIndex()
 	if err != nil {
 		return nil, err
@@ -271,6 +271,33 @@ func getRoutes() ([]inet.Route, error) {
 			Scope:           linux.RT_SCOPE_LINK,
 			Type:            linux.RTN_UNICAST,
 			DstAddr:         dst,
+			OutputInterface: idx,
+		})
+	}
+	gateways, err := hostunix.GetGateways()
+	if err != nil {
+		return nil, err
+	}
+	for _, gw := range gateways {
+		idx, ok := indexByName[gw.Name]
+		if !ok {
+			continue
+		}
+		fam := linux.AF_INET
+		if len(gw.Addr) == 16 {
+			fam = linux.AF_INET6
+		} else if len(gw.Addr) != 4 {
+			continue
+		}
+		routes = append(routes, inet.Route{
+			Family:          uint8(fam),
+			DstLen:          0,
+			Table:           linux.RT_TABLE_MAIN,
+			Protocol:        linux.RTPROT_STATIC,
+			Scope:           linux.RT_SCOPE_UNIVERSE,
+			Type:            linux.RTN_UNICAST,
+			DstAddr:         make([]byte, len(gw.Addr)),
+			GatewayAddr:     gw.Addr,
 			OutputInterface: idx,
 		})
 	}

@@ -433,6 +433,17 @@ const (
 	SIOCGIFMTU          = syscall.SIOCGIFMTU
 )
 
+// Hurd libc SIOCGIF* request numbers (glibc translates each
+// to an iioctl_siocgif* RPC on a fresh socket; verified
+// in-guest via rpctrace). Values are the Hurd _IOC group
+// encodings from <net/if.h>, distinct from the Linux guest
+// numbers the SYS_IOCTL trap receives.
+const (
+	hurdSIOCGIFMTU    = 0xc88041b3
+	hurdSIOCGIFHWADDR = 0xc08401a7
+	hurdSIOCGIFMETRIC = 0xc00441b5
+)
+
 // Syscall numbers: Hurd has no trap numbers. These exist only so
 // truncated call sites compile; any code path that reaches a
 // RawSyscall with one of these fails loudly (ENOSYS). Real ports
@@ -893,6 +904,58 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 				return 0, 0, 0
 			}
 			return 0, 0, ENODEV
+		case 0x8921, 0x8927, 0x891d: // SIOCGIFMTU/HWADDR/METRIC
+			// Libc ioctl substrate (glibc translates to
+			// iioctl_siocgif* RPCs; raw Linux numbers are
+			// ENOTTY on Hurd). The sentry buffer is a
+			// Linux-layout IFReq; Hurd struct ifreq has
+			// the same 16-byte name + 24-byte union
+			// layout, so the bytes pass through with
+			// only the request number translated.
+			// MTU/METRIC results coincide (int at
+			// offset 16). HWADDR differs: Hurd puts
+			// sa_len(6) at union[0] and the ARPHRD_*
+			// type at union[1] (BSD sockaddr form,
+			// verified via rpctrace wire bytes),
+			// while Linux wants family=ARPHRD_*
+			// uint16 at union[0:2] then the address.
+			// Translate by shifting the type into
+			// the family slot. TXQLEN (0x8942) has
+			// no Hurd request (ENOTTY natively) and
+			// no netstack value (TODO upstream), so
+			// it keeps failing loudly below.
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			ifr := unsafe.Slice((*byte)(unsafe.Pointer(a3)), 40)
+			var req uint32
+			switch a2 {
+			case 0x8921: // SIOCGIFMTU
+				req = hurdSIOCGIFMTU
+			case 0x8927: // SIOCGIFHWADDR
+				req = hurdSIOCGIFHWADDR
+			case 0x891d: // SIOCGIFMETRIC
+				req = hurdSIOCGIFMETRIC
+			}
+			if err := ioctlIfreq(req, ifr); err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			if a2 == 0x8927 { // SIOCGIFHWADDR: Hurd [len, ARPHRD, addr...] to Linux [ARPHRD uint16, addr...]
+				// Save first: addr bytes at
+				// union[2:8] coincide in both
+				// layouts; only union[0:2]
+				// changes from [len, type] to
+				// [type, 0] (little-endian
+				// uint16 family, type < 256).
+				var save [8]byte
+				copy(save[:], ifr[16:24])
+				for i := range ifr[16:40] {
+					ifr[16+i] = 0
+				}
+				ifr[16] = save[1]
+				copy(ifr[18:24], save[2:8])
+			}
+			return 0, 0, 0
 		default:
 			return 0, 0, ENOTTY
 		}
@@ -2744,6 +2807,7 @@ const (
 	SIOCGIFFLAGS            = 0x8913
 	SIOCGIFHWADDR           = 0x8927
 	SIOCGIFINDEX            = 0x8933
+	SIOCGIFMETRIC           = 0x891d
 	SIOCGIFNAME             = 0x8910
 	SIOCGIFNETMASK          = 0x891b
 	SIOCGIFTXQLEN           = 0x8942

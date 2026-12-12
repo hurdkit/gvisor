@@ -741,6 +741,16 @@ type IfAddr struct {
 	Netmask []byte
 }
 
+// InterfaceGateway mirrors the Hurd twin in
+// hostunix_hurd_cgo.go. Unused on Linux.
+type InterfaceGateway struct {
+	Name string
+	Addr []byte
+}
+
+// GetGateways is unused on Linux (netlink enumeration).
+func GetGateways() ([]InterfaceGateway, error) { return nil, ENOSYS }
+
 // Getifaddrs is unused on Linux (netlink enumeration); see IfAddr.
 func Getifaddrs() ([]IfAddr, error) { return nil, ENOSYS }
 
@@ -1408,6 +1418,7 @@ const (
 	SIOCGIFFLAGS             = 0x8913
 	SIOCGIFHWADDR            = 0x8927
 	SIOCGIFINDEX             = 0x8933
+	SIOCGIFMETRIC            = 0x891d
 	SIOCGIFNAME              = 0x8910
 	SIOCGIFNETMASK           = 0x891b
 	SIOCGIFTXQLEN            = 0x8942
