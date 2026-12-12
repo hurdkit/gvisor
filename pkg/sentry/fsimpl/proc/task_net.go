@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 
@@ -85,7 +86,15 @@ func (fs *filesystem) newTaskNetDir(ctx context.Context, task *kernel.Task) kern
 			"unix":   fs.newInode(ctx, root, 0444, &netUnixData{kernel: k}),
 		}
 
-		if stack.SupportsIPv6() {
+		// On Hurd the inode is always created: IPv6 addresses
+		// may not exist when the (cached) task net dir is
+		// first materialized during boot, so gating on
+		// SupportsIPv6() would stick the file absent for the
+		// task's lifetime. Generate filters to AF_INET6
+		// addresses, yielding an empty file when none exist,
+		// matching a v6-less Linux host's empty-if_inet6
+		// behavior closely enough for readers.
+		if stack.SupportsIPv6() || runtime.GOOS == "hurd" {
 			contents["if_inet6"] = fs.newInode(ctx, root, 0444, &ifinet6{stack: stack})
 			contents["ipv6_route"] = fs.newInode(ctx, root, 0444, newStaticFile(""))
 			contents["tcp6"] = fs.newInode(ctx, root, 0444, &netTCP6Data{kernel: k})

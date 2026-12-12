@@ -20,6 +20,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,9 +92,7 @@ func (s *Stack) Configure(allowRawSockets bool) error {
 		return nil
 	}
 	s.allowRawSockets = allowRawSockets
-	if _, err := os.Stat("/proc/net/if_inet6"); err == nil {
-		s.supportsIPv6 = true
-	}
+	s.supportsIPv6 = hostSupportsIPv6()
 
 	s.tcpRecvBufSize = defaultRecvBufSize
 	if tcpRMem, err := readTCPBufferSizeFile("/proc/sys/net/ipv4/tcp_rmem"); err == nil {
@@ -314,6 +313,15 @@ func (*Stack) RemoveInterfaceAddr(_ context.Context, idx int32, addr inet.Interf
 
 // SupportsIPv6 implements inet.Stack.SupportsIPv6.
 func (s *Stack) SupportsIPv6() bool {
+	if runtime.GOOS == "hurd" {
+		// Live-probe on Hurd: addresses are not yet
+		// populated when Configure runs at boot (only
+		// IPv4 entries exist then), so the cached probe
+		// result would stick at false. getifaddrs is
+		// cheap and this is only called on procfs dir
+		// creation.
+		return hostSupportsIPv6()
+	}
 	return s.supportsIPv6
 }
 

@@ -31,6 +31,8 @@ go_library(
         "sockopt_impl.go",
         "stack.go",
         "stack_hurd_unsafe.go",
+        "stack_ipv6_hurd.go",
+        "stack_ipv6_linux.go",
         "stack_unsafe.go",
     ],
     importpath = "gvisor.dev/gvisor/pkg/sentry/socket/hostinet",
