@@ -731,6 +731,24 @@ func SetsockoptInt(fd int, level int, optname int, value int) error {
 	return unix.SetsockoptInt(fd, level, optname, value)
 }
 
+// IfAddr mirrors the Hurd twin in hostunix_hurd_cgo.go
+// (getifaddrs enumeration). Unused on Linux, where hostinet
+// enumerates via netlink; present so shared callers compile.
+type IfAddr struct {
+	Name    string
+	Flags   uint32
+	Addr    []byte
+	Netmask []byte
+}
+
+// Getifaddrs is unused on Linux (netlink enumeration); see IfAddr.
+func Getifaddrs() ([]IfAddr, error) { return nil, ENOSYS }
+
+// IfNameIndex is unused on Linux (netlink enumeration); see IfAddr.
+func IfNameIndex() (map[int32]string, map[string]int32, error) {
+	return nil, nil, ENOSYS
+}
+
 func GetsockoptInt(fd int, level int, optname int) (int, error) {
 	return unix.GetsockoptInt(fd, level, optname)
 }

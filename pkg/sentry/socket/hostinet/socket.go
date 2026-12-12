@@ -739,7 +739,9 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 	n, err := copyToDst()
 
 	// recv*(MSG_ERRQUEUE) never blocks, even without MSG_DONTWAIT.
-	if flags&(hostunix.MSG_DONTWAIT|hostunix.MSG_ERRQUEUE) == 0 {
+	// Guest flags carry the Linux MSG_DONTWAIT bit; the hostunix
+	// bit is kept for symmetry with the send path.
+	if flags&(hostunix.MSG_DONTWAIT|linux.MSG_DONTWAIT|hostunix.MSG_ERRQUEUE) == 0 {
 		for linuxerr.Equals(linuxerr.ErrWouldBlock, err) {
 			// We only expect blocking to come from the actual syscall, in which
 			// case it can't have returned any data.
@@ -981,7 +983,7 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 
 	var ch chan struct{}
 	n, err := src.CopyInTo(t, sendmsgFromBlocks)
-	if flags&hostunix.MSG_DONTWAIT == 0 {
+	if flags&(hostunix.MSG_DONTWAIT|linux.MSG_DONTWAIT) == 0 {
 		for linuxerr.Equals(linuxerr.ErrWouldBlock, err) {
 			// We only expect blocking to come from the actual syscall, in which
 			// case it can't have returned any data.

@@ -817,7 +817,10 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 			}
 		}
 		src := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
-		n, err := Sendto(int(a1), src, int(a4), dst)
+		// Flags arrive as guest MSG_* bits (plus an already-Hurd
+		// MSG_DONTWAIT hostinet ORs in); translate like sendmsg
+		// or libc rejects the unknown Linux bits with EINVAL.
+		n, err := Sendto(int(a1), src, linuxToHurdFlags(int(a4)), dst)
 		if err != nil {
 			if n > 0 {
 				return uintptr(n), 0, 0
@@ -921,6 +924,12 @@ type linuxMsghdr struct {
 // linuxToHurdFlags maps guest MSG_* bits to Hurd host bits.
 // MSG_ERRQUEUE (0x2000) has no Hurd analogue and is dropped;
 // callers that need the error queue fail loudly elsewhere.
+// An already-Hurd MSG_DONTWAIT bit is preserved: hostinet
+// ORs hostunix.MSG_DONTWAIT into guest flags before calling
+// the traps (its send/recv paths are always non-blocking on
+// the host), and dropping it would turn every host send into
+// a blocking call. Other host bits in the input are ignored
+// (guest encoding wins).
 func linuxToHurdFlags(f int) int {
 	out := 0
 	if f&0x1 != 0 {
@@ -932,7 +941,7 @@ func linuxToHurdFlags(f int) int {
 	if f&0x20 != 0 {
 		out |= MSG_TRUNC
 	}
-	if f&0x40 != 0 {
+	if f&0x40 != 0 || f&MSG_DONTWAIT != 0 {
 		out |= MSG_DONTWAIT
 	}
 	if f&0x100 != 0 {

@@ -187,6 +187,26 @@ static int hu_ioctl_ret_int(int fd, unsigned long req, int *out) {
 	*out = r;
 	return 0;
 }
+// hu_getifaddrs enumerates host interfaces via libc
+// getifaddrs(3). Hurd has no netlink RIB and no SIOCGIF*
+// ioctls (ENOTTY verified in-guest), but pfinet populates
+// getifaddrs with Hurd-layout sockaddrs (sin_len first byte,
+// family second). The Go wrapper copies each entry out
+// before freeing the list.
+#include <ifaddrs.h>
+#include <net/if.h>
+static int hu_getifaddrs(struct ifaddrs **head) {
+	if (getifaddrs(head) != 0) return errno;
+	return 0;
+}
+static void hu_freeifaddrs(struct ifaddrs *head) {
+	freeifaddrs(head);
+}
+static struct if_nameindex *hu_if_nameindex(int *err_out) {
+	struct if_nameindex *p = if_nameindex();
+	if (p == NULL) *err_out = errno;
+	return p;
+}
 // hu_setsockopt / hu_getsockopt provide the byte-slice forms.
 // Hurd level numbering differs from Linux (SOL_SOCKET is
 // 0xffff in the Hurd stdlib, verified in-guest), so callers
@@ -407,6 +427,80 @@ func Getsockopt(fd int, level int, optname int) ([]byte, error) {
 		return nil, libcErrno(e)
 	}
 	return buf[:n], nil
+}
+
+// IfAddr is one getifaddrs entry copied out of libc storage.
+// Addr and Netmask hold raw sockaddr bytes in Hurd layout
+// (sin_len byte, then family).
+type IfAddr struct {
+	Name    string
+	Flags   uint32
+	Addr    []byte
+	Netmask []byte
+}
+
+// Getifaddrs enumerates host interface addresses via libc
+// getifaddrs. Hurd sockaddr layout puts sin_len first and
+// the family second (verified in-guest); callers decode
+// accordingly. Returns nil, nil for an empty list.
+func Getifaddrs() ([]IfAddr, error) {
+	var head *C.struct_ifaddrs
+	if e := C.hu_getifaddrs(&head); e != 0 {
+		return nil, libcErrno(e)
+	}
+	if head == nil {
+		return nil, nil
+	}
+	defer C.hu_freeifaddrs(head)
+	var out []IfAddr
+	for cur := head; cur != nil; cur = cur.ifa_next {
+		ent := IfAddr{
+			Name:  C.GoString(cur.ifa_name),
+			Flags: uint32(cur.ifa_flags),
+		}
+		if cur.ifa_addr != nil {
+			// sin_len is the first byte in Hurd layout.
+			n := int(*(*C.uchar)(unsafe.Pointer(cur.ifa_addr)))
+			if n < 2 || n > 28 {
+				n = 28
+			}
+			ent.Addr = C.GoBytes(unsafe.Pointer(cur.ifa_addr), C.int(n))
+		}
+		if cur.ifa_netmask != nil {
+			n := int(*(*C.uchar)(unsafe.Pointer(cur.ifa_netmask)))
+			if n < 2 || n > 28 {
+				n = 28
+			}
+			ent.Netmask = C.GoBytes(unsafe.Pointer(cur.ifa_netmask), C.int(n))
+		}
+		out = append(out, ent)
+	}
+	return out, nil
+}
+
+// IfNameIndex pairs interface indexes with names via libc
+// if_nameindex. Hurd names the Ethernet device by its
+// translator path (/dev/vnet0), unlike Linux.
+func IfNameIndex() (nameByIndex map[int32]string, indexByName map[string]int32, err error) {
+	nameByIndex = make(map[int32]string)
+	indexByName = make(map[string]int32)
+	var cerr C.int
+	p := C.hu_if_nameindex(&cerr)
+	if p == nil {
+		return nil, nil, libcErrno(cerr)
+	}
+	defer C.free(unsafe.Pointer(p))
+	base := unsafe.Pointer(p)
+	for i := 0; ; i++ {
+		arr := (*C.struct_if_nameindex)(unsafe.Pointer(uintptr(base) + uintptr(i)*unsafe.Sizeof(C.struct_if_nameindex{})))
+		if arr.if_index == 0 && arr.if_name == nil {
+			break
+		}
+		name := C.GoString(arr.if_name)
+		nameByIndex[int32(arr.if_index)] = name
+		indexByName[name] = int32(arr.if_index)
+	}
+	return nameByIndex, indexByName, nil
 }
 
 // Setreuid wraps libc setreuid for gofer credential switches.
