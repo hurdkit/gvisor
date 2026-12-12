@@ -386,16 +386,10 @@ func TestValidationFail(t *testing.T) {
 	if runtime.GOOS == "hurd" {
 		proxyAndNetgoferErr = "network-proxy-path flag is only supported with sandbox networking"
 	}
-	// On Hurd, --network=host is rejected up front (host networking
-	// unsupported), before the sandbox-only checks below run.
-	hostNetErr := "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
-	if runtime.GOOS != "hurd" {
-		hostNetErr = "network-proxy-path flag is only supported with sandbox networking"
-	}
-	netgoferHostErr := "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
-	if runtime.GOOS != "hurd" {
-		netgoferHostErr = "netgofer flag is only supported with sandbox networking"
-	}
+	// --network=host is supported on Hurd (hostinet over host fds);
+	// the sandbox-only flag checks below fire in the same order.
+	hostNetErr := "network-proxy-path flag is only supported with sandbox networking"
+	netgoferHostErr := "netgofer flag is only supported with sandbox networking"
 	for _, tc := range []struct {
 		name  string
 		flags map[string]string

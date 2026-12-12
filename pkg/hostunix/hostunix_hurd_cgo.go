@@ -224,6 +224,7 @@ import "C"
 
 import (
 	"os"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -362,7 +363,16 @@ func IoctlRetInt(fd int, req uint) (int, error) {
 func Setsockopt(fd int, level int, optname int, optval []byte) error {
 	var p unsafe.Pointer
 	if len(optval) > 0 {
-		p = unsafe.Pointer(&optval[0])
+		// Copy to a fresh pinned allocation: callers may pass a
+		// subslice of a larger Go object containing pointers,
+		// which cgo pointer checking rejects even when pinned
+		// (observed via the hostinet setsockopt trap path).
+		buf := make([]byte, len(optval))
+		copy(buf, optval)
+		var pin runtime.Pinner
+		pin.Pin(&buf[0])
+		defer pin.Unpin()
+		p = unsafe.Pointer(&buf[0])
 	}
 	if e := C.hu_setsockopt(C.int(fd), C.int(level), C.int(optname), p, C.uint(len(optval))); e != 0 {
 		return libcErrno(e)
@@ -389,6 +399,9 @@ func SetsockoptTimeval(fd int, level int, optname int, tv *Timeval) error {
 // mirroring the Linux 4096-byte buffer form.
 func Getsockopt(fd int, level int, optname int) ([]byte, error) {
 	buf := make([]byte, 4096)
+	var pin runtime.Pinner
+	pin.Pin(&buf[0])
+	defer pin.Unpin()
 	n := C.uint(len(buf))
 	if e := C.hu_getsockopt(C.int(fd), C.int(level), C.int(optname), unsafe.Pointer(&buf[0]), &n); e != 0 {
 		return nil, libcErrno(e)

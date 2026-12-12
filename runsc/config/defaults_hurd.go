@@ -34,9 +34,11 @@ const directFSUnsupported = "directfs requires /proc/self/fd host FD reopening, 
 func defaultNetwork() NetworkType { return NetworkNone }
 
 // networkHostUnsupported describes why host networking is unavailable,
-// if it is. Host networking needs Linux capabilities and network
-// namespace plumbing that GNU/Hurd does not provide.
-const networkHostUnsupported = "host networking is not supported on GNU/Hurd; use --network=none (loopback only)"
+// if it is. Empty on Hurd: hostinet sockets run over host fds
+// directly (no netlink, namespace, or capability substrate needed);
+// interface enumeration still fails loudly in the hostinet netlink
+// twin, and the default remains loopback-only.
+const networkHostUnsupported = ""
 
 // defaultPlatform is the default value of the --platform flag. Machtrap is
 // the only real sandbox platform on GNU/Hurd (systrap/kvm/ptrace are
@@ -51,8 +53,6 @@ func unsupportedFlagValue(name, val string) bool {
 	switch name {
 	case "directfs":
 		return val == "true"
-	case "network":
-		return val == "host"
 	}
 	return false
 }

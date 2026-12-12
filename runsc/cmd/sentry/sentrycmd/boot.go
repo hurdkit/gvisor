@@ -539,7 +539,11 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 
 	specutils.LogSpecDebug(spec, conf.OCISeccomp)
 
-	if b.applyCaps {
+	// Hurd has no capability substrate: cap reads/applies are
+	// ENOSYS stubs and HasCapabilities reports none. Skip the whole
+	// apply-caps computation (including hostnet inheritance and the
+	// cgo reexec); confinement there is by Mach task separation.
+	if b.applyCaps && runtime.GOOS != "hurd" {
 		caps := &specs.LinuxCapabilities{}
 
 		gPlatform, err := platformdesc.Lookup(conf.Platform)
