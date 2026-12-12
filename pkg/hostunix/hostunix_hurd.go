@@ -729,6 +729,15 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 		default:
 			return 0, 0, ENOTTY
 		}
+	case SYS_MADVISE:
+		// rdmaproxy/nvproxy pre-fault via raw trap (best-effort,
+		// disable-once on failure). Hurd libc madvise always
+		// fails; forwarding preserves their fallback exactly.
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a1)), int(a2))
+		if err := Madvise(b, int(a3)); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
 	}
 	return 0, 0, ENOSYS
 }
