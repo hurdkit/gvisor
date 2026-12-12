@@ -7,7 +7,10 @@ package(
 
 go_library(
     name = "plugin",
-    srcs = ["plugin_linux.go"],
+    srcs = [
+        "plugin_hurd.go",
+        "plugin_linux.go",
+    ],
     visibility = ["//shim:__subpackages__"],
     deps = [
         "//pkg/shim/v1",  # keep
