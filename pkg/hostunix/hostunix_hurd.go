@@ -708,6 +708,27 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 		return sendmsgTrap(int(a1), unsafe.Pointer(a2), int(a3))
 	case SYS_RECVMSG:
 		return recvmsgTrap(int(a1), unsafe.Pointer(a2), int(a3))
+	case SYS_IOCTL:
+		// Hostinet passes guest cmd numbers. TIOCINQ (0x541b) maps
+		// to Hurd FIONREAD via IoctlFionread (verified on pipes/TCP;
+		// SEQPACKET pflocal returns ENOTTY there as on Linux paths
+		// that tolerate it). TIOCOUTQ and SIOC* interface cmds have
+		// no Hurd substrate (ENOTTY verified in guest) and fail
+		// loudly as ENOTTY rather than ENOSYS.
+		switch a2 {
+		case 0x541b: // TIOCINQ
+			if a3 == 0 {
+				return 0, 0, EFAULT
+			}
+			v, err := IoctlFionread(int(a1))
+			if err != nil {
+				return 0, 0, errnoOf(err)
+			}
+			*(*uint32)(unsafe.Pointer(a3)) = v
+			return 0, 0, 0
+		default:
+			return 0, 0, ENOTTY
+		}
 	}
 	return 0, 0, ENOSYS
 }
