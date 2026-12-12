@@ -738,6 +738,20 @@ func Syscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
 			return 0, 0, errnoOf(err)
 		}
 		return 0, 0, 0
+	case SYS_READ:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, err := Read(int(a1), b)
+		if err != nil {
+			return uintptr(n), 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
+	case SYS_WRITE:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, err := Write(int(a1), b)
+		if err != nil {
+			return uintptr(n), 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
 	}
 	return 0, 0, ENOSYS
 }
@@ -840,6 +854,20 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 			return 0, 0, errnoOf(err)
 		}
 		return 0, 0, 0
+	case SYS_PREAD:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, err := Pread(int(a1), b, int64(a4))
+		if err != nil {
+			return uintptr(n), 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
+	case SYS_PWRITE:
+		b := unsafe.Slice((*byte)(unsafe.Pointer(a2)), int(a3))
+		n, err := Pwrite(int(a1), b, int64(a4))
+		if err != nil {
+			return uintptr(n), 0, errnoOf(err)
+		}
+		return uintptr(n), 0, 0
 	}
 	return 0, 0, ENOSYS
 }
