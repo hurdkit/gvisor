@@ -1353,11 +1353,54 @@ func Munlock(b []byte) error {
 // stub, so mode 0 falls back to extending the file with
 // ftruncate: pgalloc commit semantics (space allocated, reads
 // as zero) are preserved for tmpfile-backed files.
-func Fallocate(fd int, mode uint32, off int64, len int64) error {
-	if mode != 0 {
-		return ENOSYS
+//
+// PUNCH_HOLE|KEEP_SIZE and ZERO_RANGE (with or without
+// KEEP_SIZE) are emulated by zero-filling the range: reads
+// return zeroes exactly as the real operations guarantee,
+// without reclaiming disk space (the ext2fs translator
+// offers no deallocation). This keeps pgalloc decommit
+// correct without its manual-zero fallback and avoids the
+// destroy-time panic when DecommitOnDestroy is set. Other
+// modes (COLLAPSE/INSERT/UNSHARE, PUNCH_HOLE without
+// KEEP_SIZE) keep failing loudly, since their size/shift
+// semantics cannot be emulated by zero-fill alone.
+func Fallocate(fd int, mode uint32, off int64, length int64) error {
+	if off < 0 || length < 0 {
+		return EINVAL
 	}
-	if e := C.hu_fallocate(C.int(fd), C.int(mode), C.off_t(off), C.off_t(len)); e != 0 {
+	if mode != 0 {
+		isPunch := mode == FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE
+		isZero := mode == FALLOC_FL_ZERO_RANGE ||
+			mode == FALLOC_FL_ZERO_RANGE|FALLOC_FL_KEEP_SIZE
+		if !isPunch && !isZero {
+			return ENOSYS
+		}
+		if length == 0 {
+			return nil
+		}
+		zeros := make([]byte, 4096)
+		remaining := length
+		pos := off
+		for remaining > 0 {
+			n := int64(len(zeros))
+			if remaining < n {
+				n = remaining
+			}
+			if _, err := syscall.Pwrite(fd, zeros[:n], pos); err != nil {
+				return err
+			}
+			pos += n
+			remaining -= n
+		}
+		if mode == FALLOC_FL_ZERO_RANGE {
+			// Without KEEP_SIZE the range extends
+			// the file if needed; pwrite already
+			// grew it. Nothing further.
+			_ = off
+		}
+		return nil
+	}
+	if e := C.hu_fallocate(C.int(fd), C.int(mode), C.off_t(off), C.off_t(length)); e != 0 {
 		// posix_fallocate returns a plain glibc errno number
 		// (ENOSYS==38) on failure; the Hurd stdlib ENOSYS is
 		// Mach-encoded. Accept both spellings.
@@ -1369,7 +1412,7 @@ func Fallocate(fd int, mode uint32, off int64, len int64) error {
 		if err := syscall.Fstat(fd, &st); err != nil {
 			return err
 		}
-		if end := off + len; end > st.Size {
+		if end := off + length; end > st.Size {
 			if err := syscall.Ftruncate(fd, end); err != nil {
 				return err
 			}
