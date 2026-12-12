@@ -310,6 +310,9 @@ const (
 	SO_SNDTIMEO      = syscall.SO_SNDTIMEO
 	SO_RCVTIMEO      = syscall.SO_RCVTIMEO
 	SO_ERROR         = syscall.SO_ERROR
+	SO_OOBINLINE     = syscall.SO_OOBINLINE
+	SO_RCVLOWAT      = syscall.SO_RCVLOWAT
+	SO_SNDLOWAT      = syscall.SO_SNDLOWAT
 	SO_TYPE          = syscall.SO_TYPE
 	SO_PEERCRED      = 0 // Hurd: absent (stub)
 	MSG_OOB          = syscall.MSG_OOB
@@ -774,12 +777,73 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 			return 0, 0, errnoOf(err)
 		}
 		return uintptr(n), 0, 0
+	case SYS_GETSOCKOPT:
+		if a4 == 0 || a5 == 0 {
+			return 0, 0, EFAULT
+		}
+		level, name, ok := translateLinuxSockOpt(int(a2), int(a3))
+		if !ok {
+			return 0, 0, ENOPROTOOPT
+		}
+		opt := unsafe.Slice((*byte)(unsafe.Pointer(a4)), int(*(*uint32)(unsafe.Pointer(a5))))
+		got, err := Getsockopt(int(a1), level, name)
+		if err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		n := copy(opt, got)
+		*(*uint32)(unsafe.Pointer(a5)) = uint32(n)
+		return 0, 0, 0
+	case SYS_SETSOCKOPT:
+		level, name, ok := translateLinuxSockOpt(int(a2), int(a3))
+		if !ok {
+			return 0, 0, ENOPROTOOPT
+		}
+		var opt []byte
+		if a5 != 0 {
+			opt = unsafe.Slice((*byte)(unsafe.Pointer(a4)), int(a5))
+		}
+		if err := Setsockopt(int(a1), level, name, opt); err != nil {
+			return 0, 0, errnoOf(err)
+		}
+		return 0, 0, 0
 	case SYS_SENDMSG, SYS_RECVMSG:
 		// Msghdr emulation needs cmsg-aware wrappers; hostinet data
 		// path uses readv/writev/recvfrom/sendto instead. Fail loudly.
 		return 0, 0, ENOSYS
 	}
 	return 0, 0, ENOSYS
+}
+
+// Linux guest-ABI socket levels/option numbers (pkg/abi/linux) differ
+// from Hurd host numbers. Hostinet passes Linux numbers through the
+// raw traps; translate the SOL_SOCKET options it uses. Numeric
+// literals are the abi/linux values (SOL_SOCKET=1; SO_* per socket.go),
+// kept local so hostunix does not import the guest ABI package.
+func translateLinuxSockOpt(level, name int) (int, int, bool) {
+	if level != 1 {
+		return 0, 0, false
+	}
+	switch name {
+	case 2: // SO_REUSEADDR
+		return SOL_SOCKET, SO_REUSEADDR, true
+	case 4: // SO_ERROR
+		return SOL_SOCKET, SO_ERROR, true
+	case 6: // SO_BROADCAST
+		return SOL_SOCKET, SO_BROADCAST, true
+	case 7: // SO_SNDBUF
+		return SOL_SOCKET, SO_SNDBUF, true
+	case 8: // SO_RCVBUF
+		return SOL_SOCKET, SO_RCVBUF, true
+	case 9: // SO_KEEPALIVE (0x8 on Hurd)
+		return SOL_SOCKET, 0x8, true
+	case 10: // SO_OOBINLINE
+		return SOL_SOCKET, SO_OOBINLINE, true
+	case 18: // SO_RCVLOWAT
+		return SOL_SOCKET, SO_RCVLOWAT, true
+	case 19: // SO_SNDLOWAT
+		return SOL_SOCKET, SO_SNDLOWAT, true
+	}
+	return 0, 0, false
 }
 
 func RawSyscall(trap uintptr, a1, a2, a3 uintptr) (uintptr, uintptr, Errno) {
