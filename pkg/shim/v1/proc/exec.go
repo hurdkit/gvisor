@@ -288,19 +288,7 @@ func (e *execProcess) start(ctx context.Context) error {
 	}
 	e.internalPid = internalPid
 
-	go func() {
-		defer e.parent.Monitor.Unsubscribe(eventCh)
-		for event := range eventCh {
-			if event.Pid == e.pid {
-				ExitCh <- Exit{
-					Timestamp: event.Timestamp,
-					ID:        e.id,
-					Status:    event.Status,
-				}
-				break
-			}
-		}
-	}()
+	go e.watchExit(eventCh)
 
 	cu.Release() // cancel cleanup on success.
 	return nil

@@ -11,6 +11,8 @@ go_library(
         "deleted_state.go",
         "exec.go",
         "exec_state.go",
+        "exec_wait_hurd.go",
+        "exec_wait_linux.go",
         "fuse.go",
         "init.go",
         "init_state.go",
