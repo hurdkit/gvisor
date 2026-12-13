@@ -145,13 +145,27 @@ func (n *notifier) waitAndNotify() error {
 		for i, e := range ents {
 			rev := uint32(cfds[i].revents)
 			if rev != 0 {
+				// Gate by the queue's registered interest (plus
+				// ERR/HUP, which Linux always reports): the
+				// expanded 0x1f interest above makes Hurd poll
+				// report POLLOUT instantly and perpetually on an
+				// empty FIFO read end (verified in-guest: 127k
+				// iterations/s with a 10ms timeout, vs POLLIN-only
+				// blocking correctly). Without this gate the loop
+				// below hot-spins Notify/Goyield on that spurious
+				// readiness, burning a core for as long as any
+				// empty FIFO stdin exists in the sandbox.
+				masked := waiter.EventMaskFromLinux(rev) & (e.mask | waiter.EventErr | waiter.EventHUp)
+				if masked == 0 {
+					continue
+				}
 				// Still registered with same queue?
 				n.mu.Lock()
 				cur, ok := n.fdMap[e.fd]
 				same := ok && cur.queue == e.queue
 				n.mu.Unlock()
 				if same {
-					e.queue.Notify(waiter.EventMaskFromLinux(rev))
+					e.queue.Notify(masked)
 					notified = true
 				}
 			}
@@ -159,6 +173,13 @@ func (n *notifier) waitAndNotify() error {
 		n.pauseMu.Unlock()
 		if notified {
 			sync.Goyield()
+		} else {
+			// Poll reported readiness that no waiter wants (the
+			// spurious POLLOUT case above): poll will return
+			// instantly again, so back off briefly instead of
+			// hot-spinning. Real events still wake via the next
+			// poll within one sleep interval.
+			sleep10ms()
 		}
 	}
 }
