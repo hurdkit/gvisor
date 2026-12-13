@@ -187,6 +187,18 @@ static int hu_ioctl_ret_int(int fd, unsigned long req, int *out) {
 	*out = r;
 	return 0;
 }
+// hu_claim_ctty makes fd this process's controlling terminal and
+// puts the calling process group in the foreground, via libc
+// ioctl(TIOCSCTTY, 0) + tcsetpgrp. The caller must already be a
+// session leader (Setsid at spawn); TIOCSCTTY on Hurd's pty
+// translator accepts that sequence (verified in-guest), unlike
+// the Go stdlib's Setctty path which maps to tcsetpgrp alone
+// and fails EIO with no ctty established yet.
+static int hu_claim_ctty(int fd) {
+	if (ioctl(fd, TIOCSCTTY, 0) < 0) return errno;
+	if (tcsetpgrp(fd, getpgrp()) < 0) return errno;
+	return 0;
+}
 // hu_getifaddrs enumerates host interfaces via libc
 // getifaddrs(3). Hurd has no netlink RIB and no raw SIOCGIF*
 // ioctls (ENOTTY verified in-guest), but pfinet populates
@@ -433,6 +445,21 @@ func IoctlRetInt(fd int, req uint) (int, error) {
 		return 0, libcErrno(e)
 	}
 	return int(out), nil
+}
+
+// ClaimControllingTTY makes fd the calling process's controlling
+// terminal with its process group in the foreground. The sentry
+// needs this on Hurd so the host pty line discipline delivers
+// VINTR/VQUIT/VSUSP signals to the sentry's process group, which
+// sighandling then forwards to the guest foreground group; the
+// Go stdlib spawn path (Setctty) cannot do it on Hurd (see
+// sandbox.go). Best-effort at the call site: failure degrades to
+// no host-side signal conversion, not a startup failure.
+func ClaimControllingTTY(fd int) error {
+	if e := C.hu_claim_ctty(C.int(fd)); e != 0 {
+		return libcErrno(e)
+	}
+	return nil
 }
 
 // Setsockopt sets a socket option from raw bytes via libc.

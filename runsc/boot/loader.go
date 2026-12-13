@@ -1721,6 +1721,21 @@ func (l *Loader) run() error {
 		ep.pidns.IncRef()
 	}
 
+	// Claim the console replica as this process's controlling
+	// terminal (Hurd only; Linux did it at spawn via Setctty).
+	// This puts the sentry's process group in the host pty's
+	// foreground, so the host line discipline's VINTR/VQUIT/
+	// VSUSP signals reach sighandling below and are forwarded
+	// to the guest foreground group. Without it those bytes are
+	// delivered to the guest as data and Ctrl-C does nothing.
+	// Best-effort: failure degrades to the pre-claim behavior
+	// (bytes pass through; interactive shells still work).
+	if l.root.spec.Process.Terminal && len(l.root.stdioFDs) > 0 {
+		if err := hostunix.ClaimControllingTTY(l.root.stdioFDs[0].FD()); err != nil {
+			log.Warningf("claiming console controlling TTY: %v", err)
+		}
+	}
+
 	// Handle signals by forwarding them to the root container process
 	// (except for panic signal, which should cause a panic).
 	l.stopSignalForwarding = sighandling.StartSignalForwarding(func(sig linux.Signal) {

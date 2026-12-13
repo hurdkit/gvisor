@@ -1510,6 +1510,13 @@ func IoctlFionread(fd int) (uint32, error) {
 	return v, nil
 }
 
+// ClaimControllingTTY makes fd the calling process's controlling
+// terminal. On Linux the spawn path already did this via
+// SysProcAttr.Setctty (see sandbox.go), so this is a no-op twin
+// of the Hurd helper needed there because Hurd's stdlib spawn
+// cannot claim a ctty (Setctty maps to tcsetpgrp alone).
+func ClaimControllingTTY(fd int) error { return nil }
+
 func Unlinkat(dirfd int, path string, flags int) error { return unix.Unlinkat(dirfd, path, flags) }
 
 func Poll(fds []PollFd, timeout int) (int, error) { return unix.Poll(fds, timeout) }
