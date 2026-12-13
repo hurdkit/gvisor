@@ -1731,7 +1731,10 @@ func (l *Loader) run() error {
 	// Best-effort: failure degrades to the pre-claim behavior
 	// (bytes pass through; interactive shells still work).
 	if l.root.spec.Process.Terminal && len(l.root.stdioFDs) > 0 {
-		if err := hostunix.ClaimControllingTTY(l.root.stdioFDs[0].FD()); err != nil {
+		// stdioFDs were released into the fd table import by
+		// now (their FD() reads -1); the remapped numbers are
+		// stable starting at startingStdioFD.
+		if err := hostunix.ClaimControllingTTY(startingStdioFD); err != nil {
 			log.Warningf("claiming console controlling TTY: %v", err)
 		}
 	}
