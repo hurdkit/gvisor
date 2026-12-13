@@ -19,6 +19,8 @@ package host
 import (
 	"fmt"
 	"math"
+	"os"
+	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
@@ -1001,11 +1003,45 @@ func (f *fileDescription) PRead(ctx context.Context, dst usermem.IOSequence, off
 	return readFromHostFD(ctx, i.hostFD, dst, offset, opts.Flags)
 }
 
+// DIAG104: rate-limited FIFO read/readiness tracing to localize the
+// guest spin on empty Hurd FIFO stdin. Remove after diagnosis.
+// Writes directly to a fixed guest file because sentry log lines
+// do not reach any greppable sink in this deployment.
+var diagFIFOReadCount atomic.Uint64
+var diagFIFOReadyCount atomic.Uint64
+
+func diagFIFOFile(format string, args ...any) {
+	f, err := os.OpenFile("/tmp/diag104.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "DIAG104 "+format+"\n", args...)
+}
+
+func diagFIFOReadLog(format string, args ...any) {
+	n := diagFIFOReadCount.Add(1)
+	if n <= 30 || n%500 == 0 {
+		diagFIFOFile("read: "+format+" (count=%d)", append(args, n)...)
+	}
+}
+
+func diagFIFOReadyLog(format string, args ...any) {
+	n := diagFIFOReadyCount.Add(1)
+	if n <= 30 || n%500 == 0 {
+		diagFIFOFile("readiness: "+format+" (count=%d)", append(args, n)...)
+	}
+}
+
 // Read implements vfs.FileDescriptionImpl.Read.
 //
 // +checklocksexclude:f.offsetMu
 // +checklocksexclude:f.inode.bufMu
 func (f *fileDescription) Read(ctx context.Context, dst usermem.IOSequence, opts vfs.ReadOptions) (int64, error) {
+	isFIFO := f.inode.ftype == hostunix.S_IFIFO
+	if isFIFO {
+		diagFIFOReadLog("enter fd=%d seekable=%v statusflags=0x%x epollable=%v", f.inode.hostFD, f.inode.seekable, f.vfsfd.StatusFlags(), f.inode.epollable)
+	}
 	// Check that flags are supported.
 	//
 	// TODO(gvisor.dev/issue/2601): Support select preadv2 flags.
@@ -1020,6 +1056,9 @@ func (f *fileDescription) Read(ctx context.Context, dst usermem.IOSequence, opts
 			return bufN, err
 		}
 		n, err := readFromHostFD(ctx, i.hostFD, dst, -1, opts.Flags)
+		if isFIFO {
+			diagFIFOReadLog("hostfd read fd=%d n=%d err=%v bufN=%d", i.hostFD, n, err, bufN)
+		}
 		total := bufN + n
 		if isBlockError(err) {
 			// If we got any data at all, return it as a "completed" partial read
@@ -1299,7 +1338,11 @@ func (f *fileDescription) EventUnregister(e *waiter.Entry) {
 
 // Readiness uses the poll() syscall to check the status of the underlying FD.
 func (f *fileDescription) Readiness(mask waiter.EventMask) waiter.EventMask {
-	return fdnotifier.NonBlockingPoll(int32(f.inode.hostFD), mask)
+	got := fdnotifier.NonBlockingPoll(int32(f.inode.hostFD), mask)
+	if f.inode.ftype == hostunix.S_IFIFO {
+		diagFIFOReadyLog("fd=%d mask=%v got=%v", f.inode.hostFD, mask, got)
+	}
+	return got
 }
 
 // Epollable implements FileDescriptionImpl.Epollable.
