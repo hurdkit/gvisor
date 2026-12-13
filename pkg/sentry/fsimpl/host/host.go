@@ -1016,6 +1016,27 @@ func (f *fileDescription) Read(ctx context.Context, dst usermem.IOSequence, opts
 		if err != nil {
 			return bufN, err
 		}
+		if bufN == 0 && i.ftype == hostunix.S_IFIFO {
+			// Hurd FIFO host fds cannot be made nonblocking after
+			// open: F_SETFL O_NONBLOCK is silently ignored by the
+			// fifo translator (verified in-guest via libc and Go
+			// fcntl; only open-time O_NONBLOCK works, and stdio fds
+			// arrive already open). A blocking host read here traps
+			// the guest thread inside the kernel read: signals
+			// cannot be delivered, stops wedge, and the thread
+			// churns CPU on every interrupt restart. Poll first
+			// instead: when nothing is ready, return WouldBlock so
+			// the vfs layer parks the guest thread on the waiter
+			// queue (interruptible, signal-aware); when ready, the
+			// blocking host read returns data or EOF immediately.
+			// A racing second reader could still drain the pipe
+			// between poll and read and re-block us; stdio pipes
+			// have a single reader, and the alternative (trapped
+			// thread) is strictly worse.
+			if ready := fdnotifier.NonBlockingPoll(int32(i.hostFD), waiter.EventIn|waiter.EventHUp); ready&waiter.ReadableEvents == 0 && ready&waiter.EventHUp == 0 {
+				return 0, linuxerr.ErrWouldBlock
+			}
+		}
 		n, err := readFromHostFD(ctx, i.hostFD, dst, -1, opts.Flags)
 		total := bufN + n
 		if isBlockError(err) {
