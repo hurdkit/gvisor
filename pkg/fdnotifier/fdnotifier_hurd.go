@@ -157,17 +157,22 @@ func (n *notifier) waitAndNotify() error {
 		for i, e := range ents {
 			rev := uint32(cfds[i].revents)
 			if rev != 0 {
-				// Gate by the queue's registered interest (plus
-				// ERR/HUP, which Linux always reports): the
-				// expanded 0x1f interest above makes Hurd poll
-				// report POLLOUT instantly and perpetually on an
-				// empty FIFO read end (verified in-guest: 127k
-				// iterations/s with a 10ms timeout, vs POLLIN-only
-				// blocking correctly). Without this gate the loop
-				// below hot-spins Notify/Goyield on that spurious
+				// Gate strictly by the queue's registered
+				// interest: the expanded 0x1f interest above
+				// makes Hurd poll report POLLOUT instantly and
+				// perpetually on an empty FIFO read end
+				// (verified in-guest: 127k iterations/s with a
+				// 10ms timeout, vs POLLIN-only blocking
+				// correctly), and POLLHUP spuriously on live
+				// sockets. Without this gate the loop below
+				// hot-spins Notify/Goyield on that spurious
 				// readiness, burning a core for as long as any
-				// empty FIFO stdin exists in the sandbox.
-				masked := waiter.EventMaskFromLinux(rev) & (e.mask | waiter.EventErr | waiter.EventHUp)
+				// such fd is registered. ERR/HUP are not added
+				// unconditionally: waiters that need them
+				// (e.g. blocking connect) register them in
+				// their mask, and Queue.Notify masks to entry
+				// masks regardless.
+				masked := waiter.EventMaskFromLinux(rev) & e.mask
 				if masked == 0 {
 					continue
 				}
@@ -229,13 +234,15 @@ func Resume() { shared.pauseMu.Unlock() }
 func sleep10ms() { sleepMs(10) }
 
 // sleepMs sleeps via an empty-set poll timeout: no exported
-// Nanosleep exists in the Hurd Go stdlib, and poll(fd=-1) with a
-// timeout is the portable sleep primitive here.
+// Nanosleep exists in the Hurd Go stdlib. The set must be empty
+// (nfds=0): Hurd poll with only fd=-1 entries returns instantly
+// instead of sleeping (verified in-guest: poll(fd=-1,100ms)
+// returns in <1ms while poll(NULL,0,100ms) sleeps the full
+// interval), which previously turned the spurious-readiness
+// backoff into a hot spin.
 func sleepMs(ms int) {
-	var one C.struct_pollfd
-	one.fd = -1
 	var cerr C.int
-	C.fdnotifier_poll(&one, 1, C.int(ms), &cerr)
+	C.fdnotifier_poll(nil, 0, C.int(ms), &cerr)
 }
 
 // NonBlockingPoll polls fd in non-blocking fashion (timeout 0).
