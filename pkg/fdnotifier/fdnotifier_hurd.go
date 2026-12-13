@@ -94,6 +94,13 @@ func (n *notifier) hasFD(fd int32) bool {
 }
 
 func (n *notifier) waitAndNotify() error {
+	// Consecutive spurious-readiness rounds (poll returned
+	// readiness no waiter wants, e.g. Hurd FIFO POLLOUT): back
+	// off exponentially so an idle sandbox does not burn a
+	// fixed ~100 poll rounds/s per fdnotifier indefinitely
+	// (measured ~19 ticks/s per idle sandbox process plus
+	// pflocal IPC load, boot111). Reset on any real notify.
+	spuriousBackoffMs := 10
 	for {
 		// Snapshot membership under mu.
 		n.mu.Lock()
@@ -129,8 +136,13 @@ func (n *notifier) waitAndNotify() error {
 			cfds[i].events = C.short(e.mask.ToLinux() | 0x1f) // POLLIN|POLLOUT|POLLERR|POLLHUP
 		}
 		var cerr C.int
-		// Short timeout so membership changes are picked up promptly.
-		r := C.fdnotifier_poll(&cfds[0], C.nfds_t(len(cfds)), 10, &cerr)
+		// Poll timeout bounds how quickly membership changes
+		// (AddFD/RemoveFD) are observed. 100ms keeps that
+		// latency imperceptible for stdio while cutting idle
+		// wakeups 10x vs the previous 10ms: with no registration
+		// changes an idle loop previously rebuilt its snapshot
+		// and re-polled ~100 times/s forever (boot111).
+		r := C.fdnotifier_poll(&cfds[0], C.nfds_t(len(cfds)), 100, &cerr)
 		if r < 0 {
 			if syscall.Errno(cerr) == syscall.EINTR {
 				continue
@@ -172,14 +184,20 @@ func (n *notifier) waitAndNotify() error {
 		}
 		n.pauseMu.Unlock()
 		if notified {
+			spuriousBackoffMs = 10
 			sync.Goyield()
 		} else {
 			// Poll reported readiness that no waiter wants (the
 			// spurious POLLOUT case above): poll will return
-			// instantly again, so back off briefly instead of
-			// hot-spinning. Real events still wake via the next
-			// poll within one sleep interval.
-			sleep10ms()
+			// instantly again, so back off instead of
+			// hot-spinning. Exponential to a 100ms cap: real
+			// events still wake via the next poll within one
+			// backoff interval, and a permanently spurious fd
+			// costs ~10 rounds/s instead of ~100.
+			sleepMs(spuriousBackoffMs)
+			if spuriousBackoffMs < 100 {
+				spuriousBackoffMs *= 2
+			}
 		}
 	}
 }
@@ -208,15 +226,16 @@ func Pause() { shared.pauseMu.Lock() }
 // Resume ends the effect of a previous call to Pause.
 func Resume() { shared.pauseMu.Unlock() }
 
-func sleep10ms() {
-	// No exported Nanosleep on Hurd stdlib; poll with timeout 0 on
-	// an empty set acts as a sleep. Use poll(-1 fd) via C helper path:
-	// simplest portable sleep is runtime-aware busy wait avoided by
-	// a zero-fd poll with timeout.
+func sleep10ms() { sleepMs(10) }
+
+// sleepMs sleeps via an empty-set poll timeout: no exported
+// Nanosleep exists in the Hurd Go stdlib, and poll(fd=-1) with a
+// timeout is the portable sleep primitive here.
+func sleepMs(ms int) {
 	var one C.struct_pollfd
 	one.fd = -1
 	var cerr C.int
-	C.fdnotifier_poll(&one, 1, 10, &cerr)
+	C.fdnotifier_poll(&one, 1, C.int(ms), &cerr)
 }
 
 // NonBlockingPoll polls fd in non-blocking fashion (timeout 0).
