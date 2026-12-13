@@ -128,7 +128,9 @@ type bitPair struct{ linux, hurd uint32 }
 func mapBits(v uint32, pairs []bitPair, toHurd bool) uint32 {
 	var out uint32
 	for _, p := range pairs {
-		from, to := p.linux, p.hurd
+		// toHurd=false converts Hurd -> Linux (input holds Hurd
+		// bits); toHurd=true converts Linux -> Hurd.
+		from, to := p.hurd, p.linux
 		if toHurd {
 			from, to = to, from
 		}
