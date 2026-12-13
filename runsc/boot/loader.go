@@ -2157,6 +2157,16 @@ func (l *Loader) monitorGofer(cid string, goferFD int) bool {
 			break
 		}
 		events[0].Revents = 0
+		if runtime.GOOS == "hurd" {
+			// A live Hurd socket with a non-full send buffer
+			// reports POLLOUT instantly, so without a pause
+			// this loop re-polls at syscall rate for the whole
+			// container lifetime (measured ~0.4 core per idle
+			// sandbox, boot111). Disconnect detection is
+			// delayed by at most this interval, which is fine
+			// for gofer-death cleanup.
+			gtime.Sleep(100 * gtime.Millisecond)
+		}
 	}
 
 	tg, err := l.threadGroupFromID(execID{cid: cid})
