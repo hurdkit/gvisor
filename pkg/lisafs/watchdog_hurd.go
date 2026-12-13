@@ -17,6 +17,8 @@
 package lisafs
 
 import (
+	"time"
+
 	"gvisor.dev/gvisor/pkg/hostunix"
 )
 
@@ -46,4 +48,18 @@ func (c *Client) sockClosed(ev hostunix.PollFd) bool {
 		return true
 	}
 	return ev.Revents&hostunix.POLLERR != 0
+}
+
+// watchdogLiveSleep paces watchdog re-polling after a live-traffic
+// wakeup. Hurd poll reports POLLHUP on live lisafs sockets, and
+// hostunix.Poll always passes HUP through its mask, so Ppoll
+// returns instantly on every round; without a pause the watchdog
+// re-polls at syscall rate for the sandbox lifetime (measured
+// boot112: one watchdog goroutine per gofer mount, ~0.1 core per
+// idle sandbox plus pflocal IPC). The hostunix masked-wakeup
+// backoff does not apply here because the spurious HUP makes the
+// wakeup "ready", not masked. Genuine close still surfaces via
+// POLLERR or reader EOF within one interval.
+func (c *Client) watchdogLiveSleep() {
+	time.Sleep(100 * time.Millisecond)
 }

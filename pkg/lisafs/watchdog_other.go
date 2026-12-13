@@ -27,3 +27,7 @@ import (
 func (c *Client) sockClosed(ev hostunix.PollFd) bool {
 	return true
 }
+
+// watchdogLiveSleep is a no-op off Hurd: Linux poll blocks until a
+// real HUP/RDHUP, so the watchdog never re-polls live sockets.
+func (c *Client) watchdogLiveSleep() {}

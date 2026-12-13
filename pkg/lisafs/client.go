@@ -197,10 +197,12 @@ func (c *Client) watchdog() {
 	// is trusted (watchdog_hurd.go); other platforms trust
 	// every wakeup (watchdog_other.go). Genuine peer-close
 	// surfaces as EOF in regular readers, which fail their
-	// RPCs and drive teardown. The hostunix Poll backoff
-	// (masked-wakeup pacing) keeps this re-poll loop cheap
-	// (~100/sec worst case) when a dead peer leaves the fd
-	// permanently ready, instead of busy-spinning.
+	// RPCs and drive teardown. On Hurd the spurious HUP makes
+	// every poll return instantly with a "ready" wakeup (not a
+	// masked one), so the hostunix masked-wakeup backoff never
+	// engages; watchdogLiveSleep paces the re-poll instead
+	// (boot112: goroutine dumps showed one watchdog per gofer
+	// mount polling continuously in otherwise idle sandboxes).
 	//
 	// The poll carries a timeout because Hurd poll may not
 	// wake at all for a locally shut-down socket: Close()
@@ -231,6 +233,7 @@ func (c *Client) watchdog() {
 			break
 		}
 		if !c.sockClosed(events[0]) {
+			c.watchdogLiveSleep()
 			continue
 		}
 		break
