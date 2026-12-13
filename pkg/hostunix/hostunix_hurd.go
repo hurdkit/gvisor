@@ -1127,32 +1127,115 @@ func Syscall6(trap uintptr, a1, a2, a3, a4, a5, a6 uintptr) (uintptr, uintptr, E
 
 // Linux guest-ABI socket levels/option numbers (pkg/abi/linux) differ
 // from Hurd host numbers. Hostinet passes Linux numbers through the
-// raw traps; translate the SOL_SOCKET options it uses. Numeric
-// literals are the abi/linux values (SOL_SOCKET=1; SO_* per socket.go),
-// kept local so hostunix does not import the guest ABI package.
+// raw traps; translate the options it uses. Numeric literals are the
+// abi/linux values (levels and IP/IPV6/SO/TCP option numbers per
+// ip.go and socket.go), kept local so hostunix does not import the
+// guest ABI package. Hurd numbers are from the toolchain zerrors
+// (syscall package) and measured in-guest. Options without a Hurd
+// counterpart stay untranslated (ENOPROTOOPT from the trap), matching
+// pfinet's loud-refusal behavior for unsupported options.
 func translateLinuxSockOpt(level, name int) (int, int, bool) {
-	if level != 1 {
-		return 0, 0, false
-	}
-	switch name {
-	case 2: // SO_REUSEADDR
-		return SOL_SOCKET, SO_REUSEADDR, true
-	case 4: // SO_ERROR
-		return SOL_SOCKET, SO_ERROR, true
-	case 6: // SO_BROADCAST
-		return SOL_SOCKET, SO_BROADCAST, true
-	case 7: // SO_SNDBUF
-		return SOL_SOCKET, SO_SNDBUF, true
-	case 8: // SO_RCVBUF
-		return SOL_SOCKET, SO_RCVBUF, true
-	case 9: // SO_KEEPALIVE (0x8 on Hurd)
-		return SOL_SOCKET, 0x8, true
-	case 10: // SO_OOBINLINE
-		return SOL_SOCKET, SO_OOBINLINE, true
-	case 18: // SO_RCVLOWAT
-		return SOL_SOCKET, SO_RCVLOWAT, true
-	case 19: // SO_SNDLOWAT
-		return SOL_SOCKET, SO_SNDLOWAT, true
+	switch level {
+	case 1: // SOL_SOCKET
+		switch name {
+		case 2: // SO_REUSEADDR
+			return SOL_SOCKET, SO_REUSEADDR, true
+		case 4: // SO_ERROR
+			return SOL_SOCKET, SO_ERROR, true
+		case 6: // SO_BROADCAST
+			return SOL_SOCKET, SO_BROADCAST, true
+		case 7: // SO_SNDBUF
+			return SOL_SOCKET, SO_SNDBUF, true
+		case 8: // SO_RCVBUF
+			return SOL_SOCKET, SO_RCVBUF, true
+		case 9: // SO_KEEPALIVE (0x8 on Hurd)
+			return SOL_SOCKET, 0x8, true
+		case 10: // SO_OOBINLINE
+			return SOL_SOCKET, SO_OOBINLINE, true
+		case 13: // SO_LINGER
+			return SOL_SOCKET, 0x80, true
+		case 15: // SO_REUSEPORT (0x200 on Hurd; pfinet refuses it)
+			return SOL_SOCKET, 0x200, true
+		case 18: // SO_RCVLOWAT
+			return SOL_SOCKET, SO_RCVLOWAT, true
+		case 19: // SO_SNDLOWAT
+			return SOL_SOCKET, SO_SNDLOWAT, true
+		case 25: // SO_BINDTODEVICE (0x801 on Hurd, verified in-guest)
+			return SOL_SOCKET, 0x801, true
+		case 29: // SO_TIMESTAMP
+			return SOL_SOCKET, 0x400, true
+		case 30: // SO_ACCEPTCONN
+			return SOL_SOCKET, 0x2, true
+		}
+	case 0: // SOL_IP
+		switch name {
+		case 1: // IP_TOS
+			return SOL_IP, 0x3, true
+		case 2: // IP_TTL
+			return SOL_IP, 0x4, true
+		case 3: // IP_HDRINCL
+			return SOL_IP, 0x2, true
+		case 8: // IP_PKTINFO
+			return SOL_IP, 0x19, true
+		case 32: // IP_MULTICAST_IF
+			return SOL_IP, 0x9, true
+		case 33: // IP_MULTICAST_TTL
+			return SOL_IP, 0xa, true
+		case 34: // IP_MULTICAST_LOOP
+			return SOL_IP, 0xb, true
+		case 35: // IP_ADD_MEMBERSHIP
+			return SOL_IP, 0xc, true
+		case 36: // IP_DROP_MEMBERSHIP
+			return SOL_IP, 0xd, true
+		}
+	case 41: // SOL_IPV6
+		switch name {
+		case 7: // IPV6_CHECKSUM
+			return 0x29, 0x7, true
+		case 16: // IPV6_UNICAST_HOPS
+			return 0x29, 0x10, true
+		case 18: // IPV6_MULTICAST_HOPS
+			return 0x29, 0x12, true
+		case 20: // IPV6_ADD_MEMBERSHIP
+			return 0x29, 0x14, true
+		case 21: // IPV6_DROP_MEMBERSHIP
+			return 0x29, 0x15, true
+		case 25: // IPV6_RECVERR
+			return 0x29, 0x19, true
+		case 26: // IPV6_V6ONLY
+			return 0x29, 0x1a, true
+		case 49: // IPV6_RECVPKTINFO
+			return 0x29, 0x31, true
+		case 51: // IPV6_RECVHOPLIMIT
+			return 0x29, 0x33, true
+		case 66: // IPV6_RECVTCLASS
+			return 0x29, 0x42, true
+		case 67: // IPV6_TCLASS
+			return 0x29, 0x43, true
+		}
+	case 6: // SOL_TCP
+		switch name {
+		case 1: // TCP_NODELAY
+			return SOL_TCP, 0x1, true
+		case 2: // TCP_MAXSEG
+			return SOL_TCP, 0x2, true
+		case 3: // TCP_CORK
+			return SOL_TCP, 0x3, true
+		case 4: // TCP_KEEPIDLE
+			return SOL_TCP, 0x4, true
+		case 5: // TCP_KEEPINTVL
+			return SOL_TCP, 0x5, true
+		case 6: // TCP_KEEPCNT
+			return SOL_TCP, 0x6, true
+		case 7: // TCP_SYNCNT
+			return SOL_TCP, 0x7, true
+		case 12: // TCP_QUICKACK
+			return SOL_TCP, 0xc, true
+		case 13: // TCP_CONGESTION
+			return SOL_TCP, 0xd, true
+		case 36: // TCP_INQ
+			return SOL_TCP, 0x24, true
+		}
 	}
 	return 0, 0, false
 }
