@@ -292,25 +292,22 @@ func newInode(ctx context.Context, fs *filesystem, hostFD int, savable bool, res
 	i.mmapFile.SetFD(hostFD)
 
 	// If the hostFD can return EWOULDBLOCK when set to non-blocking, do so and
-	// handle blocking behavior in the sentry. Hurd FIFOs are the
-	// exception: glibc-hurd still blocks in read(2) on an empty
-	// O_NONBLOCK FIFO read end (verified with nbprobe3: read
-	// blocks until data arrives, then returns it), so the
-	// blocking-read plus poll(2)-notifier wakeup is already the
-	// correct wakeup model there, and flipping O_NONBLOCK on a
-	// shared open file description (the FIFO read end is also
-	// the guest shell's stdin) corrupts the guest-visible flag
-	// state. Register such fds with the notifier for
-	// readiness/EOF notification but leave the blocking flag
-	// untouched; the sentry read then blocks in the host until
-	// data/EOF moves it, exactly as it did before pollable
-	// registration existed. Non-FIFO pollable fds keep the
-	// Linux contract (nonblocking + notifier).
+	// handle blocking behavior in the sentry. Hurd FIFOs used to be
+	// exempted here on the belief that Hurd ignores O_NONBLOCK for
+	// FIFO reads (an early probe through Go's os.File poller, which
+	// waits instead of returning EAGAIN). A raw syscall probe shows
+	// Hurd does honor O_NONBLOCK: read returns EAGAIN immediately on
+	// an empty FIFO. Leaving the fd blocking was harmful: the guest
+	// reader thread trapped inside the host read could not be
+	// signalled, its stops wedged the sandbox, and the thread churned
+	// CPU being restarted after every interrupt. Guest-visible flag
+	// state lives in the sentry fd table, so setting the host flag
+	// does not corrupt it. FIFOs therefore follow the same contract
+	// as every other pollable fd: nonblocking host fd, readiness via
+	// the notifier, blocking handled by the sentry waiter queue.
 	if i.epollable {
-		if i.ftype != hostunix.S_IFIFO {
-			if err := hostunix.SetNonblock(i.hostFD, true); err != nil {
-				return nil, err
-			}
+		if err := hostunix.SetNonblock(i.hostFD, true); err != nil {
+			return nil, err
 		}
 		if err := fdnotifier.AddFD(int32(i.hostFD), &i.queue); err != nil {
 			return nil, err
