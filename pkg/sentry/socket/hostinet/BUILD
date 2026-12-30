@@ -8,12 +8,22 @@ package(
 go_test(
     name = "hostinet_test",
     size = "small",
-    srcs = ["stack_test.go"],
+    srcs = [
+        "keepalive_hurd_test.go",
+        "stack_test.go",
+    ],
     embed = [":hostinet"],
     deps = [
-        "//pkg/hostunix:hostunix",
         "//pkg/abi/linux",
+        "//pkg/context",
+        "//pkg/errors/linuxerr",
+        "//pkg/hostarch",
+        "//pkg/hostunix:hostunix",
         "//pkg/sentry/inet",
+        "//pkg/sentry/vfs",
+        "//pkg/syserr",
+        "//pkg/usermem",
+        "//pkg/waiter",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )
@@ -22,6 +32,8 @@ go_library(
     name = "hostinet",
     srcs = [
         "hostinet.go",
+        "keepalive_hurd.go",
+        "keepalive_stub.go",
         "netlink.go",
         "netlink_hurd.go",
         "save_restore.go",
@@ -45,6 +57,7 @@ go_library(
         "//pkg/errors/linuxerr",
         "//pkg/fdnotifier",
         "//pkg/hostarch",
+        "//pkg/hostunix:hostunix",
         "//pkg/log",
         "//pkg/marshal",
         "//pkg/marshal/primitive",

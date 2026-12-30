@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostunix"
 	"gvisor.dev/gvisor/pkg/log"
@@ -40,12 +41,16 @@ import (
 //
 // +stateify savable
 type listenerState struct {
-	addr         []byte
-	backlog      int32
-	reuseAddr    int32
-	reusePort    int32
-	v6Only       int32
-	bindToDevice string
+	addr              []byte
+	backlog           int32
+	reuseAddr         int32
+	reusePort         int32
+	v6Only            int32
+	bindToDevice      string
+	keepAliveEnabled  int32
+	keepAliveIdle     int32
+	keepAliveInterval int32
+	keepAliveCount    int32
 }
 
 // The restore helpers acquire this mutex themselves. checklocks cannot export
@@ -90,6 +95,12 @@ func (s *Socket) beforeSave() {
 	if dev, err := hostunix.GetsockoptString(s.fd, hostunix.SOL_SOCKET, hostunix.SO_BINDTODEVICE); err == nil {
 		l.bindToDevice = dev
 	}
+	if s.keepaliveEnabled() {
+		l.keepAliveEnabled = 1
+	}
+	l.keepAliveIdle = s.keepaliveGetTimerOption(linux.TCP_KEEPIDLE)
+	l.keepAliveInterval = s.keepaliveGetTimerOption(linux.TCP_KEEPINTVL)
+	l.keepAliveCount = s.keepaliveGetTimerOption(linux.TCP_KEEPCNT)
 	s.savedListener = l
 }
 
@@ -154,6 +165,13 @@ func (s *Socket) restoreListener() error {
 			return fmt.Errorf("setting SO_BINDTODEVICE to %q: %w", l.bindToDevice, err)
 		}
 	}
+	keepAliveEnabled := l.keepAliveEnabled != 0
+	if keepAliveEnabled {
+		if err := hurdSetKeepAlive(fd, true); err != nil {
+			log.Warningf("hostinet: restoring SO_KEEPALIVE on listener: %v", err)
+			keepAliveEnabled = false
+		}
+	}
 	if err := bind(fd, l.addr); err != nil {
 		_ = hostunix.Close(fd)
 		return fmt.Errorf("binding: %w", err)
@@ -167,6 +185,7 @@ func (s *Socket) restoreListener() error {
 		return fmt.Errorf("registering with fdnotifier: %w", err)
 	}
 	s.fd = fd
+	s.keepaliveRestoreState(keepAliveEnabled, l.keepAliveIdle, l.keepAliveInterval, l.keepAliveCount)
 	s.savedListener = nil
 	return nil
 }
