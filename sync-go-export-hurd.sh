@@ -42,6 +42,10 @@ if ! git -C "$EXPORT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
     echo "== checking out export worktree $GO_EXPORT_REF"
     git -C "$EXPORT" checkout -f "$GO_EXPORT_REF"
+    # Drop untracked/ignored files from a previous ref's overlay so a
+    # re-sync with a different HURD_REF or rebased export cannot carry
+    # stale Hurd files into the new tree.
+    git -C "$EXPORT" clean -fdxq
 fi
 echo "== overlaying $HURD_REF files since merge-base $BASE"
 copied=0
