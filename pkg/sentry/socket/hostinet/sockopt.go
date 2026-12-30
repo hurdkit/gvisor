@@ -200,6 +200,36 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level, name int, optValAddr hostarch
 		// they gave us.
 		opt = make([]byte, optLen)
 	}
+	if runtime.GOOS == "hurd" && isTCPStreamSocket(s) {
+		if level == linux.SOL_SOCKET && name == linux.SO_KEEPALIVE {
+			var v uint32
+			if s.keepaliveEnabled() {
+				v = 1
+			}
+			hostarch.ByteOrder.PutUint32(opt[:4], v)
+			if uint64(optLen) < sockOpt.Size {
+				opt = opt[:optLen]
+			}
+			optP := primitive.ByteSlice(opt)
+			return &optP, nil
+		}
+		if level == linux.SOL_TCP && isKeepAliveTimerOption(name) {
+			hostarch.ByteOrder.PutUint32(opt[:4], uint32(s.keepaliveGetTimerOption(name)))
+			if uint64(optLen) < sockOpt.Size {
+				opt = opt[:optLen]
+			}
+			optP := primitive.ByteSlice(opt)
+			return &optP, nil
+		}
+	}
+	if runtime.GOOS == "hurd" && level == linux.SOL_SOCKET && name == linux.SO_ERROR && s.keepaliveTimedOut() {
+		hostarch.ByteOrder.PutUint32(opt[:4], uint32(syserr.ErrTimedOut.ToLinux()))
+		if uint64(optLen) < sockOpt.Size {
+			opt = opt[:optLen]
+		}
+		optP := primitive.ByteSlice(opt)
+		return &optP, nil
+	}
 	if err := preGetSockOpt(t, level, name, optValAddr, opt); err != nil {
 		return nil, syserr.FromError(err)
 	}
@@ -282,17 +312,47 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level, name int, opt []byte) *syserr
 	if level == linux.SOL_SOCKET && name == linux.SO_RCVBUFFORCE && !t.HasRootCapability(linux.CAP_NET_ADMIN) {
 		return syserr.ErrNotPermitted
 	}
-	if _, _, errno := hostunix.Syscall6(hostunix.SYS_SETSOCKOPT, uintptr(s.fd), uintptr(level), uintptr(name), uintptr(firstBytePtr(opt)), uintptr(len(opt)), 0); errno != 0 {
-		// Hurd pfinet has no TCP keepalive timers and rejects these
-		// options. Linux accepts them and Node/libuv sets them before
-		// connect, treating a failure as a connection error; keep the
-		// guest contract by treating unsupported keepalive timers as
-		// no-ops on Hurd.
-		if runtime.GOOS == "hurd" && errno == hostunix.ENOPROTOOPT && level == linux.SOL_TCP &&
-			(name == linux.TCP_KEEPIDLE || name == linux.TCP_KEEPINTVL || name == linux.TCP_KEEPCNT) {
+	if runtime.GOOS == "hurd" && isTCPStreamSocket(s) {
+		if level == linux.SOL_SOCKET && name == linux.SO_KEEPALIVE {
+			v := hostarch.ByteOrder.Uint32(opt)
+			// Still ask pfinet to enable keepalive so its fixed default
+			// probes remain available alongside the fallback timer.
+			if err := hurdSetKeepAlive(s.fd, v != 0); err != nil {
+				return syserr.FromError(err)
+			}
+			s.keepaliveSetEnabled(v != 0)
 			return nil
 		}
+		if level == linux.SOL_TCP && isKeepAliveTimerOption(name) {
+			v := hostarch.ByteOrder.Uint32(opt)
+			switch name {
+			case linux.TCP_KEEPIDLE:
+				if v < 1 || v > linux.MAX_TCP_KEEPIDLE {
+					return syserr.ErrInvalidArgument
+				}
+			case linux.TCP_KEEPINTVL:
+				if v < 1 || v > linux.MAX_TCP_KEEPINTVL {
+					return syserr.ErrInvalidArgument
+				}
+			case linux.TCP_KEEPCNT:
+				if v < 1 || v > linux.MAX_TCP_KEEPCNT {
+					return syserr.ErrInvalidArgument
+				}
+			}
+			s.keepaliveSetTimerOption(name, int32(v))
+			return nil
+		}
+	}
+	if _, _, errno := hostunix.Syscall6(hostunix.SYS_SETSOCKOPT, uintptr(s.fd), uintptr(level), uintptr(name), uintptr(firstBytePtr(opt)), uintptr(len(opt)), 0); errno != 0 {
 		return syserr.FromError(errno)
 	}
 	return nil
+}
+
+func isKeepAliveTimerOption(name int) bool {
+	return name == linux.TCP_KEEPIDLE || name == linux.TCP_KEEPINTVL || name == linux.TCP_KEEPCNT
+}
+
+func isTCPStreamSocket(s *Socket) bool {
+	return s.stype == linux.SOCK_STREAM && s.protocol == linux.IPPROTO_TCP
 }

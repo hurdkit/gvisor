@@ -187,6 +187,9 @@ type Socket struct {
 
 	// savedListener is set by beforeSave if this socket is listening.
 	savedListener *listenerState
+
+	// keepalive tracks the Hurd TCP keepalive fallback state.
+	keepalive keepaliveState `state:"nosave"`
 }
 
 var _ = socket.Socket(&Socket{})
@@ -222,6 +225,7 @@ func newSocket(t *kernel.Task, family int, stype linux.SockType, protocol int, f
 // Release implements vfs.FileDescriptionImpl.Release.
 func (s *Socket) Release(ctx context.Context) {
 	kernel.KernelFromContext(ctx).DeleteSocket(&s.vfsfd)
+	s.keepaliveStop()
 	if s.fd < 0 {
 		return
 	}
@@ -258,10 +262,16 @@ func (s *Socket) Read(ctx context.Context, dst usermem.IOSequence, opts vfs.Read
 	if s.fd < 0 {
 		return 0, linuxerr.ECONNRESET
 	}
+	if s.keepaliveTimedOut() {
+		return 0, linuxerr.ETIMEDOUT
+	}
 
 	reader := hostfd.GetReadWriterAt(int32(s.fd), -1, opts.Flags)
 	defer hostfd.PutReadWriterAt(reader)
 	n, err := dst.CopyOutFrom(ctx, reader)
+	if err == nil && n > 0 {
+		s.keepaliveTouch()
+	}
 	return int64(n), err
 }
 
@@ -296,10 +306,16 @@ func (s *Socket) Write(ctx context.Context, src usermem.IOSequence, opts vfs.Wri
 	if s.isOversizedPing(src.NumBytes()) {
 		return 0, linuxerr.EMSGSIZE
 	}
+	if s.keepaliveTimedOut() {
+		return 0, linuxerr.ETIMEDOUT
+	}
 
 	writer := hostfd.GetReadWriterAt(int32(s.fd), -1, opts.Flags)
 	defer hostfd.PutReadWriterAt(writer)
 	n, err := src.CopyInTo(ctx, writer)
+	if err == nil && n > 0 {
+		s.keepaliveTouch()
+	}
 	return int64(n), err
 }
 
@@ -387,7 +403,18 @@ func (s *Socket) Readiness(mask waiter.EventMask) waiter.EventMask {
 	if s.fd < 0 {
 		return waiter.EventHUp | waiter.EventErr | waiter.EventRdHUp
 	}
+	if s.keepaliveTimedOut() {
+		return waiter.EventErr | waiter.EventHUp | waiter.EventRdHUp | waiter.EventIn
+	}
 	r := fdnotifier.NonBlockingPoll(int32(s.fd), mask)
+	if runtime.GOOS == "hurd" {
+		if s.keepaliveEnabled() {
+			s.keepaliveMaybeArmPolled(r)
+		}
+		if s.keepaliveTimedOut() {
+			return r | waiter.EventErr | waiter.EventHUp | waiter.EventRdHUp | waiter.EventIn
+		}
+	}
 	if runtime.GOOS == "hurd" && s.pendingErr.Load() != 0 {
 		// Present the Linux post-failure shape (see
 		// pendingErr) while the stash is set. Queue wakeup
@@ -472,7 +499,12 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 		// A successful (re)connect clears any stashed
 		// failed-connect readiness (see pendingErr).
 		s.pendingErr.Store(0)
+		s.keepaliveConnectStarted()
+		s.keepaliveConnectSucceeded()
 		return nil
+	}
+	if errno == hostunix.EINPROGRESS {
+		s.keepaliveConnectStarted()
 	}
 	// The host socket is always non-blocking, so we expect connect to
 	// return EINPROGRESS. If we are emulating a blocking socket, we will
@@ -534,6 +566,7 @@ func (s *Socket) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr
 		return syserr.FromError(translateIOSyscallError(errno))
 	}
 	s.pendingErr.Store(0)
+	s.keepaliveConnectSucceeded()
 	return nil
 }
 
@@ -593,6 +626,11 @@ func (s *Socket) Accept(t *kernel.Task, peerRequested bool, flags int, blocking 
 		return 0, nil, 0, err
 	}
 	defer f.DecRef(t)
+	if runtime.GOOS == "hurd" {
+		if child, ok := f.Impl().(*Socket); ok {
+			child.keepaliveInherit(s)
+		}
+	}
 
 	kfd, kerr = t.NewFDFrom(0, f, kernel.FDFlags{
 		CloseOnExec: flags&hostunix.SOCK_CLOEXEC != 0,
@@ -638,6 +676,9 @@ func (s *Socket) Shutdown(_ *kernel.Task, how int) *syserr.Error {
 	case hostunix.SHUT_RD, hostunix.SHUT_RDWR:
 		// Mark the socket as closed for reading.
 		s.recvClosed.Store(true)
+		if how == hostunix.SHUT_RDWR {
+			s.keepaliveStop()
+		}
 		fallthrough
 	case hostunix.SHUT_WR:
 		return syserr.FromError(hostunix.Shutdown(s.fd, how))
@@ -647,6 +688,9 @@ func (s *Socket) Shutdown(_ *kernel.Task, how int) *syserr.Error {
 }
 
 func (s *Socket) recvMsgFromHost(iovs []hostunix.Iovec, flags int, senderRequested bool, controlLen uint64) (uint64, int, []byte, []byte, error) {
+	if s.keepaliveTimedOut() {
+		return 0, 0, nil, nil, hostunix.ETIMEDOUT
+	}
 	// We always do a non-blocking recv*().
 	sysflags := flags | hostunix.MSG_DONTWAIT
 
@@ -786,6 +830,9 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 	if err != nil {
 		return 0, 0, nil, 0, socket.ControlMessages{}, syserr.FromError(err)
 	}
+	if n > 0 {
+		s.keepaliveTouch()
+	}
 	return int(n), msgFlags, senderAddr, uint32(len(senderAddrBuf)), parseUnixControlMessages(unixControlMessages), nil
 }
 
@@ -920,6 +967,9 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 	if s.isOversizedPing(src.NumBytes()) {
 		return 0, syserr.ErrMessageTooLong
 	}
+	if s.keepaliveTimedOut() {
+		return 0, syserr.ErrTimedOut
+	}
 
 	// If the src is zero-length, call SENDTO directly with a null buffer in
 	// order to generate poll/epoll notifications.
@@ -941,6 +991,9 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 	controlBuf = control.PackControlMessages(t, controlMessages, controlBuf)
 
 	sendmsgFromBlocks := safemem.WriterFunc(func(srcs safemem.BlockSeq) (uint64, error) {
+		if s.keepaliveTimedOut() {
+			return 0, hostunix.ETIMEDOUT
+		}
 		// Refuse to do anything if any part of src.Addrs was unusable.
 		if uint64(src.NumBytes()) != srcs.NumBytes() {
 			return 0, nil
@@ -1009,6 +1062,9 @@ func (s *Socket) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flag
 		}
 	}
 
+	if err == nil && n > 0 {
+		s.keepaliveTouch()
+	}
 	return int(n), syserr.FromError(err)
 }
 
