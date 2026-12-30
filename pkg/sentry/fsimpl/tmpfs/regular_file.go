@@ -625,7 +625,7 @@ func (fd *regularFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 	// all state is in-memory.
 	//
 	// TODO(gvisor.dev/issue/2601): Support select preadv2 flags.
-	if opts.Flags&^(linux.RWF_HIPRI|linux.RWF_DSYNC|linux.RWF_SYNC) != 0 {
+	if opts.Flags&^(linux.RWF_HIPRI|linux.RWF_DSYNC|linux.RWF_SYNC|linux.RWF_NOAPPEND) != 0 {
 		return 0, offset, linuxerr.EOPNOTSUPP
 	}
 
@@ -636,8 +636,9 @@ func (fd *regularFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 	f := fd.inode().impl.(*regularFile)
 	f.inode.mu.Lock()
 	defer f.inode.mu.Unlock()
-	// If the file is opened with O_APPEND, update offset to file size.
-	if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 {
+	// If the file is opened with O_APPEND, update offset to file size unless
+	// RWF_NOAPPEND was requested.
+	if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 && opts.Flags&linux.RWF_NOAPPEND == 0 {
 		// Locking f.inode.mu is sufficient for reading f.size.
 		offset = int64(f.size.RacyLoad())
 	}

@@ -311,7 +311,7 @@ func (fd *specialFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 	// Check that flags are supported.
 	//
 	// TODO(gvisor.dev/issue/2601): Support select pwritev2 flags.
-	if opts.Flags&^linux.RWF_HIPRI != 0 {
+	if opts.Flags&^(linux.RWF_HIPRI|linux.RWF_NOAPPEND) != 0 {
 		return 0, offset, linuxerr.EOPNOTSUPP
 	}
 
@@ -327,7 +327,7 @@ func (fd *specialFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 		// If the regular file fd was opened with O_APPEND, make sure the file
 		// size is updated. There is a possible race here if size is modified
 		// externally after metadata cache is updated.
-		if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 && !d.inode.cachedMetadataAuthoritative() {
+		if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 && opts.Flags&linux.RWF_NOAPPEND == 0 && !d.inode.cachedMetadataAuthoritative() {
 			if err := d.inode.updateMetadata(ctx); err != nil {
 				return 0, offset, err
 			}
@@ -337,8 +337,9 @@ func (fd *specialFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 		d.inode.metadataMu.Lock()
 		defer d.inode.metadataMu.Unlock()
 
-		// Set offset to file size if the regular file was opened with O_APPEND.
-		if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 {
+		// Set offset to file size if the regular file was opened with O_APPEND
+		// unless RWF_NOAPPEND was requested.
+		if fd.vfsfd.StatusFlags()&linux.O_APPEND != 0 && opts.Flags&linux.RWF_NOAPPEND == 0 {
 			// Holding d.inode.metadataMu is sufficient for reading d.inode.size.
 			offset = int64(d.inode.size.RacyLoad())
 		}
