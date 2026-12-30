@@ -28,12 +28,21 @@ if ! git rev-parse --verify -q origin/go >/dev/null; then
     git fetch origin go:refs/remotes/origin/go 2>/dev/null ||
         git fetch https://github.com/gvisor/gvisor.git go:refs/remotes/origin/go
 fi
-if [ ! -d "$EXPORT/.git" ] && [ ! -f "$EXPORT/go.mod" ]; then
-    echo "== creating export worktree from origin/go"
-    git worktree add "$EXPORT" origin/go
-fi
-
 BASE=$(git merge-base origin/go "$HURD_REF")
+# The go branch advances daily; use the synthetic go export tree built at
+# this port branch's master base rather than a floating origin/go HEAD.
+GO_EXPORT_REF="${GO_EXPORT_REF:-$(git rev-list --ancestry-path "$BASE..origin/go" | tail -1)}"
+if [ -z "$GO_EXPORT_REF" ]; then
+    echo "sync-go-export-hurd: cannot find go export commit after $BASE" >&2
+    exit 1
+fi
+if ! git -C "$EXPORT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "== creating export worktree $GO_EXPORT_REF"
+    git worktree add "$EXPORT" "$GO_EXPORT_REF"
+else
+    echo "== checking out export worktree $GO_EXPORT_REF"
+    git -C "$EXPORT" checkout -f "$GO_EXPORT_REF"
+fi
 echo "== overlaying $HURD_REF files since merge-base $BASE"
 copied=0
 while IFS= read -r f; do
@@ -167,6 +176,27 @@ for p in ["pkg/goid/goid_asm_impl_amd64.s", "pkg/goid/goid_asm_impl_arm64.s"]:
         open(full, "w").write(s2)
 PY
 
+# Hurd x/sys overlay: upstream x/sys lacks Hurd types/syscall shims.
+XSYS_VERSION=$(sed -n 's/^[[:space:]]*golang.org\/x\/sys \(v[0-9][0-9A-Za-z.-]*\).*/\1/p' "$EXPORT/go.mod" | head -1)
+if [ -z "$XSYS_VERSION" ]; then
+    echo "sync-go-export-hurd: cannot find golang.org/x/sys version in export go.mod" >&2
+    exit 1
+fi
+MODCACHE=$(go env GOMODCACHE)
+XSYS_SRC="$MODCACHE/golang.org/x/sys@$XSYS_VERSION"
+if [ ! -d "$XSYS_SRC" ]; then
+    (cd "$EXPORT" && go mod download golang.org/x/sys)
+fi
+XSYS_DIR="${GO_EXPORT_XSYS:-$EXPORT-xsys}"
+rm -rf "$XSYS_DIR"
+mkdir -p "$XSYS_DIR"
+cp -a "$XSYS_SRC/." "$XSYS_DIR/"
+chmod -R u+w "$XSYS_DIR"
+cp "$GVISOR/tools/hurd-xsys/unix/"*.go "$XSYS_DIR/unix/"
+XSYS_DIR=$(cd "$XSYS_DIR" && pwd)
+(cd "$EXPORT" && go mod edit -replace "golang.org/x/sys=$XSYS_DIR")
+echo "== overlaid Hurd x/sys shim ($XSYS_VERSION) at $XSYS_DIR"
+
 if [ "${1:-}" = "--stage-only" ]; then
     echo "== sync done (stage-only)"
     exit 0
@@ -177,7 +207,7 @@ echo "== building runsc"
 echo "== building sentry"
 (cd "$EXPORT" && go build -o /tmp/sentry-hurd ./runsc/cmd/sentry)
 echo "== building prewarmer"
-"$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc" -O2 -static -o /tmp/gvisor-sentry-prewarmer-hurd \
+"$CC" -O2 -static -o /tmp/gvisor-sentry-prewarmer-hurd \
     "$EXPORT/runsc/prewarmer/prewarmer_hurd.c"
 
 echo "== staging $STAGE_TGZ"
