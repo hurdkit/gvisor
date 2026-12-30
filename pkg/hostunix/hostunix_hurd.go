@@ -1667,11 +1667,41 @@ func MmapN(fd int, offset int64, length int, prot int, flags int) ([]byte, error
 
 func Munmap(b []byte) error { return syscall.Munmap(b) }
 
+// hurdONolink is glibc's Hurd O_NOLINK lookup flag (bits/fcntl.h).
+// Hurd's O_NOFOLLOW implementation returns the untranslated mountpoint
+// node for a translator mount (and also for O_PATH-style directory
+// opens), breaking gofer lookups under 9pfs. O_NOLINK follows
+// translators and returns the symlink node itself for a final symlink,
+// so the caller can reject S_IFLNK atomically after fstat.
+const hurdONolink = 0x40
+
+func hurdCheckNoFollow(fd int) error {
+	var st Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&S_IFMT == S_IFLNK {
+		return syscall.ELOOP
+	}
+	return nil
+}
+
 func Open(path string, mode int, perm uint32) (int, error) {
 	wantPath := mode&O_PATH != 0
-	flags := stripOPathSentinel(mode)
+	rawFlags := stripOPathSentinel(mode)
+	wantNoFollow := rawFlags&syscall.O_NOFOLLOW != 0
+	flags := rawFlags
+	if wantNoFollow {
+		flags = (flags &^ syscall.O_NOFOLLOW) | hurdONolink
+	}
 	fd, err := syscall.Open(path, flags, perm)
-	if err != nil && !wantPath && flags&syscall.O_NOFOLLOW != 0 {
+	if err == nil && wantNoFollow {
+		if ferr := hurdCheckNoFollow(fd); ferr != nil {
+			syscall.Close(fd)
+			fd, err = -1, ferr
+		}
+	}
+	if err != nil && !wantPath && wantNoFollow {
 		// Plain (non-O_PATH) opens: Hurd rejects O_NOFOLLOW opens of
 		// FIFOs with EACCES. Retry without NOFOLLOW only when Lstat
 		// proves the final component is a FIFO (never a symlink),
@@ -1683,7 +1713,7 @@ func Open(path string, mode int, perm uint32) (int, error) {
 				// attached it fails ENXIO, which is the error a plain
 				// Linux WRONLY|NONBLOCK open reports. Surfacing the
 				// original EACCES would misreport the FIFO state.
-				return syscall.Open(path, flags&^syscall.O_NOFOLLOW, perm)
+				return syscall.Open(path, flags&^hurdONolink, perm)
 			}
 		}
 	}
@@ -1708,7 +1738,7 @@ func Open(path string, mode int, perm uint32) (int, error) {
 			// fall back to a virtual fd carrying the lstat.
 			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
 				return syscall.Open(path, f, perm)
-			}, flags, func() bool {
+			}, rawFlags, func() bool {
 				var nst Stat_t
 				return syscall.Lstat(path, &nst) == nil && nst.Mode&S_IFIFO != 0
 			}); err2 == nil {
@@ -1716,7 +1746,7 @@ func Open(path string, mode int, perm uint32) (int, error) {
 			}
 			var nst Stat_t
 			if lerr := syscall.Lstat(path, &nst); lerr == nil && nst.Mode&S_IFSOCK != 0 {
-				clean := flags &^ syscall.O_NOFOLLOW &^ syscall.O_NONBLOCK
+				clean := rawFlags &^ syscall.O_NOFOLLOW &^ syscall.O_NONBLOCK
 				if clean&0x3 == 0 {
 					clean |= syscall.O_RDONLY
 				}
@@ -1751,8 +1781,19 @@ func stripOPathSentinel(flags int) int {
 
 func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 	wantPath := mode&O_PATH != 0
-	flags := stripOPathSentinel(mode)
+	rawFlags := stripOPathSentinel(mode)
+	wantNoFollow := rawFlags&syscall.O_NOFOLLOW != 0
+	flags := rawFlags
+	if wantNoFollow {
+		flags = (flags &^ syscall.O_NOFOLLOW) | hurdONolink
+	}
 	fd, err := syscall.Openat(dirfd, path, flags, perm)
+	if err == nil && wantNoFollow {
+		if ferr := hurdCheckNoFollow(fd); ferr != nil {
+			syscall.Close(fd)
+			fd, err = -1, ferr
+		}
+	}
 	if err != nil && wantPath {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.ELOOP {
 			return openVirtualSymlinkFD(func(st *Stat_t) error {
@@ -1769,7 +1810,7 @@ func Openat(dirfd int, path string, mode int, perm uint32) (int, error) {
 		if e, ok := err.(syscall.Errno); ok && e == syscall.EACCES {
 			if fd2, err2 := openWithoutNoFollow(func(f int) (int, error) {
 				return syscall.Openat(dirfd, path, f, perm)
-			}, flags, func() bool {
+			}, rawFlags, func() bool {
 				var nst Stat_t
 				return syscall.Fstatat(dirfd, path, &nst, AT_SYMLINK_NOFOLLOW) == nil && nst.Mode&S_IFIFO != 0
 			}); err2 == nil {
