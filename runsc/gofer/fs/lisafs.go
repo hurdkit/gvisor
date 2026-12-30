@@ -225,7 +225,7 @@ func (i *connectionImpl) MaxMessageSize() uint32 {
 
 // SupportedMessages implements lisafs.ConnectionImpl.SupportedMessages.
 func (i *connectionImpl) SupportedMessages() []lisafs.MID {
-	// Note that Flush is not supported.
+	// Note that Flush is normally not supported.
 	msgs := []lisafs.MID{
 		lisafs.Mount,
 		lisafs.Channel,
@@ -259,6 +259,13 @@ func (i *connectionImpl) SupportedMessages() []lisafs.MID {
 		lisafs.Accept,
 		lisafs.ConnectWithCreds,
 		lisafs.RenameAt2,
+	}
+	// Hurd's 9pfs translator buffers writes per open host fd until close
+	// or fsync; the gofer keeps host fds open across sentry file closes.
+	// Enable Flush so each writable close can push the buffer to the host
+	// (see openFDLisa.Flush).
+	if runtime.GOOS == "hurd" {
+		msgs = append(msgs, lisafs.Flush)
 	}
 	if i.config.CanSetGroups {
 		msgs = append(msgs, lisafs.ConnectWithGroups)
@@ -1453,7 +1460,14 @@ func (fd *openFDLisa) Stat() (lisafs.Statx, error) {
 
 // Sync implements lisafs.OpenFDImpl.Sync.
 func (fd *openFDLisa) Sync() error {
-	return hostunix.Fsync(fd.hostFD)
+	err := hostunix.Fsync(fd.hostFD)
+	if runtime.GOOS == "hurd" && err == hostunix.EIO {
+		// Hurd's 9pfs translator flushes the file on fsync but then
+		// reports EIO. Ignore only that post-flush status so apps
+		// (notably SQLite) do not abort after a successful flush.
+		return nil
+	}
+	return err
 }
 
 // Write implements lisafs.OpenFDImpl.Write.
@@ -1501,6 +1515,13 @@ func (fd *openFDLisa) Allocate(mode, off, length uint64) error {
 
 // Flush implements lisafs.OpenFDImpl.Flush.
 func (fd *openFDLisa) Flush() error {
+	if runtime.GOOS == "hurd" && fd.hostFD >= 0 {
+		// Hurd 9pfs buffers writes per open host FD and flushes them on
+		// close or fsync; its fsync returns EIO even after flushing.
+		// Best-effort sync here makes an application close visible to
+		// the host while the gofer retains its cached host FD.
+		_ = hostunix.Fsync(fd.hostFD)
+	}
 	return nil
 }
 
