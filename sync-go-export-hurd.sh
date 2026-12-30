@@ -13,22 +13,28 @@
 # Env: GO_EXPORT (default /tmp/gvisor-go-export), STAGE_TGZ (default /tmp/stage9090.tgz)
 set -euo pipefail
 
-GVISOR=~/src/gvisor
+GVISOR="${GVISOR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+HURD_REF="${HURD_REF:-hurd}"
 EXPORT="${GO_EXPORT:-/tmp/gvisor-go-export}"
 STAGE_TGZ="${STAGE_TGZ:-/tmp/stage9090.tgz}"
-export GOROOT=$HOME/src/golang-hurd/go
-export PATH=$GOROOT/bin:$PATH
-export GOOS=hurd GOARCH=amd64 CC=$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc
+export GOROOT="${GOROOT:-$HOME/src/golang-hurd/go}"
+export PATH="$GOROOT/bin:$PATH"
+export GOOS=hurd GOARCH=amd64 CC="${CC:-$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc}"
 export CGO_ENABLED=1 CGO_LDFLAGS="-static" GOTOOLCHAIN=local
 
 cd "$GVISOR"
+if ! git rev-parse --verify -q origin/go >/dev/null; then
+    echo "== fetching gVisor go export branch"
+    git fetch origin go:refs/remotes/origin/go 2>/dev/null ||
+        git fetch https://github.com/gvisor/gvisor.git go:refs/remotes/origin/go
+fi
 if [ ! -d "$EXPORT/.git" ] && [ ! -f "$EXPORT/go.mod" ]; then
     echo "== creating export worktree from origin/go"
     git worktree add "$EXPORT" origin/go
 fi
 
-BASE=$(git merge-base origin/go hurd)
-echo "== overlaying hurd files since merge-base $BASE"
+BASE=$(git merge-base origin/go "$HURD_REF")
+echo "== overlaying $HURD_REF files since merge-base $BASE"
 copied=0
 while IFS= read -r f; do
     case "$f" in
@@ -39,7 +45,7 @@ while IFS= read -r f; do
         cp "$f" "$EXPORT/$f"
         copied=$((copied + 1))
     fi
-done < <(git diff --name-only --diff-filter=AM "$BASE..hurd")
+done < <(git diff --name-only --diff-filter=AM "$BASE..$HURD_REF")
 echo "   copied $copied files"
 
 # Propagate deletions: the AM overlay above never removes files, so
@@ -58,12 +64,12 @@ while IFS= read -r f; do
     case "$f" in
         *_autogen.go|*_go_proto/*) continue ;;
     esac
-    if [ -f "$EXPORT/$f" ] && ! git cat-file -e "hurd:$f" 2>/dev/null; then
+    if [ -f "$EXPORT/$f" ] && ! git cat-file -e "$HURD_REF:$f" 2>/dev/null; then
         rm -f "$EXPORT/$f"
         deleted=$((deleted + 1))
         echo "   pruned stale $f"
     fi
-done < <(git log --name-only --pretty=format: "$BASE..hurd" | sort -u)
+done < <(git log --name-only --pretty=format: "$BASE..$HURD_REF" | sort -u)
 echo "   pruned $deleted files"
 
 # Reconcile content: files touched on hurd that *still exist* in HEAD
@@ -84,12 +90,12 @@ while IFS= read -r f; do
     case "$f" in
         *_autogen.go|*_go_proto/*|*_asm_impl_*.s|*.tmpl.s) continue ;;
     esac
-    if git cat-file -e "hurd:$f" 2>/dev/null; then
+    if git cat-file -e "$HURD_REF:$f" 2>/dev/null; then
         mkdir -p "$EXPORT/$(dirname "$f")"
-        git show "hurd:$f" > "$EXPORT/$f"
+        git show "$HURD_REF:$f" > "$EXPORT/$f"
         reconciled=$((reconciled + 1))
     fi
-done < <(git log --name-only --pretty=format: "$BASE..hurd" | sort -u)
+done < <(git log --name-only --pretty=format: "$BASE..$HURD_REF" | sort -u)
 echo "   reconciled $reconciled files"
 
 # --- export-only fixups -------------------------------------------------
