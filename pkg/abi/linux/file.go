@@ -338,10 +338,11 @@ const (
 	// NOTE(b/120162627): gVisor does not implement the RWF_HIPRI feature, but
 	// the flag is accepted as a valid flag argument for preadv2/pwritev2 and
 	// silently ignored.
-	RWF_HIPRI = 0x00000001
-	RWF_DSYNC = 0x00000002
-	RWF_SYNC  = 0x00000004
-	RWF_VALID = RWF_HIPRI | RWF_DSYNC | RWF_SYNC
+	RWF_HIPRI    = 0x00000001
+	RWF_DSYNC    = 0x00000002
+	RWF_SYNC     = 0x00000004
+	RWF_NOAPPEND = 0x00000020
+	RWF_VALID    = RWF_HIPRI | RWF_DSYNC | RWF_SYNC | RWF_NOAPPEND
 )
 
 // SizeOfStat is the size of a Stat struct.
