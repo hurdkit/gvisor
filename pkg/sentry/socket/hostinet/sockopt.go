@@ -16,6 +16,7 @@ package hostinet
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -282,6 +283,15 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level, name int, opt []byte) *syserr
 		return syserr.ErrNotPermitted
 	}
 	if _, _, errno := hostunix.Syscall6(hostunix.SYS_SETSOCKOPT, uintptr(s.fd), uintptr(level), uintptr(name), uintptr(firstBytePtr(opt)), uintptr(len(opt)), 0); errno != 0 {
+		// Hurd pfinet has no TCP keepalive timers and rejects these
+		// options. Linux accepts them and Node/libuv sets them before
+		// connect, treating a failure as a connection error; keep the
+		// guest contract by treating unsupported keepalive timers as
+		// no-ops on Hurd.
+		if runtime.GOOS == "hurd" && errno == hostunix.ENOPROTOOPT && level == linux.SOL_TCP &&
+			(name == linux.TCP_KEEPIDLE || name == linux.TCP_KEEPINTVL || name == linux.TCP_KEEPCNT) {
+			return nil
+		}
 		return syserr.FromError(errno)
 	}
 	return nil
