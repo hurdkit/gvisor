@@ -36,6 +36,19 @@ if [ -z "$GO_EXPORT_REF" ]; then
     echo "sync-go-export-hurd: cannot find go export commit after $BASE" >&2
     exit 1
 fi
+
+# Warn when the branch base is behind origin/master or the pinned export lags
+# origin/go HEAD. See tools/hurd-rebase.md for the rebase checklist.
+if git rev-parse --verify -q origin/master >/dev/null; then
+    behind=$(git rev-list --count "$BASE..origin/master" 2>/dev/null || echo 0)
+    if [ "$behind" -gt 0 ]; then
+        echo "sync-go-export-hurd: WARNING: Hurd branch base $(git rev-parse --short "$BASE") is $behind commits behind origin/master $(git rev-parse --short origin/master); rebase before shipping (see tools/hurd-rebase.md)" >&2
+    fi
+fi
+go_behind=$(git rev-list --count "$GO_EXPORT_REF..origin/go" 2>/dev/null || echo 0)
+if [ "$go_behind" -gt 0 ]; then
+    echo "sync-go-export-hurd: WARNING: export base $(git rev-parse --short "$GO_EXPORT_REF") is $go_behind commits behind origin/go HEAD $(git rev-parse --short origin/go); rebase before shipping (see tools/hurd-rebase.md)" >&2
+fi
 if ! git -C "$EXPORT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "== creating export worktree $GO_EXPORT_REF"
     git worktree add "$EXPORT" "$GO_EXPORT_REF"
